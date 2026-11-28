@@ -527,6 +527,12 @@ fun RubyParagraph(
                 }
                 val hanW = p.hanLayout.size.width
                 val inner = p.width - (if (showPinyin && t.kind == TokenKind.HAN) gapPx else 0f)
+                val beingSpoken = spoken != null && p.token in spoken && t.kind == TokenKind.HAN
+                if (beingSpoken && !selected) {
+                    drawRoundRect(colors.recommendedLine.copy(alpha = if (spokenWord) 0.36f else 0.13f),
+                        Offset(p.x - pad, p.lineTop + laid.hanTop), Size(inner + 2 * pad, laid.hanHeight),
+                        cornerRadius = CornerRadius(4.dp.toPx()))
+                }
                 p.pinyinLayout?.let { pl ->
                     drawText(
                         pl,
@@ -540,15 +546,6 @@ fun RubyParagraph(
                     color = if (noteOf(block, p.token) != null) colors.note else if (metrics.tonedHan(t)) Color.Unspecified else colors.text,
                     topLeft = Offset(p.x + (inner - hanW) / 2f, p.lineTop + laid.hanTop)
                 )
-                if (spoken != null && p.token in spoken && t.kind == TokenKind.HAN) {
-                    val yLine = p.lineTop + laid.hanTop + laid.hanHeight - 2f
-                    if (spokenWord && !selected) drawRoundRect(colors.recommendedLine.copy(alpha = 0.22f),
-                        Offset(p.x, p.lineTop + laid.hanTop), Size(inner, laid.hanHeight),
-                        cornerRadius = CornerRadius(4.dp.toPx()))
-                    drawLine(if (spokenWord) colors.recommendedLine else colors.note.copy(alpha = 0.55f),
-                        Offset(p.x, yLine), Offset(p.x + p.width - gapPx, yLine),
-                        strokeWidth = if (spokenWord) 4.dp.toPx() else 1.dp.toPx())
-                }
                 if (p.token in noted) {
                     val c = marked[p.token] ?: colors.saved
                     drawCircle(c, radius = 5f, center = Offset(p.x + p.width - 1f, p.lineTop + laid.hanTop + 3f))
@@ -584,6 +581,11 @@ fun RubyParagraph(
                         Offset(p.x + (inner + hanW) / 2f, yLine),
                         strokeWidth = if (hasHistoryLine) maxOf(3f, 2.dp.toPx()) else 3f
                     )
+                }
+                if (beingSpoken && spokenWord) {
+                    val yLine = p.lineTop + laid.hanTop + laid.hanHeight - 2f
+                    drawLine(colors.recommendedLine, Offset(p.x, yLine), Offset(p.x + inner, yLine),
+                        strokeWidth = 3.dp.toPx())
                 }
             }
             }

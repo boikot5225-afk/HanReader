@@ -124,7 +124,7 @@ class ReadAloudTest {
         looper.idle()
         assertNull(reader.audible)
 
-        // A voice with a constant frame number can still mark the fragment.
+        // Invalid frame numbers leave the estimated highlight running.
         val resumed = reader.utteranceId
         callback.onBeginSynthesis(resumed, 16_000, 2, 1)
         callback.onStart(resumed)
@@ -132,7 +132,50 @@ class ReadAloudTest {
         callback.onRangeStart(resumed, 2, 4, 0)
         looper.idle()
         assertEquals(sentence.text.drop(2), reader.audible?.text)
+        assertTrue(reader.estimatedTracking)
+        val estimated = reader.word!!.first
+        looper.idleFor(Duration.ofMillis(900))
+        assertTrue(reader.word!!.first > estimated)
+        reader.close()
+    }
+
+    @Test
+    @Config(shadows = [ManualTtsShadow::class])
+    fun failedRecordingStillTracksDirectSpeechWithoutWordCallbacks() {
+        ShadowTextToSpeech.addLanguageAvailability(Locale.SIMPLIFIED_CHINESE)
+        val reader = ReadAloud(app)
+        val tts = shadowOf(ShadowTextToSpeech.getLastTextToSpeechInstance())
+        val looper = shadowOf(Looper.getMainLooper())
+        tts.onInitListener.onInit(TextToSpeech.SUCCESS)
+        looper.idle()
+        val sentence = Sentences.of(chapter)[1]
+        reader.start(chapter, sentence.block, sentence.start)
+        val recording = reader.utteranceId
+        val callback = tts.utteranceProgressListener
+        callback.onError(recording, TextToSpeech.ERROR_SYNTHESIS)
+        looper.idle()
+        assertEquals(sentence.text, tts.lastSpokenText)
         assertNull(reader.word)
+
+        val direct = reader.utteranceId
+        callback.onStart(recording)
+        looper.idle()
+        assertNull(reader.word)
+        callback.onStart(direct)
+        looper.idle()
+        assertTrue(reader.estimatedTracking)
+        val first = reader.word!!.first
+        looper.idleFor(Duration.ofMillis(1_100))
+        assertTrue(reader.word!!.first > first)
+
+        // Engines can send a real range even without reporting a synthesis sample rate.
+        callback.onRangeStart(direct, 2, 4, 0)
+        looper.idle()
+        assertFalse(reader.estimatedTracking)
+        assertEquals((sentence.start + 2) until (sentence.start + 4), reader.word)
+        reader.pause()
+        looper.idleFor(Duration.ofSeconds(2))
+        assertEquals((sentence.start + 2) until (sentence.start + 4), reader.word)
         reader.close()
     }
 

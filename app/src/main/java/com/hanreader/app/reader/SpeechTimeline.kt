@@ -12,7 +12,7 @@ internal class SpeechTimeline private constructor(private val cues: List<Pair<In
 
     companion object {
         fun create(speech: Spoken, tokens: List<RToken>, sampleRate: Int, markers: List<SpeechMarker>,
-            durationMs: Int): SpeechTimeline {
+            durationMs: Int, estimatedUnitMs: Float = 0f): SpeechTimeline {
             val words = tokens.filter { it.kind == TokenKind.HAN && it.start < speech.end && it.end > speech.start }
             val timed = if (sampleRate > 0 && durationMs > 0) markers.mapNotNull { marker ->
                 val ms = marker.frame * 1_000L / sampleRate
@@ -24,7 +24,8 @@ internal class SpeechTimeline private constructor(private val cues: List<Pair<In
             // A single broad range or a few isolated markers cannot track an entire fragment.
             if (timed.isNotEmpty() && (words.size <= 1 || timed.size > 1 && covered * 4 >= words.size * 3))
                 return SpeechTimeline(timed, false)
-            if (durationMs <= 0 || words.isEmpty()) return SpeechTimeline(emptyList(), true)
+            if (words.isEmpty() || durationMs <= 0 && estimatedUnitMs <= 0f)
+                return SpeechTimeline(emptyList(), true)
 
             var offset = speech.start
             var elapsed = 0.0
@@ -39,7 +40,8 @@ internal class SpeechTimeline private constructor(private val cues: List<Pair<In
                 at to (start until end)
             }
             elapsed += pauseWeight(speech.text, offset - speech.start, speech.text.length)
-            return SpeechTimeline(weights.map { (at, span) -> (at * durationMs / elapsed).toInt() to span }, true)
+            val unitMs = if (durationMs > 0) durationMs / elapsed else estimatedUnitMs.toDouble()
+            return SpeechTimeline(weights.map { (at, span) -> (at * unitMs).toInt() to span }, true)
         }
 
         private fun pauseWeight(text: String, from: Int, to: Int): Double =

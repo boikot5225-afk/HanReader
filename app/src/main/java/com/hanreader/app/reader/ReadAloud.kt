@@ -179,6 +179,7 @@ class ReadAloud internal constructor(context: Context, private val trackAudio: B
     /** Starts reading [chapter] at character [char] of paragraph [block]. */
     fun start(chapter: ChapterContent, block: Int, char: Int, pages: List<Page> = emptyList()) {
         clearPractice()
+        canTrackAudio = trackAudio
         chapterBlocks = chapter.blocks
         sentences = Sentences.atPageBreaks(Sentences.of(chapter), pages)
         index = Sentences.startAt(sentences, block, char)
@@ -192,7 +193,7 @@ class ReadAloud internal constructor(context: Context, private val trackAudio: B
     fun pause() {
         main.removeCallbacksAndMessages(practiceCallbacks)
         practicePause = false
-        offset = confirmedOffset ?: current?.start
+        offset = restartOffset()
         playing = false
         pendingSpeak = false
         val prepared = audioPlayer
@@ -442,20 +443,20 @@ class ReadAloud internal constructor(context: Context, private val trackAudio: B
     private fun trackedAudioFailed(id: String?) {
         if (!playing || !isCurrent(id)) return
         canTrackAudio = false
-        if (audible == null) {
-            speakCurrent()
-        } else {
-            releaseTrackedAudio()
-            pause()
-            message = "Не удалось продолжить озвучку. Нажми ▶, чтобы продолжить."
-        }
+        if (audible != null) offset = restartOffset()
+        speakCurrent()
     }
+
+    // If we have to restart speech, an estimate must not skip text the voice may not have reached.
+    private fun restartOffset(): Int? = confirmedOffset.takeUnless { estimatedTracking } ?: current?.start
+
+    private fun tokensFor(speech: Spoken): List<RToken> =
+        (chapterBlocks.getOrNull(speech.block) as? ReaderBlock.Text)?.tokens.orEmpty()
 
     private fun playTrackedAudio(file: File, id: String?) {
         val speech = current ?: return
         if (audioPlayer != null) return
         main.removeCallbacksAndMessages(audioCallbacks)
-        val tokens = (chapterBlocks.getOrNull(speech.block) as? ReaderBlock.Text)?.tokens.orEmpty()
         val player = MediaPlayer()
         audioPlayer = player
         try {
@@ -465,7 +466,7 @@ class ReadAloud internal constructor(context: Context, private val trackAudio: B
             player.setOnPreparedListener {
                 if (!playing || !isCurrent(id) || it !== audioPlayer) return@setOnPreparedListener
                 try {
-                    val timeline = SpeechTimeline.create(speech, tokens, sampleRate, waitingMarkers.toList(), it.duration)
+                    val timeline = SpeechTimeline.create(speech, tokensFor(speech), sampleRate, waitingMarkers.toList(), it.duration)
                     resetMarkerTiming()
                     estimatedTracking = timeline.estimated
                     it.start()
@@ -499,14 +500,23 @@ class ReadAloud internal constructor(context: Context, private val trackAudio: B
         }
         if (position > 0) {
             audible = speech
-            timeline.wordAt(position)?.let { range ->
-                if (range.first >= (confirmedOffset ?: -1)) {
-                    word = range
-                    confirmedOffset = range.first
-                }
-            }
+            showWord(timeline.wordAt(position))
         }
         main.postAtTime({ followPlayer(player, id, speech, timeline) }, audioCallbacks, SystemClock.uptimeMillis() + 45)
+    }
+
+    private fun showWord(range: IntRange?, resync: Boolean = false) {
+        if (range != null && (resync || range.first >= (confirmedOffset ?: -1))) {
+            word = range
+            confirmedOffset = range.first
+        }
+    }
+
+    private fun followDirectSpeech(id: String?, start: Long, timeline: SpeechTimeline) {
+        if (!playing || !isCurrent(id) || audioFile != null) return
+        val now = SystemClock.uptimeMillis()
+        if (estimatedTracking) showWord(timeline.wordAt((now - start).toInt()))
+        main.postAtTime({ followDirectSpeech(id, start, timeline) }, audioCallbacks, now + 45)
     }
 
     private fun resetMarkerTiming() {
@@ -521,17 +531,17 @@ class ReadAloud internal constructor(context: Context, private val trackAudio: B
     private fun scheduleMarkers() {
         if (audioFile != null) return
         val startTime = startedAt ?: return
-        if (sampleRate <= 0) return
         val id = utteranceId
         while (waitingMarkers.isNotEmpty()) {
             val marker = waitingMarkers.removeFirst()
             // Some voices report ranges in a burst. Never show one before its audio frame
             // can be reached, even if the callback has already arrived.
-            val frameTime = startTime + (marker.frame * 1000L + sampleRate - 1) / sampleRate
+            val frameTime = if (sampleRate > 0) startTime + (marker.frame * 1000L + sampleRate - 1) / sampleRate
+                else SystemClock.uptimeMillis()
             main.postAtTime({
-                if (playing && isCurrent(id) && marker.range.first > (confirmedOffset ?: -1)) {
-                    word = marker.range
-                    confirmedOffset = marker.range.first
+                if (playing && isCurrent(id) && hasUsableFrames) {
+                    showWord(marker.range, resync = estimatedTracking)
+                    estimatedTracking = false
                 }
             }, markerCallbacks, maxOf(frameTime, SystemClock.uptimeMillis()))
         }
@@ -550,8 +560,13 @@ class ReadAloud internal constructor(context: Context, private val trackAudio: B
             val at = SystemClock.uptimeMillis()
             main.post {
                 if (!playing || !isCurrent(utteranceId) || startedAt != null || audioFile != null) return@post
+                val speech = current ?: return@post
                 startedAt = at
-                audible = current
+                audible = speech
+                estimatedTracking = true
+                val unitMs = if (com.hanreader.app.lang.Languages.current.locale.language == "zh") 240f else 85f
+                val timeline = SpeechTimeline.create(speech, tokensFor(speech), 0, emptyList(), 0, unitMs / rate)
+                followDirectSpeech(utteranceId, at, timeline)
                 scheduleMarkers()
             }
         }
@@ -559,7 +574,12 @@ class ReadAloud internal constructor(context: Context, private val trackAudio: B
         override fun onDone(utteranceId: String?) {
             main.post {
                 if (!playing || !isCurrent(utteranceId)) return@post
-                audioFile?.let { playTrackedAudio(it, utteranceId) } ?: finishFragment()
+                val recording = audioFile
+                if (recording != null) playTrackedAudio(recording, utteranceId)
+                else {
+                    main.removeCallbacksAndMessages(audioCallbacks)
+                    finishFragment()
+                }
             }
         }
 
@@ -585,7 +605,7 @@ class ReadAloud internal constructor(context: Context, private val trackAudio: B
                         hasUsableFrames = false
                         main.removeCallbacksAndMessages(markerCallbacks)
                         waitingMarkers.clear()
-                        word = null
+                        if (audioFile == null) estimatedTracking = true
                     }
                     return@post
                 }
