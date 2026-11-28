@@ -416,7 +416,8 @@ fun RubyParagraph(
     blockIndex: Int = -1,
     /** Words highlighted in the whole book: token -> colour of the dashed line under them. */
     dashed: Map<Int, Color> = emptyMap(),
-    onLines: ((List<ReaderLineRange>) -> Unit)? = null
+    onLines: ((List<ReaderLineRange>) -> Unit)? = null,
+    spokenWord: Boolean = true
 ) {
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val density = LocalDensity.current
@@ -539,9 +540,11 @@ fun RubyParagraph(
                     color = if (noteOf(block, p.token) != null) colors.note else if (metrics.tonedHan(t)) Color.Unspecified else colors.text,
                     topLeft = Offset(p.x + (inner - hanW) / 2f, p.lineTop + laid.hanTop)
                 )
-                if (spoken != null && p.token in spoken) {
-                    val yLine = p.lineTop + laid.hanTop + laid.hanHeight + 1f
-                    drawLine(colors.saved, Offset(p.x, yLine), Offset(p.x + p.width - gapPx, yLine), strokeWidth = 6f)
+                if (spoken != null && p.token in spoken && t.kind == TokenKind.HAN) {
+                    val yLine = p.lineTop + laid.hanTop + laid.hanHeight - 2f
+                    drawLine(colors.note.copy(alpha = if (spokenWord) 1f else 0.55f),
+                        Offset(p.x, yLine), Offset(p.x + p.width - gapPx, yLine),
+                        strokeWidth = if (spokenWord) 4.dp.toPx() else 1.dp.toPx())
                 }
                 if (p.token in noted) {
                     val c = marked[p.token] ?: colors.saved

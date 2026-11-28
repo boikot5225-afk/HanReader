@@ -27,6 +27,9 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.runtime.key
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.interaction.DragInteraction
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
@@ -79,6 +82,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -123,6 +127,8 @@ import com.hanreader.app.zh.isHan
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -224,6 +230,8 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     val colors = rubyColors(appearance, spec)
 
     val chapter = book.chapter
+    var speechPages by remember(book.entity.id, chapter?.index, appearance.mode) { mutableStateOf<List<Page>?>(null) }
+    var scrollToSpeech by remember { mutableStateOf<(suspend (Int, Int) -> Unit)?>(null) }
     val matcher = remember(known, engine) { KnownMatcher(known, engine) }
     // Words of this chapter treated as known (marked, learned or transparent compounds of them).
     val knownHere = readerWork(emptySet<String>(), chapter, matcher) { chapter?.let { matcher.knownIn(it) } ?: emptySet() }
@@ -530,10 +538,11 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
                 val first = block.tokens.indexOfFirst { it.end > h.start }
                 val last = block.tokens.indexOfLast { it.start < h.end }
                 if (first in 0..last) first..last else null
-            } ?: readAloud.current?.takeIf { it.chapter == chapter?.index && it.block == i }?.let { s ->
-                Highlights.range(block, s.start, s.end)
             },
-            spoken = readAloud.current?.takeIf { it.chapter == chapter?.index && it.block == i }?.let { tokensOf(block, readAloud.word) }
+            spoken = readAloud.audible?.takeIf { it.chapter == chapter?.index && it.block == i }?.let { speech ->
+                tokensOf(block, readAloud.word ?: (speech.start until speech.end))
+            },
+            spokenWord = readAloud.word != null
         )
     }
 
@@ -543,19 +552,28 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
         if (c != null && c.index < chapterCount - 1) vm.goToChapter(c.index + 1) else readAloud.stop()
     }
     // A new chapter on screen while reading (the previous one ended, or the reader went there): read it from its position.
-    LaunchedEffect(chapter?.index) {
+    LaunchedEffect(chapter?.index, speechPages, appearance.mode) {
         val c = chapter ?: return@LaunchedEffect
         if (readAloud.active && readAloud.chapterIndex != c.index) {
-            val here = book.entity.chapterIndex == c.index
-            if (readAloud.playing) readAloud.start(c, if (here) book.entity.blockIndex else 0, if (here) book.entity.charOffset else 0)
-            else readAloud.stop()
+            if (!readAloud.playing) readAloud.stop()
+            else if (appearance.mode != ReadingMode.PAGES || speechPages != null) {
+                val here = book.entity.chapterIndex == c.index
+                readAloud.start(c, if (here) book.entity.blockIndex else 0, if (here) book.entity.charOffset else 0,
+                    speechPages.orEmpty())
+            }
         }
     }
-    // The page turns to the sentence being read.
-    LaunchedEffect(readAloud.current) {
-        val s = readAloud.current ?: return@LaunchedEffect
-        if (s.chapter == chapter?.index) blockJump?.invoke(s.block, s.start)
+    suspend fun followSpeech(speech: Spoken?) {
+        speech ?: return
+        if (speech.chapter != chapter?.index) return
+        val char = readAloud.confirmedOffset ?: speech.start
+        if (appearance.mode == ReadingMode.PAGES) blockJump?.invoke(speech.block, char)
+        else scrollToSpeech?.invoke(speech.block, char)
     }
+    LaunchedEffect(readAloud.audible, readAloud.confirmedOffset, readAloud.playing, blockJump, scrollToSpeech) {
+        if (readAloud.playing) followSpeech(readAloud.audible)
+    }
+    val pauseSpeechForNavigation = { if (readAloud.playing) readAloud.pause() }
     // Leaving the app pauses: without a background service Android may stop the voice at any moment.
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle, readAloud) {
@@ -570,6 +588,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     fun jump(toChapter: Int, toBlock: Int, toChar: Int = 0) {
         val cur = chapter ?: return
         returnTo = cur.index to book.entity.blockIndex
+        pauseSpeechForNavigation()
         chrome = false
         if (toChapter == cur.index) blockJump?.invoke(toBlock, toChar) else vm.goToChapter(toChapter, block = toBlock, char = toChar)
     }
@@ -609,7 +628,10 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
                 registerJump = { jumpToPage = it },
                 registerBlockJump = { blockJump = it },
                 bookmarkedBlocks = chapterBookmarks.map { it.blockIndex }.toSet(),
-                onCancelLoading = { vm.closeBook(); onClose() }, onSaveLoadingReport = saveLoadingReport
+                onCancelLoading = { vm.closeBook(); onClose() }, onSaveLoadingReport = saveLoadingReport,
+                hideRunningHeader = readAloud.active && !chrome,
+                onSpeechPages = { speechPages = it },
+                onManualNavigation = pauseSpeechForNavigation
             )
             else -> ScrollChapter(
                 vm = vm,
@@ -643,7 +665,11 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
                 onTap = { chrome = !chrome },
                 onProgress = { progress = it },
                 registerJump = { jumpToPage = it },
-                registerBlockJump = { blockJump = it }
+                registerBlockJump = { blockJump = it },
+                registerSpeechScroll = { scrollToSpeech = it },
+                encounterViewport = encounterViewport,
+                playerVisible = readAloud.active && !chrome,
+                onManualNavigation = pauseSpeechForNavigation
             )
         }
 
@@ -666,9 +692,12 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
                     onReadAloud = {
                         val c = chapter
                         if (readAloud.active) readAloud.stop()
-                        else if (c != null) {
+                        else if (c != null && (appearance.mode != ReadingMode.PAGES || speechPages != null)) {
+                            val visible = encounterSpans.firstOrNull()
                             val here = book.entity.chapterIndex == c.index
-                            readAloud.start(c, if (here) book.entity.blockIndex else 0, if (here) book.entity.charOffset else 0)
+                            val block = visible?.block ?: if (here) book.entity.blockIndex else 0
+                            val char = visible?.start ?: if (here) book.entity.charOffset else 0
+                            readAloud.start(c, block, char, speechPages.orEmpty())
                             chrome = false
                         }
                     },
@@ -691,6 +720,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
                 appearance = appearance,
                 onJump = { target ->
                     chapter?.let { returnTo = it.index to book.entity.blockIndex }
+                    pauseSpeechForNavigation()
                     jumpToPage?.invoke(target)
                 },
                 onPrevChapter = { chapter?.let { if (it.index > 0) vm.goToChapter(it.index - 1) } },
@@ -704,7 +734,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
             ReturnPill(
                 onReturn = { returnTo = null; jump(back.first, back.second); returnTo = null },
                 onDismiss = { returnTo = null },
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bars).padding(bottom = if (readAloud.active) 110.dp else 36.dp)
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bars).padding(bottom = 36.dp)
             )
         }
         // A chapter well below comfortable reading: offer to prepare its words, once, for a few seconds.
@@ -729,8 +759,13 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
         if (readAloud.active && !chrome) {
             ReadAloudBar(
                 readAloud,
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bars).padding(bottom = 36.dp, start = 16.dp, end = 16.dp)
+                onSeek = { if (!readAloud.playing) scope.launch { followSpeech(readAloud.current) } },
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = bars.calculateTopPadding())
+                    .padding(horizontal = 8.dp).height(HEADER_H)
             )
+            if (readAloud.message.isNotEmpty()) {
+                Snackbar(Modifier.align(Alignment.BottomCenter).padding(bars)) { Text(readAloud.message) }
+            }
         }
     }
 
@@ -1221,7 +1256,10 @@ internal fun PagedChapter(
     onSaveLoadingReport: ((ReaderLoadState) -> Unit)? = null,
     onPosition: ((Int, Int, Int) -> Unit)? = null,
     imageAspect: (suspend (String) -> Float?)? = null,
-    imageContent: (@Composable (String) -> Unit)? = null
+    imageContent: (@Composable (String) -> Unit)? = null,
+    hideRunningHeader: Boolean = false,
+    onSpeechPages: ((List<Page>?) -> Unit)? = null,
+    onManualNavigation: (() -> Unit)? = null
 ) {
     val density = LocalDensity.current
     val saveReport = onSaveLoadingReport ?: rememberReaderReportSaver()
@@ -1288,6 +1326,11 @@ internal fun PagedChapter(
                 onSaveReport = saveReport)
             return@BoxWithConstraints
         }
+        if (onSpeechPages != null) DisposableEffect(list) {
+            onSpeechPages(list)
+            onDispose { onSpeechPages(null) }
+        }
+        val manualNavigation by rememberUpdatedState(onManualNavigation)
         val hasPrev = chapter.index > 0
         val hasNext = chapter.index < book.epub.chapters.size - 1
         val lead = if (hasPrev) 1 else 0
@@ -1302,8 +1345,12 @@ internal fun PagedChapter(
             val pager = rememberPagerState(initialPage = lead + Paginator.pageFor(list, savedBlock, savedChar)) { total }
             val scope = rememberCoroutineScope()
             fun turn(by: Int) {
+                manualNavigation?.invoke()
                 val target = (pager.currentPage + by).coerceIn(0, total - 1)
                 scope.launch { pager.animateScrollToPage(target) }
+            }
+            LaunchedEffect(pager) {
+                pager.interactionSource.interactions.collect { if (it is DragInteraction.Start) manualNavigation?.invoke() }
             }
             DisposableEffect(pager) {
                 registerJump { page -> scope.launch { pager.scrollToPage(lead + page.coerceIn(0, list.size - 1)) } }
@@ -1378,7 +1425,8 @@ internal fun PagedChapter(
                 ) {
                     val pageIndex = index - lead
                     val onPage = list.getOrNull(pageIndex)?.items?.map { it.block }?.toSet().orEmpty()
-                    RunningHeader(chapter.title, bookmarked = onPage.any { it in bookmarkedBlocks }, indicator = banner)
+                    if (hideRunningHeader) Spacer(Modifier.height(HEADER_H))
+                    else RunningHeader(chapter.title, bookmarked = onPage.any { it in bookmarkedBlocks }, indicator = banner)
                     Column(Modifier.weight(1f).fillMaxWidth()) {
                         if (pageIndex < 0 || pageIndex >= list.size) {
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -1440,7 +1488,11 @@ private fun ScrollChapter(
     onTap: () -> Unit,
     onProgress: (ReadingProgress) -> Unit,
     registerJump: (((Int) -> Unit)?) -> Unit,
-    registerBlockJump: (((Int, Int) -> Unit)?) -> Unit
+    registerBlockJump: (((Int, Int) -> Unit)?) -> Unit,
+    registerSpeechScroll: ((suspend (Int, Int) -> Unit)?) -> Unit,
+    encounterViewport: EncounterViewport,
+    playerVisible: Boolean,
+    onManualNavigation: () -> Unit
 ) {
     val density = LocalDensity.current
     val paragraphPx = with(density) { appearance.paragraphSpacing.dp.toPx() }
@@ -1449,7 +1501,27 @@ private fun ScrollChapter(
     val blockChars = remember(chapter) {
         chapter.blocks.map { b -> if (b is ReaderBlock.Text) b.tokens.sumOf { t -> if (t.kind == TokenKind.HAN) t.text.length else 0 } else 0 }
     }
-    DisposableEffect(listState) {
+    val manualNavigation by rememberUpdatedState(onManualNavigation)
+    val speechTop by rememberUpdatedState(with(density) { (bars.calculateTopPadding() + HEADER_H).toPx() })
+    val speechBottom by rememberUpdatedState(with(density) { bars.calculateBottomPadding().toPx() })
+    LaunchedEffect(listState) {
+        listState.interactionSource.interactions.collect { if (it is DragInteraction.Start) manualNavigation() }
+    }
+    DisposableEffect(listState, encounterViewport) {
+        registerSpeechScroll { block, char ->
+            var line = encounterViewport.lineBounds(block, char)
+            if (line == null) {
+                listState.scrollToItem(block + 1)
+                line = kotlinx.coroutines.withTimeoutOrNull(300) {
+                    snapshotFlow { encounterViewport.lineBounds(block, char) }.filterNotNull().first()
+                }
+            }
+            if (line != null) {
+                val top = encounterViewport.viewport.top + speechTop
+                val bottom = encounterViewport.viewport.bottom - speechBottom
+                if (line.top < top || line.bottom > bottom) listState.scrollBy(line.top - top)
+            }
+        }
         registerJump { block -> scope.launch { listState.scrollToItem(block.coerceIn(0, chapter.blocks.size) + 1) } }
         registerBlockJump { block, char ->
             val item = block.coerceIn(0, chapter.blocks.size) + 1
@@ -1457,7 +1529,7 @@ private fun ScrollChapter(
             val visible = listState.layoutInfo.visibleItemsInfo.any { it.index == item }
             if (char == 0 || !visible) scope.launch { listState.scrollToItem(item) }
         }
-        onDispose { registerJump(null); registerBlockJump(null) }
+        onDispose { registerJump(null); registerBlockJump(null); registerSpeechScroll(null) }
     }
     // Restore the saved position once per chapter, then keep saving it while scrolling.
     LaunchedEffect(chapter.index) {
@@ -1488,7 +1560,7 @@ private fun ScrollChapter(
                 )
             }
     }
-    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().padding(top = if (playerVisible) HEADER_H else 0.dp)) {
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { onTap() } },
@@ -1520,7 +1592,7 @@ private fun ScrollChapter(
         }
     }
     // The time at the top, in the strip above the text, on the page colour so scrolled text passes under it.
-    ReaderClock(
+    if (!playerVisible) ReaderClock(
         Modifier.align(Alignment.TopEnd).padding(top = bars.calculateTopPadding(), end = appearance.margin.dp)
             .background(LocalThemeSpec.current.background).padding(horizontal = 4.dp, vertical = 1.dp)
     )
@@ -2288,11 +2360,14 @@ internal fun KnownToggle(known: Boolean, onKnown: (Boolean) -> Unit, modifier: M
     }
 }
 
-/** The read-aloud player over the text: previous / pause-play / next sentence, speed, stop. */
+/** Playback controls in the reader's reserved header. */
 @Composable
-private fun ReadAloudBar(r: ReadAloud, modifier: Modifier = Modifier) {
+private fun ReadAloudBar(r: ReadAloud, onSeek: () -> Unit, modifier: Modifier = Modifier) {
     var voiceMenu by remember { mutableStateOf(false) }
+    var practiceMenu by remember { mutableStateOf(false) }
     if (voiceMenu) VoiceDialog(onDismiss = { voiceMenu = false })
+    if (practiceMenu) ReadAloudPracticeDialog(r, onDismiss = { practiceMenu = false },
+        onVoice = { practiceMenu = false; voiceMenu = true })
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
@@ -2300,26 +2375,24 @@ private fun ReadAloudBar(r: ReadAloud, modifier: Modifier = Modifier) {
         tonalElevation = 6.dp,
         shadowElevation = 6.dp
     ) {
-        Column(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = r::previous) { Icon(LexiconIcons.SkipBack, contentDescription = "Предыдущее предложение") }
-                IconButton(onClick = { if (r.playing) r.pause() else r.resume() }) {
-                    Icon(if (r.playing) LexiconIcons.Pause else LexiconIcons.Play,
-                        contentDescription = if (r.playing) "Пауза" else "Продолжить", tint = MaterialTheme.colorScheme.primary)
-                }
-                IconButton(onClick = r::next) { Icon(LexiconIcons.SkipForward, contentDescription = "Следующее предложение") }
-                Spacer(Modifier.weight(1f))
-                TextButton(onClick = { voiceMenu = true }) { Text("Голос") }
-                TextButton(onClick = {
-                    val i = ReadAloud.RATES.indexOfFirst { it >= r.rate - 0.01f }.let { if (it < 0) 0 else it }
-                    r.changeRate(ReadAloud.RATES[(i + 1) % ReadAloud.RATES.size])
-                }) { Text(String.format(java.util.Locale.ROOT, "%.1f×", r.rate)) }
-                IconButton(onClick = r::stop) { Icon(LexiconIcons.Close, contentDescription = "Остановить чтение") }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = { r.previous(); onSeek() }) { Icon(LexiconIcons.SkipBack, contentDescription = "Предыдущее предложение") }
+            IconButton(onClick = { if (r.playing) r.pause() else r.resume() }) {
+                Icon(if (r.playing) LexiconIcons.Pause else LexiconIcons.Play,
+                    contentDescription = when {
+                        r.playing -> "Пауза"
+                        r.sentenceFinished -> "Воспроизвести следующее предложение"
+                        else -> "Продолжить"
+                    }, tint = MaterialTheme.colorScheme.primary)
             }
-            if (r.message.isNotEmpty()) {
-                Text(r.message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(start = 12.dp, bottom = 6.dp))
+            IconButton(onClick = { r.next(); onSeek() }) { Icon(LexiconIcons.SkipForward, contentDescription = "Следующее предложение") }
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = { practiceMenu = true }) {
+                Icon(LexiconIcons.Settings, contentDescription = "Настройки озвучки", modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(if (r.practicePause) "Пауза" else speechRateLabel(r.rate))
             }
+            IconButton(onClick = r::stop) { Icon(LexiconIcons.Close, contentDescription = "Остановить чтение") }
         }
     }
 }

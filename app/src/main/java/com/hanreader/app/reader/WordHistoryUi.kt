@@ -18,6 +18,16 @@ internal class EncounterViewport {
     var viewport by mutableStateOf(Rect.Zero)
     val bounds = mutableStateMapOf<String, Pair<Int, Rect>>()
     val lines = mutableStateMapOf<String, List<ReaderLineRange>>()
+    fun lineBounds(block: Int, char: Int): Rect? {
+        for ((key, source) in bounds) {
+            val (index, rect) = source
+            if (index != block) continue
+            val line = lines[key]?.firstOrNull { char >= it.start && char < it.end } ?: continue
+            return Rect(rect.left, rect.top + line.top, rect.right, rect.top + line.bottom)
+        }
+        return null
+    }
+
     fun visible(): List<WikiVisibleSpan> = bounds.mapNotNull { (key, source) ->
         val (block, rect) = source
         if (!rect.overlaps(viewport)) null else {
