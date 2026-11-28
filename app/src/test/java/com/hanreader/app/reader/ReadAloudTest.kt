@@ -261,7 +261,7 @@ class ReadAloudTest {
         looper.idleFor(Duration.ofSeconds(1))
         finishCurrent(reader, tts)
         assertTrue(reader.practicePause)
-        assertEquals(List(3) { list[2].text }, tts.spokenTextList.drop(3))
+        assertEquals(List(3) { list[2].text }, tts.spokenTextList.drop(2))
         reader.toggleRepeat()
         assertFalse(reader.practicePause)
         assertEquals(list[3].text, tts.lastSpokenText)
