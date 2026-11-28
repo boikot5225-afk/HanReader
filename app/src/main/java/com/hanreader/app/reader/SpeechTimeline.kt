@@ -12,7 +12,7 @@ internal class SpeechTimeline private constructor(private val cues: List<Pair<In
 
     companion object {
         fun create(speech: Spoken, tokens: List<RToken>, sampleRate: Int, markers: List<SpeechMarker>,
-            durationMs: Int, estimatedUnitMs: Float = 0f): SpeechTimeline {
+            durationMs: Int, estimatedUnitMs: Float = 0f, pauses: AudioPauses? = null): SpeechTimeline {
             val words = tokens.filter { it.kind == TokenKind.HAN && it.start < speech.end && it.end > speech.start }
             val timed = if (sampleRate > 0 && durationMs > 0) markers.mapNotNull { marker ->
                 val ms = marker.frame * 1_000L / sampleRate
@@ -26,6 +26,8 @@ internal class SpeechTimeline private constructor(private val cues: List<Pair<In
                 return SpeechTimeline(timed, false)
             if (words.isEmpty() || durationMs <= 0 && estimatedUnitMs <= 0f)
                 return SpeechTimeline(emptyList(), true)
+
+            if (pauses != null && durationMs > 0) aligned(speech, words, pauses, durationMs)?.let { return it }
 
             var offset = speech.start
             var elapsed = 0.0
@@ -42,6 +44,40 @@ internal class SpeechTimeline private constructor(private val cues: List<Pair<In
             elapsed += pauseWeight(speech.text, offset - speech.start, speech.text.length)
             val unitMs = if (durationMs > 0) durationMs / elapsed else estimatedUnitMs.toDouble()
             return SpeechTimeline(weights.map { (at, span) -> (at * unitMs).toInt() to span }, true)
+        }
+
+        /**
+         * Without word markers: the recording's silences mark the commas and full stops, so each phrase
+         * gets its own stretch of audio and the error of the estimate stays inside one phrase.
+         */
+        private fun aligned(speech: Spoken, words: List<RToken>, pauses: AudioPauses, durationMs: Int): SpeechTimeline? {
+            val from = pauses.speechStartMs.coerceIn(0, durationMs)
+            val to = pauses.speechEndMs.coerceIn(from, durationMs)
+            if (to - from < 50) return null
+            val spans = words.map { maxOf(it.start, speech.start) until minOf(it.end, speech.end) }
+            val letters = spans.map { span -> span.count { speech.text[it - speech.start].isLetterOrDigit() }.coerceAtLeast(1) }
+            // Word i begins a new phrase when punctuation stands between it and the previous word.
+            val breaks = (1 until spans.size).filter { i ->
+                pauseWeight(speech.text, spans[i - 1].last + 1 - speech.start, spans[i].first - speech.start) > 0
+            }
+            val gaps = pauses.gaps.filter { it.first > from && it.last < to }
+            val chosen = if (breaks.isNotEmpty() && gaps.size >= breaks.size)
+                gaps.sortedByDescending { it.last - it.first }.take(breaks.size).sortedBy { it.first } else null
+            val starts = listOf(0) + (chosen?.let { breaks } ?: emptyList())
+            val ends = starts.drop(1) + spans.size
+            val cues = ArrayList<Pair<Int, IntRange>>()
+            for (g in starts.indices) {
+                val audioFrom = if (g == 0) from else chosen!![g - 1].last + 1
+                val audioTo = if (g == starts.lastIndex) to else chosen!![g].first
+                val group = starts[g] until ends[g]
+                val total = group.sumOf { letters[it] }.toDouble()
+                var done = 0
+                for (i in group) {
+                    cues += (audioFrom + (audioTo - audioFrom) * done / total).toInt() to spans[i]
+                    done += letters[i]
+                }
+            }
+            return SpeechTimeline(cues, true)
         }
 
         private fun pauseWeight(text: String, from: Int, to: Int): Double =

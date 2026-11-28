@@ -1,7 +1,6 @@
 package com.hanreader.app.reader
 
 import android.content.Context
-import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.os.Handler
 import android.os.Looper
@@ -11,14 +10,15 @@ import android.speech.tts.UtteranceProgressListener
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.hanreader.app.zh.TokenKind
 import java.io.File
+import kotlin.math.abs
 
 /** A sentence to read aloud: characters [start, end) of paragraph [block] in chapter [chapter]. */
-data class Spoken(val chapter: Int, val block: Int, val start: Int, val end: Int, val text: String,
-    val sentenceStart: Int = start)
+data class Spoken(val chapter: Int, val block: Int, val start: Int, val end: Int, val text: String)
 
 object Sentences {
     private val END get() = com.hanreader.app.lang.Languages.current.sentenceEnd.replace("\n", "")
@@ -64,22 +64,6 @@ object Sentences {
         return if (i < 0) list.size else i
     }
 
-    /** Use the page boundary even when the voice does not report word ranges. */
-    internal fun atPageBreaks(list: List<Spoken>, pages: List<Page>): List<Spoken> {
-        val breaks = pages.drop(1).groupBy({ it.firstBlock }, { it.firstChar })
-        return list.flatMap { sentence ->
-            val cuts = breaks[sentence.block].orEmpty().distinct().sorted().filter { it > sentence.start && it < sentence.end }
-            if (cuts.isEmpty()) listOf(sentence)
-            else (listOf(sentence.start) + cuts + sentence.end).zipWithNext().mapNotNull { (from, to) ->
-                val raw = sentence.text.substring(from - sentence.start, to - sentence.start)
-                val text = raw.trim()
-                if (!text.any(Char::isLetterOrDigit)) null
-                else sentence.copy(start = from + raw.indexOfFirst { !it.isWhitespace() },
-                    end = to - (raw.length - 1 - raw.indexOfLast { !it.isWhitespace() }), text = text)
-            }
-        }
-    }
-
     internal fun fromPosition(sentence: Spoken, char: Int): Spoken {
         if (char !in (sentence.start + 1) until sentence.end) return sentence
         val tail = sentence.text.substring(char - sentence.start).trimStart()
@@ -89,12 +73,16 @@ object Sentences {
 }
 
 internal enum class SpeechMode(val title: String) {
-    CONTINUOUS("Непрерывно"), SINGLE("Одно предложение"), REPEAT("Повтор предложения")
+    CONTINUOUS("Непрерывно"), SINGLE("Одно предложение")
 }
 
 /**
  * Reads a chapter aloud with Android's speech synthesis, one sentence at a time, so the screen
- * always knows which sentence (and, with engines that report it, which word) is being spoken.
+ * always knows which sentence (and which word) is being spoken.
+ *
+ * Normally each sentence is recorded to a file and played back: the next sentences are recorded
+ * while the current one plays (no silence between them), the speed changes at once, and the word
+ * highlight follows the audio position. When an engine cannot record, sentences are spoken directly.
  * A sentence finished moves on to the next; the chapter's end asks the screen for the next one.
  */
 @Stable
@@ -106,11 +94,24 @@ class ReadAloud internal constructor(context: Context, private val trackAudio: B
     private var pendingSpeak = false
     private val cacheDir = context.applicationContext.cacheDir
     private val audioCallbacks = Any()
-    private var audioFile: File? = null
     private var audioPlayer: MediaPlayer? = null
     private var audioTimeline: SpeechTimeline? = null
     private var chapterBlocks: List<ReaderBlock> = emptyList()
     private var canTrackAudio = trackAudio
+    private val media = ReadAloudMedia(context, this)
+
+    /** Recorded sentences: the one playing and the next ones, by utterance id. */
+    private class Clip(val index: Int, val speech: Spoken, val id: String, val file: File, val rate: Float) {
+        var sampleRate = 0
+        val markers = ArrayList<SpeechMarker>()
+        var usableMarkers = true
+        var ready = false
+        var failed = false
+    }
+    private val clips = LinkedHashMap<String, Clip>()
+    private var clipSerial = 0
+    /** The recording the current sentence waits for or plays. */
+    private var currentClip: Clip? = null
 
     /** Reading is on (the player is shown), playing or paused. */
     var active by mutableStateOf(false)
@@ -120,7 +121,7 @@ class ReadAloud internal constructor(context: Context, private val trackAudio: B
     /** The sentence being read. */
     var current by mutableStateOf<Spoken?>(null)
         private set
-    /** A queued fragment does not become visible until Android starts playing it. */
+    /** A sentence does not become visible until Android starts playing it. */
     var audible by mutableStateOf<Spoken?>(null)
         private set
     /** Characters of the word being spoken inside [audible]'s paragraph. */
@@ -138,25 +139,48 @@ class ReadAloud internal constructor(context: Context, private val trackAudio: B
     internal var mode by mutableStateOf(SpeechMode.entries.firstOrNull { it.name == prefs.getString("mode", null) }
         ?: SpeechMode.CONTINUOUS)
         private set
+    /** The repeat button: the current sentence is heard again [repetitions] times (0: until the button is off). */
+    internal var repeat by mutableStateOf(prefs.getBoolean("repeat", prefs.getString("mode", null) == "REPEAT"))
+        private set
     internal var repetitions by mutableStateOf(prefs.getInt("repetitions", 3).takeIf { it in REPETITIONS } ?: 3)
         private set
-    internal var pauseSeconds by mutableStateOf(prefs.getInt("pause_seconds", 0).takeIf { it in PAUSES } ?: 0)
+    /** Silence between sentences in continuous reading. */
+    internal var pauseSeconds by mutableStateOf(prefs.getInt("sentence_pause", 0).takeIf { it in PAUSES } ?: 0)
+        private set
+    /** Silence before a sentence is repeated. */
+    internal var repeatPauseSeconds by mutableStateOf(prefs.getInt("pause_seconds", 1).takeIf { it in PAUSES } ?: 1)
         private set
     internal var practicePause by mutableStateOf(false)
         private set
     internal var sentenceFinished by mutableStateOf(false)
         private set
+    /** The sentence being read (from 0) and how many the chapter has. */
+    var position by mutableIntStateOf(0)
+        private set
+    var total by mutableIntStateOf(0)
+        private set
+    /** Sleep timer: minutes chosen (0 off, [SLEEP_CHAPTER] at the chapter's end) and when it pauses ([SystemClock.uptimeMillis]). */
+    internal var sleepMinutes by mutableIntStateOf(0)
+        private set
+    internal var sleepAt by mutableStateOf<Long?>(null)
+        private set
+    private var stopAfterSentence = false
+    private val sleepCallbacks = Any()
+
+    /** The book being read: shown on the lock screen and in the notification. */
+    var title: String = ""
 
     /** Called when the chapter's last sentence is done: load the next chapter and call [start] again. */
     var onChapterEnd: (() -> Unit)? = null
 
     private var sentences: List<Spoken> = emptyList()
     private var index = 0
+        set(value) { field = value; position = value }
     private var offset: Int? = null
     private var completedPasses = 0
     private var pendingIndex: Int? = null
     private val practiceCallbacks = Any()
-    // Callbacks of an utterance that was replaced (pause, skip) are ignored.
+    // Callbacks of a directly spoken utterance that was replaced (pause, skip) are ignored.
     private var generation = 0
     private val markerCallbacks = Any()
     private var startedAt: Long? = null
@@ -176,17 +200,25 @@ class ReadAloud internal constructor(context: Context, private val trackAudio: B
         }
     }
 
-    /** Starts reading [chapter] at character [char] of paragraph [block]. */
-    fun start(chapter: ChapterContent, block: Int, char: Int, pages: List<Page> = emptyList()) {
+    /** Starts reading [chapter] at character [char] of paragraph [block] (mid-sentence: from that word). */
+    fun start(chapter: ChapterContent, block: Int, char: Int) = begin(chapter, block, char, fromWord = true)
+
+    /** Starts reading [chapter] from the beginning of the sentence holding character [char] of paragraph [block]. */
+    fun startSentence(chapter: ChapterContent, block: Int, char: Int) = begin(chapter, block, char, fromWord = false)
+
+    private fun begin(chapter: ChapterContent, block: Int, char: Int, fromWord: Boolean) {
         clearPractice()
+        if (chapterBlocks !== chapter.blocks) discardClips()
         canTrackAudio = trackAudio
         chapterBlocks = chapter.blocks
-        sentences = Sentences.atPageBreaks(Sentences.of(chapter), pages)
+        sentences = Sentences.of(chapter)
+        total = sentences.size
         index = Sentences.startAt(sentences, block, char)
-        offset = char.takeIf { sentences.getOrNull(index)?.block == block }
+        offset = char.takeIf { fromWord && sentences.getOrNull(index)?.block == block }
         active = true
-        playing = true
         message = ""
+        if (!takeFocus()) return
+        playing = true
         speakCurrent()
     }
 
@@ -196,59 +228,72 @@ class ReadAloud internal constructor(context: Context, private val trackAudio: B
         offset = restartOffset()
         playing = false
         pendingSpeak = false
+        media.paused()
         val prepared = audioPlayer
         if (prepared != null && audioTimeline != null) {
             main.removeCallbacksAndMessages(audioCallbacks)
-            if (runCatching { prepared.pause() }.isSuccess) return
+            if (runCatching { prepared.pause() }.isSuccess) { publish(); return }
         }
-        generation++
-        releaseTrackedAudio()
-        resetMarkerTiming()
-        tts?.stop()
+        if (currentClip == null) {
+            generation++
+            resetMarkerTiming()
+            tts?.stop()
+            // Recordings of the next sentences were cancelled with the speech.
+            dropUnfinishedClips()
+        }
+        releasePlayer()
+        publish()
     }
 
     fun resume() {
         if (!active) return
         message = ""
+        if (!takeFocus()) return
         playing = true
         val prepared = audioPlayer
         val timeline = audioTimeline
-        val speech = current
-        if (prepared != null && timeline != null && speech != null) {
+        val clip = currentClip
+        if (prepared != null && timeline != null && clip != null) {
             try {
+                applySpeed(prepared, clip)
                 prepared.start()
-                followPlayer(prepared, utteranceId, speech, timeline)
+                followPlayer(prepared, clip, timeline)
+                publish()
                 return
             } catch (_: IllegalStateException) {
-                releaseTrackedAudio()
+                releasePlayer()
             }
         }
         val next = pendingIndex
         if (next == null) speakCurrent() else advanceTo(next)
     }
 
+    fun toggle() = if (playing) pause() else resume()
+
     fun next() = move(1)
     fun previous() = move(-1)
 
     private fun move(by: Int) {
         if (!active || index !in sentences.indices) return
-        val next = if (by > 0) {
-            (index + 1 until sentences.size).firstOrNull { !sameSentence(index, it) } ?: return
-        } else sentenceHead((sentenceHead(index) - 1).takeIf { it >= 0 } ?: return)
+        val next = index + by
+        if (next !in sentences.indices) return
         clearPractice()
         index = next
         offset = null
         if (playing) speakCurrent() else {
-            releaseTrackedAudio()
+            releasePlayer()
+            currentClip = null
             current = sentences[index]
             audible = null
             word = null
             confirmedOffset = null
+            publish()
         }
     }
 
     fun stop() {
         clearPractice()
+        setSleep(0)
         active = false
         playing = false
         current = null
@@ -258,60 +303,81 @@ class ReadAloud internal constructor(context: Context, private val trackAudio: B
         offset = null
         pendingSpeak = false
         generation++
-        releaseTrackedAudio()
+        releasePlayer()
+        discardClips()
         resetMarkerTiming()
         tts?.stop()
         chapterBlocks = emptyList()
+        publish()
     }
 
-    /** Speech rate, 0.5..2 (1 = the engine's normal speed); takes effect from the next sentence. */
+    /** Speech rate, 0.5..2 (1 = the engine's normal speed); a recorded sentence changes speed at once. */
     fun changeRate(value: Float) {
         rate = value.coerceIn(0.5f, 2f)
         prefs.edit().putFloat("rate", rate).apply()
+        val player = audioPlayer
+        val clip = currentClip
+        if (player != null && clip != null) {
+            if (playing) applySpeed(player, clip)
+        } else if (playing && currentClip == null && audible != null) {
+            // Direct speech cannot change speed mid-way: say the rest of the sentence again at the new speed.
+            offset = restartOffset()
+            speakCurrent()
+        }
     }
 
     internal fun changePractice(mode: SpeechMode = this.mode, repetitions: Int = this.repetitions,
-        pauseSeconds: Int = this.pauseSeconds) {
-        require(repetitions in REPETITIONS && pauseSeconds in PAUSES)
-        val pendingPractice = pendingIndex != null && !sentenceFinished
-        if (this.mode != mode) completedPasses = if (pendingPractice) 1 else 0
+        pauseSeconds: Int = this.pauseSeconds, repeatPauseSeconds: Int = this.repeatPauseSeconds) {
+        require(repetitions in REPETITIONS && pauseSeconds in PAUSES && repeatPauseSeconds in PAUSES)
         this.mode = mode
         this.repetitions = repetitions
         this.pauseSeconds = pauseSeconds
-        if (pendingPractice) {
-            val repeat = shouldRepeat()
-            val next = if (repeat) sentenceHead(index) else index + 1
-            when {
-                !repeat && mode != SpeechMode.CONTINUOUS -> finishPractice(next)
-                !playing -> pendingIndex = next
-                next >= sentences.size -> advanceTo(next)
-                else -> waitBefore(next)
-            }
-        }
+        this.repeatPauseSeconds = repeatPauseSeconds
         prefs.edit().putString("mode", mode.name).putInt("repetitions", repetitions)
-            .putInt("pause_seconds", pauseSeconds).apply()
+            .putInt("sentence_pause", pauseSeconds).putInt("pause_seconds", repeatPauseSeconds).apply()
+        replan()
+    }
+
+    /** The repeat button. Turned off between repeats, reading goes on to the next sentence. */
+    internal fun toggleRepeat() {
+        repeat = !repeat
+        prefs.edit().putBoolean("repeat", repeat).apply()
+        replan()
+    }
+
+    // Settings changed between two passes: decide again what comes next.
+    private fun replan() {
+        if (pendingIndex != null && index in sentences.indices) afterPass()
     }
 
     internal fun replaySentence() {
         if (!active || index !in sentences.indices) return
         clearPractice()
-        index = sentenceHead(index)
         offset = null
         message = ""
+        if (!takeFocus()) return
         playing = true
         speakCurrent()
     }
 
-    private fun sameSentence(first: Int, second: Int): Boolean {
-        val a = sentences.getOrNull(first) ?: return false
-        val b = sentences.getOrNull(second) ?: return false
-        return a.block == b.block && a.sentenceStart == b.sentenceStart
-    }
-
-    private fun sentenceHead(position: Int): Int {
-        var first = position
-        while (first > 0 && sameSentence(position, first - 1)) first--
-        return first
+    /** Pauses after [minutes] (at the end of the sentence then playing), at the chapter's end ([SLEEP_CHAPTER]) or never (0). */
+    internal fun setSleep(minutes: Int) {
+        main.removeCallbacksAndMessages(sleepCallbacks)
+        stopAfterSentence = false
+        sleepMinutes = minutes
+        sleepAt = null
+        if (minutes > 0) {
+            val at = SystemClock.uptimeMillis() + minutes * 60_000L
+            sleepAt = at
+            main.postAtTime({
+                sleepAt = null
+                sleepMinutes = 0
+                if (playing) {
+                    val next = pendingIndex
+                    if (practicePause && next != null) finishPractice(next) else stopAfterSentence = true
+                }
+            }, sleepCallbacks, at)
+        }
     }
 
     private fun clearPractice() {
@@ -327,7 +393,7 @@ class ReadAloud internal constructor(context: Context, private val trackAudio: B
         practicePause = false
         sentenceFinished = false
         pendingIndex = null
-        if (!sameSentence(index, next)) completedPasses = 0
+        if (next != index) completedPasses = 0
         index = next
         offset = null
         speakCurrent()
@@ -339,10 +405,12 @@ class ReadAloud internal constructor(context: Context, private val trackAudio: B
         practicePause = false
         sentenceFinished = true
         playing = false
+        media.paused()
+        publish()
     }
 
-    private fun waitBefore(next: Int) {
-        if (pauseSeconds == 0) {
+    private fun waitBefore(next: Int, seconds: Int) {
+        if (seconds == 0) {
             advanceTo(next)
             return
         }
@@ -351,37 +419,51 @@ class ReadAloud internal constructor(context: Context, private val trackAudio: B
         practicePause = true
         main.postAtTime({
             if (playing && practicePause) advanceTo(next)
-        }, practiceCallbacks, SystemClock.uptimeMillis() + pauseSeconds * 1000L)
+        }, practiceCallbacks, SystemClock.uptimeMillis() + seconds * 1000L)
     }
 
-    private fun finishFragment() {
-        val next = index + 1
-        if (sameSentence(index, next)) {
-            advanceTo(next)
-            return
-        }
-        generation++
+    /** The sentence was heard to its end once more. */
+    private fun finishPass() {
+        if (currentClip == null) generation++
         resetMarkerTiming()
         completedPasses++
+        afterPass()
+    }
+
+    private fun afterPass() {
+        val again = shouldRepeat()
+        val next = if (again) index else index + 1
         when {
-            shouldRepeat() -> waitBefore(sentenceHead(index))
-            mode != SpeechMode.CONTINUOUS -> finishPractice(next)
-            next < sentences.size -> waitBefore(next)
+            stopAfterSentence -> { stopAfterSentence = false; finishPractice(next) }
+            !again && mode == SpeechMode.SINGLE -> finishPractice(next)
+            !playing -> { pendingIndex = next; sentenceFinished = false }
+            again -> waitBefore(next, repeatPauseSeconds)
+            next < sentences.size -> waitBefore(next, pauseSeconds)
             else -> advanceTo(next)
         }
     }
 
-    private fun shouldRepeat() = mode == SpeechMode.REPEAT && (repetitions == 0 || completedPasses < repetitions)
+    private fun shouldRepeat() = repeat && (repetitions == 0 || completedPasses < repetitions)
 
     fun close() {
         stop()
+        media.release()
         tts?.shutdown()
         tts = null
     }
 
+    private fun takeFocus(): Boolean {
+        if (media.requestFocus()) return true
+        message = "Звук занят другим приложением"
+        playing = false
+        publish()
+        return false
+    }
+
+    private fun publish() = media.update()
+
     private fun speakCurrent() {
-        if (audioFile != null && audioPlayer == null) tts?.stop()
-        releaseTrackedAudio()
+        releasePlayer()
         resetMarkerTiming()
         audible = null
         word = null
@@ -390,59 +472,120 @@ class ReadAloud internal constructor(context: Context, private val trackAudio: B
         val s = sentences.getOrNull(index)?.let { offset?.let { char -> Sentences.fromPosition(it, char) } ?: it }
         if (s == null) {
             current = null
+            currentClip = null
+            if (sleepMinutes == SLEEP_CHAPTER && sentences.isNotEmpty()) {
+                // The sleep timer ends with the chapter: ▶ goes on to the next one.
+                setSleep(0)
+                finishPractice(index)
+                return
+            }
             onChapterEnd?.invoke() ?: stop()
             return
         }
         current = s
+        publish()
         val engine = tts ?: return
         if (!ready) { pendingSpeak = true; return }
-        val lang = engine.setLanguage(com.hanreader.app.lang.Languages.current.locale)
-        if (lang == TextToSpeech.LANG_MISSING_DATA || lang == TextToSpeech.LANG_NOT_SUPPORTED) {
-            message = com.hanreader.app.lang.Languages.current.voiceMissing
-            pause()
-            return
-        }
-        engine.setSpeechRate(rate)
-        generation++
+        if (!setVoice(engine)) return
         if (canTrackAudio) {
-            val file = runCatching { File.createTempFile("amauta-speech-", ".wav", cacheDir) }.getOrNull()
-            if (file != null) {
-                audioFile = file
-                val id = utteranceId
-                if (engine.synthesizeToFile(s.text, null, file, id) == TextToSpeech.SUCCESS) {
-                    main.postAtTime({
-                        if (playing && isCurrent(id) && audioPlayer == null) trackedAudioFailed(id)
-                    }, audioCallbacks, SystemClock.uptimeMillis() + 15_000)
-                    return
+            val clip = clips.values.firstOrNull { it.index == index && it.speech == s && !it.failed }
+                ?: run {
+                    // Jumped elsewhere: recordings still queued for other sentences only delay this one.
+                    if (clips.values.any { !it.ready }) { dropUnfinishedClips(); engine.stop() }
+                    record(index, s)
                 }
-                releaseTrackedAudio()
+            if (clip != null) {
+                currentClip = clip
+                if (clip.ready) playClip(clip)
+                else main.postAtTime({
+                    if (playing && currentClip === clip && audioPlayer == null) trackedAudioFailed(clip.id)
+                }, audioCallbacks, SystemClock.uptimeMillis() + 15_000)
+                return
             }
             canTrackAudio = false
-            generation++
         }
+        currentClip = null
+        generation++
         if (engine.speak(s.text, TextToSpeech.QUEUE_FLUSH, null, utteranceId) == TextToSpeech.ERROR) {
             message = "Ошибка озвучки"
             pause()
         }
     }
 
-    /** The id of the utterance now expected ("ra-<generation>-<index>"); older ids are ignored. */
-    internal val utteranceId: String get() = "ra-$generation-$index"
+    private fun setVoice(engine: TextToSpeech): Boolean {
+        val lang = engine.setLanguage(com.hanreader.app.lang.Languages.current.locale)
+        if (lang == TextToSpeech.LANG_MISSING_DATA || lang == TextToSpeech.LANG_NOT_SUPPORTED) {
+            message = com.hanreader.app.lang.Languages.current.voiceMissing
+            pause()
+            return false
+        }
+        engine.setSpeechRate(rate)
+        return true
+    }
+
+    /** Asks the engine to record sentence [at] ([speech]); null if it refuses. */
+    private fun record(at: Int, speech: Spoken): Clip? {
+        val engine = tts ?: return null
+        engine.setSpeechRate(rate)
+        val file = runCatching { File.createTempFile("amauta-speech-", ".wav", cacheDir) }.getOrNull() ?: return null
+        val clip = Clip(at, speech, "rec-${++clipSerial}-$at", file, rate)
+        clips[clip.id] = clip
+        if (engine.synthesizeToFile(speech.text, null, file, clip.id) == TextToSpeech.SUCCESS) return clip
+        clips.remove(clip.id)
+        file.delete()
+        return null
+    }
+
+    /** Records the next sentences ahead, one at a time, and forgets the ones left behind. */
+    private fun prefetch() {
+        if (!canTrackAudio || !active) return
+        val keep = index..(index + PREFETCH)
+        for (clip in clips.values.toList()) {
+            if (clip.index !in keep && clip !== currentClip && clip.ready) forget(clip)
+        }
+        if (clips.values.any { !it.ready && !it.failed }) return
+        for (i in (index + 1)..(index + PREFETCH)) {
+            val s = sentences.getOrNull(i) ?: return
+            if (clips.values.none { it.index == i && it.speech == s }) {
+                record(i, s)
+                return
+            }
+        }
+    }
+
+    private fun forget(clip: Clip) {
+        clips.remove(clip.id)
+        clip.file.delete()
+    }
+
+    private fun dropUnfinishedClips() {
+        for (clip in clips.values.toList()) if (!clip.ready && clip !== currentClip) forget(clip)
+    }
+
+    private fun discardClips() {
+        for (clip in clips.values.toList()) forget(clip)
+        currentClip = null
+    }
+
+    /** The utterance now expected; older ids are ignored. */
+    internal val utteranceId: String get() = currentClip?.id ?: "ra-$generation-$index"
 
     private fun isCurrent(id: String?): Boolean = id == utteranceId
 
-    private fun releaseTrackedAudio() {
+    private fun releasePlayer() {
         main.removeCallbacksAndMessages(audioCallbacks)
         audioPlayer?.release()
         audioPlayer = null
         audioTimeline = null
-        audioFile?.delete()
-        audioFile = null
     }
 
     private fun trackedAudioFailed(id: String?) {
+        clips[id]?.failed = true
         if (!playing || !isCurrent(id)) return
         canTrackAudio = false
+        releasePlayer()
+        discardClips()
+        tts?.stop()
         if (audible != null) offset = restartOffset()
         speakCurrent()
     }
@@ -453,56 +596,63 @@ class ReadAloud internal constructor(context: Context, private val trackAudio: B
     private fun tokensFor(speech: Spoken): List<RToken> =
         (chapterBlocks.getOrNull(speech.block) as? ReaderBlock.Text)?.tokens.orEmpty()
 
-    private fun playTrackedAudio(file: File, id: String?) {
-        val speech = current ?: return
+    private fun applySpeed(player: MediaPlayer, clip: Clip) {
+        val speed = rate / clip.rate
+        if (abs(speed - 1f) < 0.01f && runCatching { player.playbackParams.speed }.getOrNull().let { it == null || abs(it - 1f) < 0.01f }) return
+        runCatching { player.playbackParams = player.playbackParams.setSpeed(speed) }
+    }
+
+    private fun playClip(clip: Clip) {
         if (audioPlayer != null) return
         main.removeCallbacksAndMessages(audioCallbacks)
         val player = MediaPlayer()
         audioPlayer = player
+        val speech = clip.speech
         try {
-            player.setAudioAttributes(AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-            player.setDataSource(file.absolutePath)
+            player.setAudioAttributes(ReadAloudMedia.ATTRIBUTES)
+            player.setDataSource(clip.file.absolutePath)
             player.setOnPreparedListener {
-                if (!playing || !isCurrent(id) || it !== audioPlayer) return@setOnPreparedListener
+                if (!playing || currentClip !== clip || it !== audioPlayer) return@setOnPreparedListener
                 try {
-                    val timeline = SpeechTimeline.create(speech, tokensFor(speech), sampleRate, waitingMarkers.toList(), it.duration)
-                    resetMarkerTiming()
+                    val timeline = SpeechTimeline.create(speech, tokensFor(speech), clip.sampleRate,
+                        if (clip.usableMarkers) clip.markers else emptyList(), it.duration, pauses = WavPauses.read(clip.file))
                     estimatedTracking = timeline.estimated
+                    applySpeed(it, clip)
                     it.start()
                     audioTimeline = timeline
-                    followPlayer(it, id, speech, timeline)
+                    followPlayer(it, clip, timeline)
                 } catch (_: IllegalStateException) {
-                    trackedAudioFailed(id)
+                    trackedAudioFailed(clip.id)
                 }
             }
             player.setOnCompletionListener {
-                if (playing && isCurrent(id) && it === audioPlayer) {
-                    releaseTrackedAudio()
-                    finishFragment()
+                if (playing && currentClip === clip && it === audioPlayer) {
+                    releasePlayer()
+                    finishPass()
                 }
             }
-            player.setOnErrorListener { _, _, _ -> trackedAudioFailed(id); true }
+            player.setOnErrorListener { _, _, _ -> trackedAudioFailed(clip.id); true }
             player.prepareAsync()
             main.postAtTime({
-                if (playing && isCurrent(id) && audible == null) trackedAudioFailed(id)
+                if (playing && currentClip === clip && audible == null) trackedAudioFailed(clip.id)
             }, audioCallbacks, SystemClock.uptimeMillis() + 5_000)
         } catch (_: Exception) {
-            trackedAudioFailed(id)
+            trackedAudioFailed(clip.id)
         }
+        prefetch()
     }
 
-    private fun followPlayer(player: MediaPlayer, id: String?, speech: Spoken, timeline: SpeechTimeline) {
-        if (!playing || !isCurrent(id) || player !== audioPlayer) return
+    private fun followPlayer(player: MediaPlayer, clip: Clip, timeline: SpeechTimeline) {
+        if (!playing || currentClip !== clip || player !== audioPlayer) return
         val position = try { player.currentPosition } catch (_: IllegalStateException) {
-            trackedAudioFailed(id)
+            trackedAudioFailed(clip.id)
             return
         }
         if (position > 0) {
-            audible = speech
+            audible = clip.speech
             showWord(timeline.wordAt(position))
         }
-        main.postAtTime({ followPlayer(player, id, speech, timeline) }, audioCallbacks, SystemClock.uptimeMillis() + 45)
+        main.postAtTime({ followPlayer(player, clip, timeline) }, audioCallbacks, SystemClock.uptimeMillis() + 45)
     }
 
     private fun showWord(range: IntRange?, resync: Boolean = false) {
@@ -513,7 +663,7 @@ class ReadAloud internal constructor(context: Context, private val trackAudio: B
     }
 
     private fun followDirectSpeech(id: String?, start: Long, timeline: SpeechTimeline) {
-        if (!playing || !isCurrent(id) || audioFile != null) return
+        if (!playing || !isCurrent(id) || currentClip != null) return
         val now = SystemClock.uptimeMillis()
         if (estimatedTracking) showWord(timeline.wordAt((now - start).toInt()))
         main.postAtTime({ followDirectSpeech(id, start, timeline) }, audioCallbacks, now + 45)
@@ -529,7 +679,7 @@ class ReadAloud internal constructor(context: Context, private val trackAudio: B
     }
 
     private fun scheduleMarkers() {
-        if (audioFile != null) return
+        if (currentClip != null) return
         val startTime = startedAt ?: return
         val id = utteranceId
         while (waitingMarkers.isNotEmpty()) {
@@ -550,7 +700,9 @@ class ReadAloud internal constructor(context: Context, private val trackAudio: B
     private val listener = object : UtteranceProgressListener() {
         override fun onBeginSynthesis(utteranceId: String?, sampleRateInHz: Int, audioFormat: Int, channelCount: Int) {
             main.post {
-                if (!playing || !isCurrent(utteranceId) || sampleRateInHz <= 0) return@post
+                if (sampleRateInHz <= 0) return@post
+                clips[utteranceId]?.let { it.sampleRate = sampleRateInHz; return@post }
+                if (!playing || !isCurrent(utteranceId)) return@post
                 sampleRate = sampleRateInHz
                 scheduleMarkers()
             }
@@ -559,7 +711,7 @@ class ReadAloud internal constructor(context: Context, private val trackAudio: B
         override fun onStart(utteranceId: String?) {
             val at = SystemClock.uptimeMillis()
             main.post {
-                if (!playing || !isCurrent(utteranceId) || startedAt != null || audioFile != null) return@post
+                if (!playing || !isCurrent(utteranceId) || startedAt != null || currentClip != null) return@post
                 val speech = current ?: return@post
                 startedAt = at
                 audible = speech
@@ -573,27 +725,47 @@ class ReadAloud internal constructor(context: Context, private val trackAudio: B
 
         override fun onDone(utteranceId: String?) {
             main.post {
-                if (!playing || !isCurrent(utteranceId)) return@post
-                val recording = audioFile
-                if (recording != null) playTrackedAudio(recording, utteranceId)
-                else {
-                    main.removeCallbacksAndMessages(audioCallbacks)
-                    finishFragment()
+                val clip = clips[utteranceId]
+                if (clip != null) {
+                    clip.ready = true
+                    if (playing && currentClip === clip && audioPlayer == null) playClip(clip) else prefetch()
+                    return@post
                 }
+                if (!playing || !isCurrent(utteranceId)) return@post
+                main.removeCallbacksAndMessages(audioCallbacks)
+                finishPass()
             }
         }
 
         @Deprecated("Deprecated in Java")
         override fun onError(utteranceId: String?) {
             main.post {
+                val clip = clips[utteranceId]
+                if (clip != null) {
+                    if (clip === currentClip) trackedAudioFailed(utteranceId) else forget(clip.also { it.failed = true })
+                    return@post
+                }
                 if (!playing || !isCurrent(utteranceId)) return@post
-                if (audioFile != null) trackedAudioFailed(utteranceId)
-                else { message = "Ошибка озвучки"; pause() }
+                message = "Ошибка озвучки"; pause()
             }
         }
 
         override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {
             main.post {
+                val clip = clips[utteranceId]
+                if (clip != null) {
+                    // A recording's frames count from the start of its file: kept for the playback timeline.
+                    val s = clip.speech
+                    if (start < 0 || start >= end || end > s.text.length || frame < 0 || !clip.usableMarkers) return@post
+                    val prior = clip.markers.lastOrNull()
+                    val range = (s.start + start) until (s.start + end)
+                    if (prior != null && frame <= prior.frame) {
+                        if (frame == prior.frame && range.first != prior.range.first) clip.usableMarkers = false
+                        return@post
+                    }
+                    if (clip.markers.size < 512) clip.markers += SpeechMarker(frame, range)
+                    return@post
+                }
                 val s = current ?: return@post
                 if (!playing || !isCurrent(utteranceId) || start < 0 || start >= end || end > s.text.length ||
                     frame < 0 || !hasUsableFrames || waitingMarkers.size >= 128) return@post
@@ -605,7 +777,7 @@ class ReadAloud internal constructor(context: Context, private val trackAudio: B
                         hasUsableFrames = false
                         main.removeCallbacksAndMessages(markerCallbacks)
                         waitingMarkers.clear()
-                        if (audioFile == null) estimatedTracking = true
+                        estimatedTracking = true
                     }
                     return@post
                 }
@@ -620,6 +792,11 @@ class ReadAloud internal constructor(context: Context, private val trackAudio: B
         val RATES = listOf(0.6f, 0.8f, 1.0f, 1.2f, 1.5f)
         internal val REPETITIONS = listOf(2, 3, 5, 0)
         internal val PAUSES = listOf(0, 1, 2, 3, 5)
+        /** Sleep timer choices in minutes; [SLEEP_CHAPTER]: at the end of the chapter. */
+        internal const val SLEEP_CHAPTER = -1
+        internal val SLEEP = listOf(0, 10, 20, 30, 60, SLEEP_CHAPTER)
+        /** How many sentences after the current one are recorded in advance. */
+        private const val PREFETCH = 2
     }
 }
 

@@ -217,8 +217,17 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     // Reading aloud: one sentence at a time, the page follows the voice.
     val readAloud = remember(context) { ReadAloud(context) }
     DisposableEffect(readAloud) { onDispose { readAloud.close() } }
-    LaunchedEffect(wikiTarget, showKnowledge) {
-        if ((wikiTarget != null || showKnowledge) && readAloud.playing) readAloud.pause()
+    readAloud.title = book.entity.title
+    // A card over the text pauses the voice; closing it goes on reading.
+    val speechCovered = selection != null || bookNote != null || wikiTarget != null || showKnowledge || showPrepare || summaryOpen != null
+    var resumeAfterSheet by remember { mutableStateOf(false) }
+    LaunchedEffect(speechCovered) {
+        if (speechCovered) {
+            if (readAloud.playing) { readAloud.pause(); resumeAfterSheet = true }
+        } else {
+            if (resumeAfterSheet && readAloud.active && !readAloud.playing) readAloud.resume()
+            resumeAfterSheet = false
+        }
     }
     ImmersiveEffects(hideBars = !chrome && !sheetOpen, keepOn = appearance.keepScreenOn || readAloud.playing, brightness = appearance.brightness)
 
@@ -230,7 +239,6 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     val colors = rubyColors(appearance, spec)
 
     val chapter = book.chapter
-    var speechPages by remember(book.entity.id, chapter?.index, appearance.mode) { mutableStateOf<List<Page>?>(null) }
     var scrollToSpeech by remember { mutableStateOf<(suspend (Int, Int) -> Unit)?>(null) }
     val matcher = remember(known, engine) { KnownMatcher(known, engine) }
     // Words of this chapter treated as known (marked, learned or transparent compounds of them).
@@ -552,14 +560,13 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
         if (c != null && c.index < chapterCount - 1) vm.goToChapter(c.index + 1) else readAloud.stop()
     }
     // A new chapter on screen while reading (the previous one ended, or the reader went there): read it from its position.
-    LaunchedEffect(chapter?.index, speechPages, appearance.mode) {
+    LaunchedEffect(chapter?.index) {
         val c = chapter ?: return@LaunchedEffect
         if (readAloud.active && readAloud.chapterIndex != c.index) {
             if (!readAloud.playing) readAloud.stop()
-            else if (appearance.mode != ReadingMode.PAGES || speechPages != null) {
+            else {
                 val here = book.entity.chapterIndex == c.index
-                readAloud.start(c, if (here) book.entity.blockIndex else 0, if (here) book.entity.charOffset else 0,
-                    speechPages.orEmpty())
+                readAloud.start(c, if (here) book.entity.blockIndex else 0, if (here) book.entity.charOffset else 0)
             }
         }
     }
@@ -574,15 +581,6 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
         if (readAloud.playing) followSpeech(readAloud.audible)
     }
     val pauseSpeechForNavigation = { if (readAloud.playing) readAloud.pause() }
-    // Leaving the app pauses: without a background service Android may stop the voice at any moment.
-    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
-    DisposableEffect(lifecycle, readAloud) {
-        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP && readAloud.playing) readAloud.pause()
-        }
-        lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer) }
-    }
 
     /** Jump to a paragraph, remembering where the reader was. */
     fun jump(toChapter: Int, toBlock: Int, toChar: Int = 0) {
@@ -630,7 +628,6 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
                 bookmarkedBlocks = chapterBookmarks.map { it.blockIndex }.toSet(),
                 onCancelLoading = { vm.closeBook(); onClose() }, onSaveLoadingReport = saveLoadingReport,
                 hideRunningHeader = readAloud.active && !chrome,
-                onSpeechPages = { speechPages = it },
                 onManualNavigation = pauseSpeechForNavigation
             )
             else -> ScrollChapter(
@@ -692,12 +689,12 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
                     onReadAloud = {
                         val c = chapter
                         if (readAloud.active) readAloud.stop()
-                        else if (c != null && (appearance.mode != ReadingMode.PAGES || speechPages != null)) {
+                        else if (c != null) {
                             val visible = encounterSpans.firstOrNull()
                             val here = book.entity.chapterIndex == c.index
                             val block = visible?.block ?: if (here) book.entity.blockIndex else 0
                             val char = visible?.start ?: if (here) book.entity.charOffset else 0
-                            readAloud.start(c, block, char, speechPages.orEmpty())
+                            readAloud.start(c, block, char)
                             chrome = false
                         }
                     },
@@ -1047,6 +1044,11 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
             onSplit = { w, split -> vm.setSplit(w, split); selection = null },
             onChange = { selection = it },
             onDismiss = { selection = null },
+            onReadFromHere = {
+                resumeAfterSheet = false
+                readAloud.startSentence(chapter, sel.block, block.tokens[sel.first].start)
+                selection = null
+            },
             recommendations = recommended.associateBy { it.word }.let { byLemma ->
                 // The word card looks a recommendation up by the word on the page: Spanish forms too.
                 val eng = engine
@@ -1258,7 +1260,6 @@ internal fun PagedChapter(
     imageAspect: (suspend (String) -> Float?)? = null,
     imageContent: (@Composable (String) -> Unit)? = null,
     hideRunningHeader: Boolean = false,
-    onSpeechPages: ((List<Page>?) -> Unit)? = null,
     onManualNavigation: (() -> Unit)? = null
 ) {
     val density = LocalDensity.current
@@ -1325,10 +1326,6 @@ internal fun PagedChapter(
                 onRetry = { retry++ }, onScroll = { AppearanceStore.update { it.copy(mode = ReadingMode.SCROLL) } },
                 onSaveReport = saveReport)
             return@BoxWithConstraints
-        }
-        if (onSpeechPages != null) DisposableEffect(list) {
-            onSpeechPages(list)
-            onDispose { onSpeechPages(null) }
         }
         val manualNavigation by rememberUpdatedState(onManualNavigation)
         val hasPrev = chapter.index > 0
@@ -1860,6 +1857,8 @@ internal fun WordSheet(
     onSplit: (String, Boolean) -> Unit = { _, _ -> },
     onChange: (Selection) -> Unit,
     onDismiss: () -> Unit,
+    /** Starts reading aloud from the sentence of the word. */
+    onReadFromHere: (() -> Unit)? = null,
     onSave: (String, String, String, String, (Result<Boolean>) -> Unit) -> Unit,
     recommendations: Map<String, Recommendation> = emptyMap(),
     userNames: Set<String> = emptySet(),
@@ -2044,6 +2043,9 @@ internal fun WordSheet(
                 }
                 OutlinedButton(onClick = { speaker.speak(sentence, STUDY_LANGUAGE) }) {
                     Icon(LexiconIcons.Volume, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Фраза")
+                }
+                if (onReadFromHere != null) OutlinedButton(onClick = onReadFromHere) {
+                    Icon(LexiconIcons.Play, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Читать отсюда")
                 }
             }
             Surface(
@@ -2386,11 +2388,27 @@ private fun ReadAloudBar(r: ReadAloud, onSeek: () -> Unit, modifier: Modifier = 
                     }, tint = MaterialTheme.colorScheme.primary)
             }
             IconButton(onClick = { r.next(); onSeek() }) { Icon(LexiconIcons.SkipForward, contentDescription = "Следующее предложение") }
+            IconButton(onClick = r::toggleRepeat) {
+                Icon(LexiconIcons.Repeat,
+                    contentDescription = if (r.repeat) "Повтор предложения включён" else "Повторять предложение",
+                    tint = if (r.repeat) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
+            }
             Spacer(Modifier.weight(1f))
             TextButton(onClick = { practiceMenu = true }) {
                 Icon(LexiconIcons.Settings, contentDescription = "Настройки озвучки", modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text(if (r.practicePause) "Пауза" else speechRateLabel(r.rate))
+                val left = sleepMinutesLeft(r)
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(if (r.practicePause) "Пауза" else speechRateLabel(r.rate))
+                    Text(
+                        "${(r.position + 1).coerceAtMost(r.total)}/${r.total}" + when {
+                            left != null -> " · сон $left′"
+                            r.sleepMinutes == ReadAloud.SLEEP_CHAPTER -> " · сон ⏹"
+                            else -> ""
+                        },
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
             IconButton(onClick = r::stop) { Icon(LexiconIcons.Close, contentDescription = "Остановить чтение") }
         }

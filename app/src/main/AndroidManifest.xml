@@ -2,6 +2,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- Optional DeepSeek context checks, enabled by the reader. -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Reading aloud goes on with the screen off or another app in front. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
+    <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <queries>
         <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>
         <!-- Translator apps that take selected text («Открыть в переводчике»). -->
@@ -61,5 +65,7 @@
                 <data android:mimeType="application/octet-stream"/>
             </intent-filter>
         </activity>
+        <service android:name=".reader.ReadAloudService" android:exported="false"
+            android:foregroundServiceType="mediaPlayback"/>
     </application>
 </manifest>

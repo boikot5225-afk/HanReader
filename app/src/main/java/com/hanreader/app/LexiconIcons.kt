@@ -77,6 +77,7 @@ object LexiconIcons {
     }
     val Headphones by lazy { line("headphones", "M4 15V12A8 8 0 0 1 20 12V15", "M4 15H7V20H4Z", "M17 15H20V20H17Z") }
     val Pause by lazy { line("pause", "M8 5V19M16 5V19") }
+    val Repeat by lazy { line("repeat", "M17 3L20 6L17 9", "M4 11V9.5A3.5 3.5 0 0 1 7.5 6H20", "M7 21L4 18L7 15", "M20 13V14.5A3.5 3.5 0 0 1 16.5 18H4") }
     val SkipBack by lazy { line("skip_back", "M6 5V19", "M18 5L9 12L18 19Z") }
     val SkipForward by lazy { line("skip_forward", "M18 5V19", "M6 5L15 12L6 19Z") }
     val Search by lazy { line("search", "M11 4A7 7 0 1 0 11 18A7 7 0 1 0 11 4Z", "M20 20L16.5 16.5") }

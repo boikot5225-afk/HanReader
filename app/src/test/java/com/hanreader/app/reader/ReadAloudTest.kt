@@ -47,22 +47,16 @@ class ReadAloudTest {
     }
 
     @Test
-    fun startsAtTheVisiblePartAndSplitsAtPageTurns() {
+    fun startsAtTheVisibleWord() {
         val sentence = Sentences.of(chapter)[1]
-        val cut = sentence.start + 5
-        val pages = listOf(Page(emptyList(), sentence.block, 0), Page(emptyList(), sentence.block, 0, cut))
-        val parts = Sentences.atPageBreaks(listOf(sentence), pages)
-        assertEquals(listOf(sentence.text.take(5), sentence.text.drop(5)), parts.map { it.text })
-        assertEquals(cut, parts[1].start)
-        assertEquals(sentence.start, parts[1].sentenceStart)
-        val visible = Sentences.fromPosition(parts[1], cut + 1)
-        assertEquals(cut + 1, visible.start)
-        assertEquals(sentence.text.drop(6), visible.text)
-        assertEquals(1, Sentences.startAt(parts, sentence.block, cut))
+        val visible = Sentences.fromPosition(sentence, sentence.start + 5)
+        assertEquals(sentence.start + 5, visible.start)
+        assertEquals(sentence.text.drop(5), visible.text)
+        assertEquals(sentence, Sentences.fromPosition(sentence, sentence.start))
     }
 
     @Test
-    fun playbackAndSentenceButtonsKeepPageBoundariesInOrder() {
+    fun sentenceButtonsMoveByWholeSentences() {
         ShadowTextToSpeech.addLanguageAvailability(Locale.SIMPLIFIED_CHINESE)
         val reader = ReadAloud(app, trackAudio = false)
         val tts = shadowOf(ShadowTextToSpeech.getLastTextToSpeechInstance())
@@ -70,17 +64,19 @@ class ReadAloudTest {
         shadowOf(Looper.getMainLooper()).idle()
         val sentences = Sentences.of(chapter)
         val sentence = sentences[1]
-        val cut = sentence.start + 5
-        val pages = listOf(Page(emptyList(), 0, 0), Page(emptyList(), sentence.block, 0, cut))
         reader.onChapterEnd = {}
-        reader.start(chapter, sentence.block, cut, pages)
+        reader.start(chapter, sentence.block, sentence.start + 5)
         assertEquals(sentence.text.drop(5), tts.lastSpokenText)
-        assertEquals(cut, reader.current?.start)
         reader.pause()
         reader.next()
         assertEquals(sentences[2], reader.current)
+        assertEquals(2, reader.position)
+        assertEquals(sentences.size, reader.total)
         reader.previous()
-        assertEquals(sentence.text.take(5), reader.current?.text)
+        assertEquals(sentence, reader.current)
+        // "Read from here" starts at the beginning of the word's sentence.
+        reader.startSentence(chapter, sentence.block, sentence.start + 5)
+        assertEquals(sentence.text, tts.lastSpokenText)
         reader.close()
     }
 
@@ -188,21 +184,16 @@ class ReadAloudTest {
 
     @Test
     @Config(shadows = [ManualTtsShadow::class])
-    fun singleSentenceStopsOnlyAfterItsNextPage() {
+    fun singleSentenceStopsAfterIt() {
         val (reader, tts) = newManualReader()
         val list = Sentences.of(chapter)
         val sentence = list[1]
-        val cut = sentence.start + 5
-        val pages = listOf(Page(emptyList(), 0, 0), Page(emptyList(), sentence.block, 0, cut))
         reader.changePractice(mode = SpeechMode.SINGLE)
-        reader.start(chapter, sentence.block, sentence.start, pages)
-        finishCurrent(reader, tts)
-        assertTrue(reader.playing)
-        assertEquals(sentence.text.drop(5), tts.lastSpokenText)
+        reader.start(chapter, sentence.block, sentence.start)
         finishCurrent(reader, tts)
         assertFalse(reader.playing)
         assertTrue(reader.sentenceFinished)
-        assertEquals(2, tts.spokenTextList.size)
+        assertEquals(1, tts.spokenTextList.size)
         reader.resume()
         assertEquals(list[2].text, tts.lastSpokenText)
         reader.replaySentence()
@@ -218,7 +209,8 @@ class ReadAloudTest {
         val looper = shadowOf(Looper.getMainLooper())
         val list = Sentences.of(chapter)
         val sentence = list[1]
-        reader.changePractice(SpeechMode.REPEAT, repetitions = 2, pauseSeconds = 1)
+        reader.changePractice(SpeechMode.SINGLE, repetitions = 2, repeatPauseSeconds = 1)
+        reader.toggleRepeat()
         reader.start(chapter, sentence.block, sentence.start)
         finishCurrent(reader, tts)
         assertTrue(reader.practicePause)
@@ -239,11 +231,61 @@ class ReadAloudTest {
         reader.close()
 
         ReadAloud(app, trackAudio = false).also { restored ->
-            assertEquals(SpeechMode.REPEAT, restored.mode)
+            assertEquals(SpeechMode.SINGLE, restored.mode)
+            assertTrue(restored.repeat)
             assertEquals(2, restored.repetitions)
-            assertEquals(1, restored.pauseSeconds)
+            assertEquals(1, restored.repeatPauseSeconds)
             restored.close()
         }
+    }
+
+    @Test
+    @Config(shadows = [ManualTtsShadow::class])
+    fun repeatButtonRepeatsThenReadingGoesOn() {
+        val (reader, tts) = newManualReader()
+        val looper = shadowOf(Looper.getMainLooper())
+        val list = Sentences.of(chapter)
+        reader.changePractice(SpeechMode.CONTINUOUS, repetitions = 2, repeatPauseSeconds = 1)
+        reader.toggleRepeat()
+        reader.start(chapter, list[1].block, list[1].start)
+        finishCurrent(reader, tts)
+        looper.idleFor(Duration.ofSeconds(1))
+        finishCurrent(reader, tts)
+        assertEquals(listOf(list[1].text, list[1].text, list[2].text), tts.spokenTextList)
+
+        // Until the button is off: turning it off during the pause goes on at once.
+        reader.changePractice(repetitions = 0)
+        finishCurrent(reader, tts)
+        looper.idleFor(Duration.ofSeconds(1))
+        finishCurrent(reader, tts)
+        looper.idleFor(Duration.ofSeconds(1))
+        finishCurrent(reader, tts)
+        assertTrue(reader.practicePause)
+        assertEquals(List(3) { list[2].text }, tts.spokenTextList.drop(3))
+        reader.toggleRepeat()
+        assertFalse(reader.practicePause)
+        assertEquals(list[3].text, tts.lastSpokenText)
+        reader.close()
+    }
+
+    @Test
+    fun sleepTimerAtTheChapterEndPausesInsteadOfTurningThePage() {
+        ShadowTextToSpeech.addLanguageAvailability(Locale.SIMPLIFIED_CHINESE)
+        val reader = ReadAloud(app, trackAudio = false)
+        val tts = shadowOf(ShadowTextToSpeech.getLastTextToSpeechInstance())
+        tts.onInitListener.onInit(TextToSpeech.SUCCESS)
+        shadowOf(Looper.getMainLooper()).idle()
+        var chapterEnded = 0
+        reader.onChapterEnd = { chapterEnded++ }
+        val list = Sentences.of(chapter)
+        reader.setSleep(ReadAloud.SLEEP_CHAPTER)
+        reader.start(chapter, list.last().block, list.last().start)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(0, chapterEnded)
+        assertTrue(reader.active)
+        assertFalse(reader.playing)
+        assertEquals(0, reader.sleepMinutes)
+        reader.close()
     }
 
     @Test
@@ -285,16 +327,21 @@ class ReadAloudTest {
         looper.idleFor(Duration.ofMillis(1_200))
         assertTrue(reader.word!!.first > first)
 
+        // The next sentence is recorded while this one plays.
+        assertEquals(Sentences.of(chapter)[2].text, tts.lastSynthesizeToFileText)
+        val prefetched = tts.lastSynthesizeToFile
+
         reader.pause()
         val paused = reader.word
         looper.idleFor(Duration.ofSeconds(1))
         assertEquals(paused, reader.word)
         reader.resume()
-        assertEquals(recording, tts.lastSynthesizeToFile)
+        assertEquals(prefetched, tts.lastSynthesizeToFile)
         looper.idleFor(Duration.ofMillis(250))
         assertTrue(reader.word!!.first >= paused!!.first)
         reader.close()
         assertFalse(recording.exists())
+        assertFalse(prefetched.exists())
     }
 
     @Test
@@ -310,6 +357,25 @@ class ReadAloudTest {
         assertNull(timeline.wordAt(49))
         assertEquals(10..11, timeline.wordAt(799))
         assertEquals(12..13, timeline.wordAt(800))
+    }
+
+    @Test
+    fun timelineWithoutMarkersFollowsTheSilencesOfTheRecording() {
+        val rate = 1_000
+        val samples = ShortArray(2_000) { i -> if (i < 100 || i in 800 until 1_000 || i >= 1_900) 0 else 3_000 }
+        val pauses = WavPauses.of(samples, rate)!!
+        assertEquals(100, pauses.speechStartMs)
+        assertEquals(1_900, pauses.speechEndMs)
+        assertEquals(listOf(800 until 1_000), pauses.gaps)
+
+        val tokens = listOf(
+            RToken("银行", "", com.hanreader.app.zh.TokenKind.HAN, 10, 12, true),
+            RToken("门口", "", com.hanreader.app.zh.TokenKind.HAN, 13, 15, true)
+        )
+        val timeline = SpeechTimeline.create(Spoken(0, 0, 10, 16, "银行，门口。"), tokens, 0, emptyList(), 2_000, pauses = pauses)
+        assertTrue(timeline.estimated)
+        assertEquals(10..11, timeline.wordAt(999))
+        assertEquals(13..14, timeline.wordAt(1_000))
     }
 
     private fun newManualReader(): Pair<ReadAloud, ShadowTextToSpeech> {
