@@ -122,11 +122,13 @@ internal class ReadAloudMedia(context: Context, private val reader: ReadAloud) {
             serviceStarted = runCatching {
                 app.startForegroundService(Intent(app, ReadAloudService::class.java))
             }.isSuccess
-        } else if (Build.VERSION.SDK_INT < 33 ||
-            app.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            // Without the permission the system media controls still follow the session.
-            runCatching { app.getSystemService(NotificationManager::class.java)?.notify(NOTIFICATION_ID, notification()) }
-        }
+        } else postNotification()
+    }
+
+    // Media session notifications are exempt from POST_NOTIFICATIONS (Android 13+).
+    @android.annotation.SuppressLint("NotificationPermission")
+    private fun postNotification() {
+        runCatching { app.getSystemService(NotificationManager::class.java)?.notify(NOTIFICATION_ID, notification()) }
     }
 
     private fun setNoisy(on: Boolean) {
