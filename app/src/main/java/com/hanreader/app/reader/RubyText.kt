@@ -542,7 +542,10 @@ fun RubyParagraph(
                 )
                 if (spoken != null && p.token in spoken && t.kind == TokenKind.HAN) {
                     val yLine = p.lineTop + laid.hanTop + laid.hanHeight - 2f
-                    drawLine(colors.note.copy(alpha = if (spokenWord) 1f else 0.55f),
+                    if (spokenWord && !selected) drawRoundRect(colors.recommendedLine.copy(alpha = 0.22f),
+                        Offset(p.x, p.lineTop + laid.hanTop), Size(inner, laid.hanHeight),
+                        cornerRadius = CornerRadius(4.dp.toPx()))
+                    drawLine(if (spokenWord) colors.recommendedLine else colors.note.copy(alpha = 0.55f),
                         Offset(p.x, yLine), Offset(p.x + p.width - gapPx, yLine),
                         strokeWidth = if (spokenWord) 4.dp.toPx() else 1.dp.toPx())
                 }

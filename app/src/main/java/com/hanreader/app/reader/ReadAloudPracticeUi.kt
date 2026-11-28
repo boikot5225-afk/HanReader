@@ -26,6 +26,8 @@ internal fun ReadAloudPracticeDialog(reader: ReadAloud, onDismiss: () -> Unit, o
         title = { Text("Настройки озвучки") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (reader.estimatedTracking) Text("Подсветка слов приблизительная.",
+                    style = MaterialTheme.typography.bodySmall)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (mode in SpeechMode.entries) {
                         FilterChip(selected = reader.mode == mode, onClick = { reader.changePractice(mode = mode) },

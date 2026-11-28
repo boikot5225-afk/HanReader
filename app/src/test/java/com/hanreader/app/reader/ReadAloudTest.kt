@@ -18,7 +18,9 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
+import org.robolectric.shadows.ShadowMediaPlayer
 import org.robolectric.shadows.ShadowTextToSpeech
+import org.robolectric.shadows.util.DataSource
 import java.time.Duration
 import java.util.Locale
 
@@ -62,7 +64,7 @@ class ReadAloudTest {
     @Test
     fun playbackAndSentenceButtonsKeepPageBoundariesInOrder() {
         ShadowTextToSpeech.addLanguageAvailability(Locale.SIMPLIFIED_CHINESE)
-        val reader = ReadAloud(app)
+        val reader = ReadAloud(app, trackAudio = false)
         val tts = shadowOf(ShadowTextToSpeech.getLastTextToSpeechInstance())
         tts.onInitListener.onInit(TextToSpeech.SUCCESS)
         shadowOf(Looper.getMainLooper()).idle()
@@ -86,7 +88,7 @@ class ReadAloudTest {
     @Config(shadows = [ManualTtsShadow::class])
     fun earlyRangesWaitForPlaybackAndTheirFrames() {
         ShadowTextToSpeech.addLanguageAvailability(Locale.SIMPLIFIED_CHINESE)
-        val reader = ReadAloud(app)
+        val reader = ReadAloud(app, trackAudio = false)
         val tts = shadowOf(ShadowTextToSpeech.getLastTextToSpeechInstance())
         val looper = shadowOf(Looper.getMainLooper())
         tts.onInitListener.onInit(TextToSpeech.SUCCESS)
@@ -193,7 +195,7 @@ class ReadAloudTest {
         assertEquals(list[2].text, tts.lastSpokenText)
         reader.close()
 
-        ReadAloud(app).also { restored ->
+        ReadAloud(app, trackAudio = false).also { restored ->
             assertEquals(SpeechMode.REPEAT, restored.mode)
             assertEquals(2, restored.repetitions)
             assertEquals(1, restored.pauseSeconds)
@@ -216,9 +218,60 @@ class ReadAloudTest {
         reader.close()
     }
 
-    private fun newManualReader(): Pair<ReadAloud, ShadowTextToSpeech> {
+    @Test
+    @Config(shadows = [ManualTtsShadow::class])
+    fun trackedVoiceWithoutMarkersMovesWithPlaybackAndResumesTheSameAudio() {
         ShadowTextToSpeech.addLanguageAvailability(Locale.SIMPLIFIED_CHINESE)
         val reader = ReadAloud(app)
+        val tts = shadowOf(ShadowTextToSpeech.getLastTextToSpeechInstance())
+        val looper = shadowOf(Looper.getMainLooper())
+        tts.onInitListener.onInit(TextToSpeech.SUCCESS)
+        looper.idle()
+        val sentence = Sentences.of(chapter)[1]
+        reader.start(chapter, sentence.block, sentence.start)
+        val recording = tts.lastSynthesizeToFile
+        assertEquals(sentence.text, tts.lastSynthesizeToFileText)
+        assertNull(reader.audible)
+
+        ShadowMediaPlayer.addMediaInfo(DataSource.toDataSource(recording.absolutePath),
+            ShadowMediaPlayer.MediaInfo(3_000, 0))
+        finishCurrent(reader, tts)
+        looper.idleFor(Duration.ofMillis(100))
+        val first = reader.word!!.first
+        assertTrue(reader.estimatedTracking)
+        looper.idleFor(Duration.ofMillis(1_200))
+        assertTrue(reader.word!!.first > first)
+
+        reader.pause()
+        val paused = reader.word
+        looper.idleFor(Duration.ofSeconds(1))
+        assertEquals(paused, reader.word)
+        reader.resume()
+        assertEquals(recording, tts.lastSynthesizeToFile)
+        looper.idleFor(Duration.ofMillis(250))
+        assertTrue(reader.word!!.first >= paused!!.first)
+        reader.close()
+        assertFalse(recording.exists())
+    }
+
+    @Test
+    fun timelineUsesNativeAudioFramesWhenTheyCoverTheWords() {
+        val tokens = listOf(
+            RToken("银行", "", com.hanreader.app.zh.TokenKind.HAN, 10, 12, true),
+            RToken("门口", "", com.hanreader.app.zh.TokenKind.HAN, 12, 14, true)
+        )
+        val speech = Spoken(0, 0, 10, 15, "银行门口。")
+        val timeline = SpeechTimeline.create(speech, tokens, 16_000,
+            listOf(SpeechMarker(800, 10..11), SpeechMarker(12_800, 12..13)), 1_500)
+        assertFalse(timeline.estimated)
+        assertNull(timeline.wordAt(49))
+        assertEquals(10..11, timeline.wordAt(799))
+        assertEquals(12..13, timeline.wordAt(800))
+    }
+
+    private fun newManualReader(): Pair<ReadAloud, ShadowTextToSpeech> {
+        ShadowTextToSpeech.addLanguageAvailability(Locale.SIMPLIFIED_CHINESE)
+        val reader = ReadAloud(app, trackAudio = false)
         val tts = shadowOf(ShadowTextToSpeech.getLastTextToSpeechInstance())
         tts.onInitListener.onInit(TextToSpeech.SUCCESS)
         shadowOf(Looper.getMainLooper()).idle()
@@ -236,7 +289,7 @@ class ReadAloudTest {
         app.getSharedPreferences("neural_voice", 0).edit().putBoolean("enabled", true)
             .putString("url", "https://old-voice.invalid").commit()
         ShadowTextToSpeech.addLanguageAvailability(Locale.SIMPLIFIED_CHINESE)
-        val r = ReadAloud(app)
+        val r = ReadAloud(app, trackAudio = false)
         val tts = shadowOf(ShadowTextToSpeech.getLastTextToSpeechInstance())
         tts.onInitListener.onInit(TextToSpeech.SUCCESS)
         shadowOf(Looper.getMainLooper()).idle()
@@ -267,7 +320,7 @@ class ReadAloudTest {
 
         // The speed is kept for the next time.
         r.changeRate(1.2f)
-        assertEquals(1.2f, ReadAloud(app).rate, 0.001f)
+        assertEquals(1.2f, ReadAloud(app, trackAudio = false).rate, 0.001f)
         r.stop()
         assertFalse(r.active)
         assertEquals(null, r.current)
