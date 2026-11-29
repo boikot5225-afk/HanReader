@@ -13,6 +13,9 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.hanreader.app.lang.LanguageInfo
+import com.hanreader.app.lang.Languages
+import com.hanreader.app.useSpeechLanguage
 import com.hanreader.app.zh.TokenKind
 import java.io.File
 import kotlin.math.abs
@@ -21,11 +24,11 @@ import kotlin.math.abs
 data class Spoken(val chapter: Int, val block: Int, val start: Int, val end: Int, val text: String)
 
 object Sentences {
-    private val END get() = com.hanreader.app.lang.Languages.current.sentenceEnd.replace("\n", "")
     private const val CLOSING = "”’」』\")）"
 
     /** The chapter's sentences in reading order; headings count as one sentence, empty ones are skipped. */
-    fun of(chapter: ChapterContent): List<Spoken> {
+    fun of(chapter: ChapterContent, language: LanguageInfo = Languages.current): List<Spoken> {
+        val sentenceEnd = language.sentenceEnd.replace("\n", "")
         val out = ArrayList<Spoken>()
         for ((bi, b) in chapter.blocks.withIndex()) {
             if (b !is ReaderBlock.Text) continue
@@ -34,9 +37,9 @@ object Sentences {
             var i = 0
             while (i < text.length) {
                 val c = text[i]
-                if ((c in END && ends(text, i)) || c == '\n') {
+                if ((c in sentenceEnd && ends(text, i)) || c == '\n') {
                     var e = i + 1
-                    while (e < text.length && (text[e] in END || text[e] in CLOSING)) e++
+                    while (e < text.length && (text[e] in sentenceEnd || text[e] in CLOSING)) e++
                     add(out, chapter.index, bi, text, s, e)
                     s = e
                     i = e
@@ -86,8 +89,15 @@ internal enum class SpeechMode(val title: String) {
  * A sentence finished moves on to the next; the chapter's end asks the screen for the next one.
  */
 @Stable
-class ReadAloud internal constructor(context: Context, private val trackAudio: Boolean = true) : TextToSpeech.OnInitListener {
-    private val prefs = context.applicationContext.getSharedPreferences("read_aloud", Context.MODE_PRIVATE)
+class ReadAloud internal constructor(
+    context: Context,
+    private val trackAudio: Boolean = true,
+    private val language: LanguageInfo = Languages.current
+) : TextToSpeech.OnInitListener {
+    private val prefs = context.applicationContext.getSharedPreferences("read_aloud_${language.tag}", Context.MODE_PRIVATE)
+    // The previous global values are a starting point for each language. Writes only affect its own file.
+    private val legacyPrefs = context.applicationContext.getSharedPreferences("read_aloud", Context.MODE_PRIVATE)
+    private val legacyMode = legacyPrefs.getString("mode", null)
     private val main = Handler(Looper.getMainLooper())
     private var tts: TextToSpeech? = TextToSpeech(context.applicationContext, this)
     private var ready = false
@@ -134,21 +144,24 @@ class ReadAloud internal constructor(context: Context, private val trackAudio: B
         private set
     var message by mutableStateOf("")
         private set
-    var rate by mutableFloatStateOf(prefs.getFloat("rate", 1.0f))
+    var rate by mutableFloatStateOf(prefs.getFloat("rate", legacyPrefs.getFloat("rate", 1.0f)))
         private set
-    internal var mode by mutableStateOf(SpeechMode.entries.firstOrNull { it.name == prefs.getString("mode", null) }
+    internal var mode by mutableStateOf(SpeechMode.entries.firstOrNull { it.name == prefs.getString("mode", legacyMode) }
         ?: SpeechMode.CONTINUOUS)
         private set
     /** The repeat button: the current sentence is heard again [repetitions] times (0: until the button is off). */
-    internal var repeat by mutableStateOf(prefs.getBoolean("repeat", prefs.getString("mode", null) == "REPEAT"))
+    internal var repeat by mutableStateOf(prefs.getBoolean("repeat", legacyPrefs.getBoolean("repeat", legacyMode == "REPEAT")))
         private set
-    internal var repetitions by mutableStateOf(prefs.getInt("repetitions", 3).takeIf { it in REPETITIONS } ?: 3)
+    internal var repetitions by mutableStateOf(prefs.getInt("repetitions", legacyPrefs.getInt("repetitions", 3))
+        .takeIf { it in REPETITIONS } ?: 3)
         private set
     /** Silence between sentences in continuous reading. */
-    internal var pauseSeconds by mutableStateOf(prefs.getInt("sentence_pause", 0).takeIf { it in PAUSES } ?: 0)
+    internal var pauseSeconds by mutableStateOf(prefs.getInt("sentence_pause", legacyPrefs.getInt("sentence_pause", 0))
+        .takeIf { it in PAUSES } ?: 0)
         private set
     /** Silence before a sentence is repeated. */
-    internal var repeatPauseSeconds by mutableStateOf(prefs.getInt("pause_seconds", 1).takeIf { it in PAUSES } ?: 1)
+    internal var repeatPauseSeconds by mutableStateOf(prefs.getInt("pause_seconds", legacyPrefs.getInt("pause_seconds", 1))
+        .takeIf { it in PAUSES } ?: 1)
         private set
     internal var practicePause by mutableStateOf(false)
         private set
@@ -211,7 +224,7 @@ class ReadAloud internal constructor(context: Context, private val trackAudio: B
         if (chapterBlocks !== chapter.blocks) discardClips()
         canTrackAudio = trackAudio
         chapterBlocks = chapter.blocks
-        sentences = Sentences.of(chapter)
+        sentences = Sentences.of(chapter, language)
         total = sentences.size
         index = Sentences.startAt(sentences, block, char)
         offset = char.takeIf { fromWord && sentences.getOrNull(index)?.block == block }
@@ -513,9 +526,8 @@ class ReadAloud internal constructor(context: Context, private val trackAudio: B
     }
 
     private fun setVoice(engine: TextToSpeech): Boolean {
-        val lang = engine.setLanguage(com.hanreader.app.lang.Languages.current.locale)
-        if (lang == TextToSpeech.LANG_MISSING_DATA || lang == TextToSpeech.LANG_NOT_SUPPORTED) {
-            message = com.hanreader.app.lang.Languages.current.voiceMissing
+        if (!engine.useSpeechLanguage(language.locale)) {
+            message = language.voiceMissing
             pause()
             return false
         }
@@ -716,7 +728,7 @@ class ReadAloud internal constructor(context: Context, private val trackAudio: B
                 startedAt = at
                 audible = speech
                 estimatedTracking = true
-                val unitMs = if (com.hanreader.app.lang.Languages.current.locale.language == "zh") 240f else 85f
+                val unitMs = if (language == Languages.CHINESE) 240f else 85f
                 val timeline = SpeechTimeline.create(speech, tokensFor(speech), 0, emptyList(), 0, unitMs / rate)
                 followDirectSpeech(utteranceId, at, timeline)
                 scheduleMarkers()

@@ -70,4 +70,38 @@ class ReadingExamplesUiTest {
         compose.onNodeWithText("Проверить").performClick()
         await { compose.onAllNodesWithText(sentence).fetchSemanticsNodes().isNotEmpty() }
     }
+
+    @Test fun skippingWritingRevealsTheAnswerAndSchedulesARetryBeforeContinuing() {
+        val attempted = card.copy(reading = "ˈpero", writingSuccessfulReviews = 3, writingIntervalDays = 7)
+        runBlocking { db.cardDao().update(attempted) }
+        val next = card.copy(id = card.id + 1, word = "gato", translation = "кот", example = "El gato duerme.")
+        val cards = mutableStateOf(listOf(attempted, next))
+        val vm = LexiconViewModel(app)
+        val startedAt = System.currentTimeMillis()
+        compose.setContent { LexiconTheme { ReviewSession(ReviewMode.WRITING, cards.value, emptyList(),
+            card.language, speaker, vm, LearningSettings(card.language), startedAt, {}, {}) } }
+
+        compose.onNodeWithText("Проверить").assertIsNotEnabled()
+        compose.onNodeWithText("Не знаю").performClick()
+        compose.onNodeWithText("Правильный ответ").assertIsDisplayed()
+        compose.onNodeWithText("perro").assertExists()
+        compose.onNodeWithText("ˈpero").assertExists()
+        compose.onNodeWithText("Повтор через 10 минут").assertExists()
+        compose.onNodeWithText("Мой вариант тоже верный — засчитать").assertDoesNotExist()
+        compose.onNodeWithText("Дальше").assertIsNotEnabled()
+
+        await { runBlocking { db.cardDao().getById(card.id)?.writingLapses == 1 } }
+        val saved = runBlocking { checkNotNull(db.cardDao().getById(card.id)) }
+        assertEquals(1, saved.writingSuccessfulReviews)
+        assertEquals(attempted.successfulReviews, saved.successfulReviews)
+        assertEquals(attempted.nextReviewAt, saved.nextReviewAt)
+        assertTrue(saved.writingNextReviewAt in (startedAt + 600_000L)..(System.currentTimeMillis() + 600_000L))
+
+        compose.runOnIdle { cards.value = listOf(saved, next) }
+        compose.onNodeWithText("Правильный ответ").assertIsDisplayed()
+        compose.onNodeWithText("Дальше").assertIsEnabled().performClick()
+        compose.onNodeWithText("кот").assertIsDisplayed()
+        compose.onNodeWithText("Правильный ответ").assertDoesNotExist()
+        assertEquals(saved, runBlocking { db.cardDao().getById(card.id) })
+    }
 }

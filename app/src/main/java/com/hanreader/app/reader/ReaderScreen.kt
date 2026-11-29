@@ -116,6 +116,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hanreader.app.LexiconIcons
+import com.hanreader.app.LearningSettingsStore
 import com.hanreader.app.Panel
 import com.hanreader.app.ReaderSave
 import com.hanreader.app.Speaker
@@ -177,7 +178,10 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
         return
     }
     val context = LocalContext.current
-    val speaker = remember(context) { Speaker(context) }
+    val language = com.hanreader.app.lang.Languages.current
+    val speaker = remember(context, language) {
+        Speaker(context).apply { rate = LearningSettingsStore(context).load(language.tag).speechRate }
+    }
     DisposableEffect(speaker) { onDispose { speaker.close() } }
 
     val appearance by AppearanceStore.appearance.collectAsState()
@@ -215,7 +219,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     LaunchedEffect(book.chapter?.index) { wikiTarget = null }
     val sheetOpen = showAppearance || showToc || showKnowledge || showPrepare || selection != null || summaryOpen != null || wikiTarget != null
     // Reading aloud: one sentence at a time, the page follows the voice.
-    val readAloud = remember(context) { ReadAloud(context) }
+    val readAloud = remember(context, language) { ReadAloud(context, language = language) }
     DisposableEffect(readAloud) { onDispose { readAloud.close() } }
     readAloud.title = book.entity.title
     // A card over the text pauses the voice; closing it goes on reading.

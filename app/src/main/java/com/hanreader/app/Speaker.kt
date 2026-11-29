@@ -28,10 +28,7 @@ class Speaker(context: Context) : TextToSpeech.OnInitListener {
             message = "Озвучка ещё не готова"
             return null
         }
-        val languageResult = engine.setLanguage(Locale.forLanguageTag(tag))
-        if (languageResult == TextToSpeech.LANG_MISSING_DATA ||
-            languageResult == TextToSpeech.LANG_NOT_SUPPORTED
-        ) {
+        if (!engine.useSpeechLanguage(Locale.forLanguageTag(tag))) {
             message = "Нет голоса для этого языка. Установи его в настройках Android"
             return null
         }
@@ -76,4 +73,17 @@ class Speaker(context: Context) : TextToSpeech.OnInitListener {
         tts?.shutdown()
         tts = null
     }
+}
+
+internal fun TextToSpeech.useSpeechLanguage(locale: Locale): Boolean {
+    val voiceLocale = voice?.locale
+    // setLanguage replaces the current voice with the default voice for that locale.
+    if (voiceLocale == locale) return true
+    if (locale == Locale.SIMPLIFIED_CHINESE && voiceLocale != null &&
+        (voiceLocale.language == "zh" || voiceLocale.language == "cmn") &&
+        voiceLocale.script != "Hant" &&
+        (voiceLocale.country == "CN" || voiceLocale.country.isEmpty() && voiceLocale.script == "Hans")
+    ) return true
+    val result = setLanguage(locale)
+    return result != TextToSpeech.LANG_MISSING_DATA && result != TextToSpeech.LANG_NOT_SUPPORTED
 }

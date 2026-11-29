@@ -42,6 +42,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -76,7 +78,11 @@ fun ReviewSession(
     }
     val plan = ReviewQueue.build(cards, mode, now, dailyLimit = settings.dailyNewWords)
     val due = plan.due
-    val current = due.firstOrNull()
+    var skippedCard by remember(mode, language) { mutableStateOf<WordCard?>(null) }
+    val skipped = skippedCard
+    val current = skipped ?: due.firstOrNull()
+    // Keep the answer on screen while Room removes the graded card from the queue.
+    val skipSaving = skipped != null && cards.any { it.id == skipped.id && it.writingLapses == skipped.writingLapses }
     // Adding a reading example after revealing the answer must not replace the current question.
     val activeExample = current?.let { remember(it.id, language, mode) { ExampleSelection.choose(it, mode, examples) } }
     var done by rememberSaveable(mode, language) { mutableIntStateOf(0) }
@@ -86,15 +92,18 @@ fun ReviewSession(
     var typed by remember(current?.id) { mutableStateOf("") }
     var checked by remember(current?.id) { mutableStateOf(false) }
     var submitted by remember(language, current?.id) { mutableStateOf(false) }
+    val writingAnswerShown = checked || skipped != null
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
 
-    // Never give away a written answer until the user has pressed Check.
+    // Auto-speech in writing starts only after the answer is shown.
     LaunchedEffect(
-        current?.id, activeExample?.id, language, checked,
+        current?.id, activeExample?.id, language, writingAnswerShown,
         settings.autoSpeech, settings.speechRate, speaker.ready
     ) {
         speaker.stop()
         val card = current
-        if (card != null && speaker.ready && (!writingMode || checked)) {
+        if (card != null && speaker.ready && (!writingMode || writingAnswerShown)) {
             speaker.rate = settings.speechRate
             speaker.speakAutomatically(
                 card.word, activeExample?.example ?: card.example,
@@ -117,7 +126,7 @@ fun ReviewSession(
         onRated()
     }
 
-    val total = done + due.size
+    val total = done + due.size - if (skipSaving && due.any { it.id == skipped?.id }) 1 else 0
     Column(Modifier.fillMaxSize()) {
         Row(
             Modifier.fillMaxWidth().padding(start = 4.dp, end = 20.dp, top = 8.dp),
@@ -133,7 +142,7 @@ fun ReviewSession(
             )
             Spacer(Modifier.width(12.dp))
             Text(
-                if (current != null) "${done + 1} / $total" else "$done / $done",
+                if (current != null && skipped == null) "${done + 1} / $total" else "$done / $total",
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -208,44 +217,47 @@ fun ReviewSession(
                     }
                 }
                 if (writingMode) {
-                    WritingCard(
-                        card = current,
-                        language = language,
-                        exampleText = exampleText,
-                        exampleTranslation = exampleTranslation
-                    )
-                    OutlinedTextField(
-                        value = typed,
-                        onValueChange = { typed = it },
-                        enabled = !checked && !submitted,
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        label = { Text("Твой ответ") },
-                        isError = checked && !WritingExercise.matches(typed, current.word),
-                        shape = RoundedCornerShape(18.dp),
-                        textStyle = MaterialTheme.typography.headlineSmall,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = MaterialTheme.colorScheme.surface,
-                            unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                            disabledContainerColor = MaterialTheme.colorScheme.surface,
-                            disabledTextColor = MaterialTheme.colorScheme.onSurface,
-                            unfocusedBorderColor = MaterialTheme.colorScheme.outline
-                        ),
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Text,
-                            imeAction = ImeAction.Done
-                        ),
-                        keyboardActions = KeyboardActions(
-                            onDone = {
-                                if (typed.isNotBlank() && !checked && !submitted) checked = true
-                            }
+                    if (skipped == null) {
+                        WritingCard(
+                            card = current,
+                            language = language,
+                            exampleText = exampleText,
+                            exampleTranslation = exampleTranslation
                         )
-                    )
-                    if (checked) {
+                        OutlinedTextField(
+                            value = typed,
+                            onValueChange = { typed = it },
+                            enabled = !checked && !submitted,
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            label = { Text("Твой ответ") },
+                            isError = checked && !WritingExercise.matches(typed, current.word),
+                            shape = RoundedCornerShape(18.dp),
+                            textStyle = MaterialTheme.typography.headlineSmall,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = MaterialTheme.colorScheme.surface,
+                                unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                                disabledContainerColor = MaterialTheme.colorScheme.surface,
+                                disabledTextColor = MaterialTheme.colorScheme.onSurface,
+                                unfocusedBorderColor = MaterialTheme.colorScheme.outline
+                            ),
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Text,
+                                imeAction = ImeAction.Done
+                            ),
+                            keyboardActions = KeyboardActions(
+                                onDone = {
+                                    if (typed.isNotBlank() && !checked && !submitted) checked = true
+                                }
+                            )
+                        )
+                    }
+                    if (writingAnswerShown) {
                         WritingResult(
                             card = current,
                             typed = typed,
                             exampleText = exampleText,
+                            skipped = skipped != null,
                             onSpeakWord = { speaker.speak(current.word, language) },
                             onSpeakExample = { speaker.speak(exampleText, language) }
                         )
@@ -271,12 +283,30 @@ fun ReviewSession(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 if (writingMode) {
-                    if (!checked) {
+                    if (skipped != null) {
+                        BigButton("Дальше", enabled = !skipSaving, onClick = {
+                            typed = ""
+                            submitted = false
+                            skippedCard = null
+                        })
+                    } else if (!checked) {
                         BigButton(
                             "Проверить",
                             enabled = typed.isNotBlank() && !submitted,
                             onClick = { checked = true }
                         )
+                        TextButton(
+                            enabled = !submitted,
+                            onClick = {
+                                if (!checked && !submitted) {
+                                    skippedCard = current
+                                    grade(current, false)
+                                    focus.clearFocus()
+                                    keyboard?.hide()
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        ) { Text("Не знаю") }
                     } else if (WritingExercise.matches(typed, current.word)) {
                         BigButton("Дальше", enabled = !submitted, onClick = { grade(current, true) })
                     } else {
@@ -314,7 +344,7 @@ fun ReviewSession(
                         ) { grade(current, true) }
                     }
                 }
-                if (isNew && !checked) {
+                if (isNew && !writingAnswerShown) {
                     TextButton(
                         enabled = !submitted,
                         onClick = { alreadyKnown(current) },
@@ -466,14 +496,19 @@ private fun WritingResult(
     card: WordCard,
     typed: String,
     exampleText: String,
+    skipped: Boolean,
     onSpeakWord: () -> Unit,
     onSpeakExample: () -> Unit
 ) {
-    val correct = WritingExercise.matches(typed, card.word)
-    val wrong = if (correct) emptySet() else WritingExercise.mismatches(typed, card.word)
+    val correct = !skipped && WritingExercise.matches(typed, card.word)
+    val wrong = if (correct || skipped) emptySet() else WritingExercise.mismatches(typed, card.word)
     val answer = card.word.trim()
-    val container = if (correct) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.errorContainer
-    val content = if (correct) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onErrorContainer
+    val colors = MaterialTheme.colorScheme
+    val (container, content) = when {
+        skipped -> colors.secondaryContainer to colors.onSecondaryContainer
+        correct -> colors.primaryContainer to colors.onPrimaryContainer
+        else -> colors.errorContainer to colors.onErrorContainer
+    }
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
@@ -482,14 +517,17 @@ private fun WritingResult(
     ) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    if (correct) LexiconIcons.Check else LexiconIcons.Wrong,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(Modifier.width(8.dp))
+                if (!skipped) {
+                    Icon(
+                        if (correct) LexiconIcons.Check else LexiconIcons.Wrong,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                }
                 Text(
                     when {
+                        skipped -> "Правильный ответ"
                         correct -> "Верно!"
                         wrong.size == 1 -> "Почти: ошибка в одном знаке"
                         else -> "Пока неверно"
@@ -498,7 +536,7 @@ private fun WritingResult(
                 )
             }
             Text(
-                if (correct) AnnotatedString(answer) else highlighted(
+                if (wrong.isEmpty()) AnnotatedString(answer) else highlighted(
                     answer,
                     wrong.map { it..it },
                     SpanStyle(color = MaterialTheme.colorScheme.error, textDecoration = TextDecoration.Underline)
@@ -514,6 +552,7 @@ private fun WritingResult(
                 SpeakButton("Слово", onSpeakWord)
                 SpeakButton("Фраза", onSpeakExample)
             }
+            if (skipped) Text("Повтор через 10 минут", style = MaterialTheme.typography.bodySmall)
         }
     }
 }

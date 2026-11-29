@@ -3,12 +3,14 @@ package com.hanreader.app.reader
 import android.app.Application
 import android.os.Looper
 import android.speech.tts.TextToSpeech
+import android.speech.tts.Voice
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.test.core.app.ApplicationProvider
+import com.hanreader.app.AutoSpeechMode
 import com.hanreader.app.Speaker
 import com.hanreader.app.lang.Languages
 import org.junit.Assert.assertEquals
@@ -18,7 +20,10 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowTextToSpeech
+import java.util.Locale
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -60,4 +65,46 @@ class AndroidVoiceTest {
             app.getSharedPreferences("neural_voice", 0).edit().clear().commit()
         }
     }
+
+    @Test
+    @Config(shadows = [LocaleDefaultVoiceShadow::class])
+    fun speakingAChineseCardKeepsTheSelectedMandarinVoice() {
+        val speaker = Speaker(app)
+        try {
+            val engine = ShadowTextToSpeech.getLastTextToSpeechInstance()
+            val tts = shadowOf(engine)
+            val mandarin = Languages.CHINESE
+            ShadowTextToSpeech.addLanguageAvailability(mandarin.locale)
+            tts.onInitListener.onInit(TextToSpeech.SUCCESS)
+            val selected = testVoice("chosen-mandarin", Locale.forLanguageTag("zh-Hans-CN"))
+            engine.setVoice(selected)
+
+            speaker.speak("手杖", mandarin.tag)
+            assertEquals("手杖", tts.lastSpokenText)
+            assertEquals(selected, engine.voice)
+
+            speaker.speakAutomatically("手杖", "他们带了手杖。", mandarin.tag, AutoSpeechMode.BOTH)
+            assertEquals(listOf("手杖", "他们带了手杖。"), tts.spokenTextList.takeLast(2))
+            assertEquals(selected, engine.voice)
+
+            engine.setVoice(testVoice("cantonese", Locale.forLanguageTag("yue-HK")))
+            speaker.speak("手杖", mandarin.tag)
+            assertEquals(mandarin.locale, engine.voice.locale)
+        } finally {
+            speaker.close()
+        }
+    }
+
+    @Implements(TextToSpeech::class)
+    class LocaleDefaultVoiceShadow : ShadowTextToSpeech() {
+        @Implementation
+        override fun setLanguage(locale: Locale): Int {
+            val result = super.setLanguage(locale)
+            if (result >= TextToSpeech.LANG_AVAILABLE) setVoice(testVoice("default", locale))
+            return result
+        }
+    }
 }
+
+private fun testVoice(name: String, locale: Locale) =
+    Voice(name, locale, Voice.QUALITY_NORMAL, Voice.LATENCY_NORMAL, false, emptySet())
