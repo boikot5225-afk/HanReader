@@ -2037,15 +2037,19 @@ internal fun WordSheet(
             Panel(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
                 Text(sentence, Modifier.padding(14.dp), fontFamily = WordFont, style = MaterialTheme.typography.titleMedium)
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 OutlinedButton(onClick = { speaker.speak(word, STUDY_LANGUAGE) }) {
                     Icon(LexiconIcons.Volume, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Слово")
                 }
                 OutlinedButton(onClick = { speaker.speak(sentence, STUDY_LANGUAGE) }) {
                     Icon(LexiconIcons.Volume, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Фраза")
                 }
-                if (onReadFromHere != null) OutlinedButton(onClick = onReadFromHere) {
-                    Icon(LexiconIcons.Play, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Читать отсюда")
+            }
+            if (onReadFromHere != null) {
+                OutlinedButton(onClick = onReadFromHere, modifier = Modifier.fillMaxWidth()) {
+                    Icon(LexiconIcons.Play, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Читать отсюда")
                 }
             }
             Surface(

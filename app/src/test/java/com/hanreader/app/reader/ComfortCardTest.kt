@@ -3,8 +3,10 @@ package com.hanreader.app.reader
 import android.app.Application
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.*
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.core.app.ApplicationProvider
 import com.hanreader.app.Speaker
 import com.hanreader.app.ai.AiCheck
@@ -40,7 +42,7 @@ class ComfortCardTest {
     @After fun cleanup() { speaker.close(); Languages.current=language }
 
     private fun show(engine: LanguageModule, text: String, target: String, initialMeanings: Map<String,String> = emptyMap(),
-        aiCheck: AiCheck? = null, onWikipedia: (() -> Unit)? = null) {
+        aiCheck: AiCheck? = null, onWikipedia: (() -> Unit)? = null, onReadFromHere: (() -> Unit)? = null) {
         val prepared=engine.chapter(listOf(text),TextOptions())(text)
         val block=ReaderBlock.Text(prepared.text,false,prepared.tokens)
         val i=prepared.tokens.indexOfFirst { it.text==target }; assertTrue(i>=0)
@@ -51,11 +53,32 @@ class ComfortCardTest {
                 onKnown={_,_->},onClearKnown={},highlight=null,onHighlight={_,_,_->},onNote={_,_->},onRemoveHighlight={},
                 aiCheck = aiCheck, aiAvailable = aiCheck != null, aiEnabled = aiCheck != null,
                 onWikipedia = onWikipedia,
+                onReadFromHere = onReadFromHere,
                 userMeanings=meanings,meaningKey={scope,key->"${scope.name}:$key"},onUserMeaning={key,value->meanings=if (value.isBlank()) meanings-key else meanings+(key to value);observedMeanings=meanings},
                 onChange={selection=it},onDismiss={},onSave={_,_,meaning,_,done->savedMeaning=meaning;done(Result.success(true))},doubtSource="Свой пример")
         }
         compose.waitForIdle()
     }
+
+    @Test
+    @Config(qualifiers = "w320dp-h800dp-xhdpi")
+    fun readFromHereFitsOnOneLineAndStartsReading() {
+        Languages.current = Languages.CHINESE
+        var started = false
+        show(ZhContextRegressionTest.engine, "妖精来到银行。", "妖精", onReadFromHere = { started = true })
+
+        val button = compose.onNodeWithText("Читать отсюда").performScrollTo()
+        val label = compose.onNodeWithText("Читать отсюда", useUnmergedTree = true)
+        val layouts = mutableListOf<TextLayoutResult>()
+        label.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        val layout = layouts.single()
+        assertEquals(1, layout.lineCount)
+        assertEquals(layout.layoutInput.text.length, layout.getLineEnd(0, visibleEnd = true))
+        assertFalse(layout.isLineEllipsized(0))
+        button.performClick()
+        compose.runOnIdle { assertTrue(started) }
+    }
+
     @Test fun alternativesAreHiddenUntilRequested() {
         compose.setContent { MeaningSummary("банда",listOf("банда","музыкальная группа"),false,null,true) }
         compose.onNodeWithText("банда").assertExists()
