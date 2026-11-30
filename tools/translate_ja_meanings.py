@@ -82,6 +82,20 @@ def ask(key, batch):
     return result
 
 
+def ask_split(key, batch, n):
+    """Retries a failed batch, then its halves: one odd word must not cost the other 39."""
+    for attempt in range(3):
+        try:
+            return ask(key, batch)
+        except Exception as e:  # network, rate limit, malformed JSON
+            print("batch", n, "size", len(batch), "attempt", attempt, "failed:", type(e).__name__, flush=True)
+            time.sleep(5 * (attempt + 1))
+    if len(batch) == 1:
+        return {}
+    half = len(batch) // 2
+    return {**ask_split(key, batch[:half], n), **ask_split(key, batch[half:], n + half)}
+
+
 def translate(key):
     cache = load_cache()
     todo = [(k, v) for k, v in missing_entries().items() if k not in cache]
@@ -89,16 +103,7 @@ def translate(key):
     os.makedirs(os.path.dirname(CACHE), exist_ok=True)
     with open(CACHE, "a", encoding="utf-8", newline="\n") as out:
         for n in range(0, len(todo), BATCH):
-            batch = todo[n:n + BATCH]
-            for attempt in range(4):
-                try:
-                    got = ask(key, batch)
-                    break
-                except Exception as e:  # network, rate limit, malformed JSON: retry, then skip the batch
-                    print("batch", n, "attempt", attempt, "failed:", type(e).__name__, flush=True)
-                    time.sleep(5 * (attempt + 1))
-            else:
-                continue
+            got = ask_split(key, todo[n:n + BATCH], n)
             for (w, r, en), ru in got.items():
                 out.write(f"{w}\t{r}\t{en}\t{ru}\n")
             out.flush()
