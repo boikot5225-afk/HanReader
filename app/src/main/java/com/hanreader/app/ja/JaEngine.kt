@@ -20,7 +20,7 @@ import kotlinx.coroutines.*
  */
 class JaEngine(val dictionary: JaDictionary, tokenizer: Tokenizer, override val loadMs: Long = 0) : AlphabeticModule {
     override val info get() = Languages.JAPANESE
-    val text = JaText(tokenizer, dictionary::contains)
+    val text = JaText(tokenizer, dictionary::contains) { word, reading -> dictionary.entries(word).any { it.reading == reading } }
     private val cache = object : LinkedHashMap<String, JaWord>(256, .75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, JaWord>?) = size > 4_000
     }
@@ -35,8 +35,13 @@ class JaEngine(val dictionary: JaDictionary, tokenizer: Tokenizer, override val 
         return synchronized(cache) { cache.getOrPut(word) { w } }
     }
 
-    private fun entriesOf(w: JaWord): List<JaEntry> =
-        dictionary.lookup(w.lemma, w.lemmaReading).ifEmpty { if (w.surface != w.lemma) dictionary.lookup(w.surface, w.reading) else emptyList() }
+    private fun entriesOf(w: JaWord): List<JaEntry> {
+        val all = dictionary.lookup(w.lemma, w.lemmaReading).ifEmpty { if (w.surface != w.lemma) dictionary.lookup(w.surface, w.reading) else emptyList() }
+        // A word in kana has many homonyms (じゃ: 邪 «зло», じゃあ «ну»; と, よ, ね): the part of speech picks one.
+        if (w.core != 1 || all.size < 2 || !w.lemma.all(JaScript::isKana)) return all
+        val pos = POS[w.head.pos1 + "-" + w.head.pos2] ?: POS[w.head.pos1] ?: return all
+        return all.sortedBy { if (it.pos in pos) 0 else 1 }
+    }
 
     fun tokens(paragraph: String): List<RToken> = text.words(paragraph).map { w ->
         val kind = when (w.kind) {
@@ -123,19 +128,23 @@ class JaEngine(val dictionary: JaDictionary, tokenizer: Tokenizer, override val 
     }
 
     override fun glossShort(word: String, reading: String?): String? = entry(word, null)?.let { e ->
-        e.russian.firstOrNull()?.let(::short) ?: e.english.firstOrNull()?.substringBefore(';')?.take(48)
+        SHORT[e.word + "|" + e.reading] ?: SHORT[e.word] ?: e.russian.firstNotNullOfOrNull(::short)
+            ?: e.english.firstOrNull()?.substringBefore(';')?.take(48)
     }
 
     override fun cardTranslation(word: String, reading: String?): String? =
         entry(word, null)?.let { it.russian.ifEmpty { it.english }.take(2).joinToString("; ").ifEmpty { null } }
 
-    /** A particle, an auxiliary or a sign alone: は, が, です. */
-    fun isFunctionWord(word: String): Boolean = wordOf(word).parts.firstOrNull()?.pos1 in FUNCTION
+    /** A particle, an auxiliary or a sign alone: は, が, です, の. */
+    fun isFunctionWord(word: String): Boolean = wordOf(word).let { w ->
+        w.parts.take(w.core).all { it.pos1 in FUNCTION || it.pos1 == "名詞" && it.pos2 == "非自立" && it.surface in setOf("の", "ん") }
+    }
 
     override fun lemma(word: String): String = wordOf(word).lemma
     override fun reading(word: String): String? = wordOf(word).let { w -> entriesOf(w).firstOrNull()?.reading ?: w.lemmaReading }
     override fun studyable(word: String): Boolean = !isName(word) && entry(word, null) != null
-    override fun isName(word: String): Boolean = wordOf(word).isName
+    /** Names, and particles with auxiliaries too: neither is a word to learn, to underline or to hint (は, が, よ). */
+    override fun isName(word: String): Boolean = wordOf(word).isName || isFunctionWord(word)
     override fun knownByParts(word: String, known: Set<String>): Boolean = lemma(word) in known
 
     /** JLPT N5…N1 from the unofficial lists (tanos.co.uk); level 1 = N5. */
@@ -160,7 +169,7 @@ class JaEngine(val dictionary: JaDictionary, tokenizer: Tokenizer, override val 
             for (b in book.blocks(c.index)) {
                 val t = (b as? EpubBlock.Text)?.text ?: continue
                 for (w in text.words(t)) {
-                    if (w.kind != JaWord.Kind.WORD) continue
+                    if (w.kind != JaWord.Kind.WORD || isFunctionWord(w.surface)) continue
                     total++
                     if (w.isName) names += w.lemma
                     counts.getOrPut(w.lemma) { intArrayOf(0, c.index) }[0]++
@@ -174,16 +183,50 @@ class JaEngine(val dictionary: JaDictionary, tokenizer: Tokenizer, override val 
     companion object {
         private val FUNCTION = setOf("助詞", "助動詞", "記号", "フィラー")
 
-        private fun short(s: String): String {
-            // Labels such as «(кн.)» lead many senses; the note over a word shows the meaning itself.
-            val bare = s.replace(Regex("^(?:\\([^)]*\\)\\s*)+"), "").ifEmpty { s }
+        /** Kuromoji's part of speech → the dictionary's. */
+        private val POS = mapOf(
+            "助詞" to setOf("частица"), "助動詞" to setOf("вспом.", "связка"), "副詞" to setOf("нар."),
+            "連体詞" to setOf("опред.", "мест."), "接続詞" to setOf("союз"), "感動詞" to setOf("межд."),
+            "動詞" to setOf("гл."), "形容詞" to setOf("прил."), "接頭詞" to setOf("преф."),
+            "名詞-代名詞" to setOf("мест."), "名詞-数" to setOf("числ."), "名詞-接尾" to setOf("суфф.", "счётн."),
+            "名詞-形容動詞語幹" to setOf("na-прил."), "名詞" to setOf("сущ.")
+        )
+
+        /** Very common words whose first dictionary sense reads oddly over the text (ない «не быть», 本当に «поистине»). */
+        private val SHORT = mapOf(
+            "ない|ない" to "нет", "ある|ある" to "есть, иметься", "いる|いる" to "быть, находиться",
+            "本当に" to "действительно", "本当" to "правда", "その" to "тот, этот", "この" to "этот", "あの" to "тот",
+            "まあ" to "ну, что ж", "時|とき" to "время, когда", "何|なに" to "что", "何|なん" to "что",
+            "そう" to "так", "もう" to "уже; ещё", "まだ" to "ещё", "ええ" to "да", "はい" to "да", "いいえ" to "нет",
+            "いい" to "хороший", "よい" to "хороший", "こと" to "дело, факт", "もの" to "вещь"
+        )
+
+        /**
+         * The meaning itself, without labels: «(кн.) идти (о дожде, снеге), падать» → «идти (о дожде, снеге)»;
+         * null when a sense has nothing but labels and references.
+         */
+        private fun short(s: String): String? {
+            var i = 0
+            while (i < s.length) {
+                val c = s[i]
+                if (c == '(') {
+                    var depth = 0
+                    while (i < s.length) {
+                        when (s[i]) { '(' -> depth++; ')' -> depth-- }
+                        i++
+                        if (depth == 0) break
+                    }
+                } else if (c.isWhitespace() || c == ';' || c == ',' || c == ':' || c == '=') i++
+                else break
+            }
+            val bare = s.substring(i)
             // Up to the first comma or semicolon outside brackets: «идти (о дожде, снеге)».
             var depth = 0
-            val end = bare.indices.firstOrNull { i ->
-                when (bare[i]) { '(' -> depth++; ')' -> depth-- }
-                depth == 0 && (bare[i] == ',' || bare[i] == ';')
+            val end = bare.indices.firstOrNull { k ->
+                when (bare[k]) { '(' -> depth++; ')' -> depth-- }
+                depth == 0 && (bare[k] == ',' || bare[k] == ';')
             } ?: bare.length
-            return bare.substring(0, end).trim().take(48)
+            return bare.substring(0, end).trim().take(48).ifEmpty { null }
         }
 
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)

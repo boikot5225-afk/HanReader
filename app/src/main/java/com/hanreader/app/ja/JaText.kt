@@ -29,7 +29,8 @@ data class JaRuby(val from: Int, val to: Int, val text: String)
 
 /**
  * A word as the reader shows it: a verb or an adjective together with its endings
- * (食べさせられた, 読みませんでした), so one tap gives the dictionary word and what the endings mean.
+ * (食べさせられた, 読みませんでした), a noun with the copula after it (学生だった, 静かな),
+ * so one tap gives the dictionary word and what the endings mean.
  */
 data class JaWord(
     val start: Int,
@@ -42,14 +43,21 @@ data class JaWord(
     val reading: String?,
     /** The reading of [lemma] in hiragana (たべる); null when unknown. */
     val lemmaReading: String?,
-    val kind: Kind
+    val kind: Kind,
+    /** How many of [parts] make the word itself; the rest is the copula (学生 + でした). */
+    val core: Int = parts.size
 ) {
     enum class Kind { WORD, PUNCT, SPACE, OTHER }
     val head: JaPart get() = parts.first()
     val isName: Boolean get() = head.pos1 == "名詞" && head.pos2 == "固有名詞"
 }
 
-class JaText(private val tokenizer: Tokenizer, private val contains: (String) -> Boolean = { false }) {
+/**
+ * [contains]: whether the dictionary has a word; [readsAs]: whether it has the word read so (九時 is くじ, not
+ * the tokenizer's きゅうじ, so 九 + 時 stay apart rather than get a wrong reading).
+ */
+class JaText(private val tokenizer: Tokenizer, private val contains: (String) -> Boolean = { false },
+             private val readsAs: (String, String) -> Boolean = { _, _ -> true }) {
 
     fun parts(text: String): List<Pair<Int, JaPart>> = tokenizer.tokenize(text).map { it.position to part(it) }
 
@@ -74,20 +82,24 @@ class JaText(private val tokenizer: Tokenizer, private val contains: (String) ->
             var j = i + 1
             if (canInflect(p)) {
                 while (j < raw.size && j - i < 10 && adjacent(j) && isEnding(raw[j].second)) j++
-            } else if (p.pos1 == "名詞" || p.pos1 == "接頭詞") {
-                // A compound the dictionary has (私たち, 東京駅): one word, as in the dictionary.
+            } else if (p.pos1 in OPENERS) {
+                // A compound or a set phrase the dictionary has (私たち, 東京駅, 女の人, その時, 何も): one word.
                 var k = minOf(raw.size, i + 4)
                 while (k > i + 1) {
-                    val run = raw.subList(i, k)
-                    if ((i + 1 until k).all(::adjacent) && run.all { it.second.pos1 == "名詞" || it.second.pos1 == "接頭詞" } &&
-                        contains(run.joinToString("") { it.second.surface })) break
+                    val run = raw.subList(i, k).map { it.second }
+                    val joined = run.joinToString("") { it.surface }
+                    if ((i + 1 until k).all(::adjacent) && (run.all(::nounish) || run.none { it.pos1 == "記号" } && closesPhrase(run.last())) &&
+                        contains(joined) && (run.none { it.pos2 == "数" } || run.all { it.reading != null } &&
+                            readsAs(joined, JaScript.hiragana(run.joinToString("") { it.reading!! })))) break
                     k--
                 }
                 j = maxOf(j, k)
             }
+            val core = j - i
+            if (raw[j - 1].second.pos1 == "名詞") j = copulaEnd(raw, j, ::adjacent)
             val parts = raw.subList(i, j).map { it.second }
             val end = start + parts.sumOf { it.surface.length }
-            out += word(text.substring(start, end), start, parts)
+            out += word(text.substring(start, end), start, parts, core)
             at = end
             i = j
         }
@@ -96,6 +108,39 @@ class JaText(private val tokenizer: Tokenizer, private val contains: (String) ->
     }
 
     private fun canInflect(p: JaPart) = p.pos1 == "動詞" || p.pos1 == "形容詞"
+
+    private fun nounish(p: JaPart) = p.pos1 == "名詞" || p.pos1 == "接頭詞"
+
+    /**
+     * A phrase of mixed parts may end in a noun, an adverb or a closing particle (女の人, 何も, まあね),
+     * not in a case particle, は or an inflecting word: 家の前に is 前 + に, 今日は雨 is not こんにちは.
+     */
+    private fun closesPhrase(p: JaPart) = when (p.pos1) {
+        "助詞" -> p.pos2 != "格助詞" && p.pos2 != "接続助詞" && p.surface != "は"
+        "助動詞", "動詞", "形容詞" -> false
+        else -> true
+    }
+
+    /** Where the copula after a noun ends (学生|だった, 学生|じゃありません, 静か|な); [from] when there is none. */
+    private fun copulaEnd(raw: List<Pair<Int, JaPart>>, from: Int, adjacent: (Int) -> Boolean): Int {
+        fun at(k: Int) = raw.getOrNull(k)?.second?.takeIf { adjacent(k) }
+        var m = from
+        val first = at(m) ?: return from
+        when {
+            first.pos1 == "助動詞" && (first.base == "だ" || first.base == "です") -> m++
+            // じゃ / では + ない or ある: the negative copula.
+            first.pos1 == "助詞" && (first.surface == "じゃ" || first.surface == "で") -> {
+                var n = m + 1
+                if (first.surface == "で") { if (at(n)?.surface != "は") return from; n++ }
+                val neg = at(n) ?: return from
+                if (neg.base != "ない" && neg.base != "ある") return from
+                m = n + 1
+            }
+            else -> return from
+        }
+        while (at(m)?.pos1 == "助動詞") m++
+        return m
+    }
 
     private fun isEnding(p: JaPart): Boolean = when (p.pos1) {
         "助動詞" -> true
@@ -117,16 +162,20 @@ class JaText(private val tokenizer: Tokenizer, private val contains: (String) ->
         else -> JaWord.Kind.OTHER
     }
 
-    private fun word(surface: String, start: Int, parts: List<JaPart>): JaWord {
+    private fun word(surface: String, start: Int, parts: List<JaPart>, core: Int = parts.size): JaWord {
         val head = parts.first()
-        val reading = if (parts.all { it.reading != null }) JaScript.hiragana(parts.joinToString("") { it.reading!! }) else null
-        val compound = parts.size > 1 && !canInflect(head)
-        val lemma = if (compound) surface else head.base
-        val lemmaReading = if (compound) reading else lemmaReading(head)
-        return JaWord(start, start + surface.length, surface, parts, lemma, reading, lemmaReading, kindOf(surface, head.pos1))
+        fun readingOf(ps: List<JaPart>) = if (ps.all { it.reading != null }) JaScript.hiragana(ps.joinToString("") { it.reading!! }) else null
+        val reading = readingOf(parts)
+        val own = parts.take(core)
+        val compound = core > 1 && !canInflect(head)
+        val lemma = if (compound) own.joinToString("") { it.surface } else head.base
+        val lemmaReading = if (compound) readingOf(own) else lemmaReading(head)
+        return JaWord(start, start + surface.length, surface, parts, lemma, reading, lemmaReading, kindOf(surface, head.pos1), core)
     }
 
     companion object {
+        private val OPENERS = setOf("名詞", "接頭詞", "連体詞", "副詞", "感動詞")
+
         /** 降っ (ふっ) with base 降る → ふる; 美味しく → おいしい. */
         fun lemmaReading(p: JaPart): String? {
             val reading = p.reading?.let(JaScript::hiragana) ?: return null
@@ -187,6 +236,16 @@ class JaText(private val tokenizer: Tokenizer, private val contains: (String) ->
             return kana.takeIf { it.length in 1..100 && it.all(JaScript::isKana) && furigana(surface, it, strict = true).isNotEmpty() }
         }
 
+        private val COPULA = mapOf(
+            "だ" to "связка «есть» (だ)", "です" to "вежливая связка «есть» (です)",
+            "だった" to "был, была, было (だった)", "でした" to "был, была, было — вежливо (でした)",
+            "だろう" to "наверное, должно быть (だろう)", "でしょう" to "наверное, не так ли — вежливо (でしょう)",
+            "な" to "na-прилагательное перед существительным (～な)", "で" to "связка: «является и…» (で)",
+            "じゃない" to "не является (じゃない / ではない)", "じゃないです" to "не является — вежливо (じゃないです)",
+            "じゃなかった" to "не был, не была (じゃなかった)", "じゃありません" to "не является — вежливо (じゃありません)",
+            "じゃありませんでした" to "не был — вежливо (じゃありませんでした)"
+        )
+
         private val ENDINGS = mapOf(
             "ます" to "вежливая форма (-ます)",
             "ない" to "отрицание (-ない)", "ぬ" to "отрицание (-ん / -ぬ)",
@@ -204,6 +263,10 @@ class JaText(private val tokenizer: Tokenizer, private val contains: (String) ->
 
         /** What the endings of [word] mean, in order: «вежливая форма (-ます) · отрицание (-ん / -ぬ) · прошедшее время (-た)». */
         fun grammar(word: JaWord): String {
+            if (word.core < word.parts.size && !(word.head.pos1 == "動詞" || word.head.pos1 == "形容詞")) {
+                val ending = word.parts.drop(word.core).joinToString("") { it.surface }
+                return COPULA[ending.replace("では", "じゃ")] ?: "связка ($ending)"
+            }
             if (word.parts.size < 2 || !(word.head.pos1 == "動詞" || word.head.pos1 == "形容詞")) return ""
             val endings = word.parts.drop(1)
             return endings.mapIndexedNotNull { k, p ->

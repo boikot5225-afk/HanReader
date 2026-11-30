@@ -74,6 +74,24 @@ class JaEngineTest {
             range = ha.start until ha.end)!!.terms.map { it.original })
     }
 
+    @Test fun particlesStayBareSetPhrasesAndTheCopulaJoinTheirWords() {
+        val text = "「何もない町だよ」「それはいいことじゃないですか」「まあね」時計を見ると、九時十分だった。その時、白い傘を持った女の人が"
+        val words = engine.tokens(text).filter { it.kind == TokenKind.HAN }
+        assertEquals(listOf("何も", "ない", "町だ", "よ", "それ", "は", "いい", "ことじゃないです", "か", "まあ", "ね", "時計", "を", "見る", "と",
+            "九", "時", "十", "分だった", "その時", "白い", "傘", "を", "持った", "女の人", "が"), words.map { it.text })
+        assertEquals("町", words.single { it.text == "町だ" }.pinyin)
+        // Particles: no hint, no underline, not counted as words to learn; the card still opens.
+        for (p in listOf("よ", "は", "か", "ね", "を", "と", "が")) assertTrue(p, engine.isName(p) && !engine.studyable(p))
+        assertTrue(!engine.isName("町だ") && engine.studyable("町"))
+        assertEquals("нет", engine.glossShort("ない"))
+        assertEquals("ну, что ж", engine.glossShort("まあ"))
+        assertEquals("женщина", engine.glossShort("女の人"))
+        assertTrue(engine.glossShort("分だった")!!, engine.glossShort("分だった")!!.startsWith("минута"))
+        assertEquals("не является — вежливо (じゃないです)", JaText.grammar(engine.wordOf("ことじゃないです")))
+        // じゃ in kana: the conjunction «ну», not 邪 «зло».
+        assertTrue(engine.cardTranslation("じゃ", null)!!, !engine.cardTranslation("じゃ", null)!!.contains("зло"))
+    }
+
     @Test fun aMachineTranslatedMeaningIsMarked() {
         val d = JaDictionary.read("ほげ\tほげ|ほげ|сущ.|1|заглушка|placeholder|5|ai\tほげ|ほげ|сущ.|0|пример|example\n".byteInputStream())
         assertEquals(listOf(true, false), d.entries("ほげ").map { it.machineRussian })
