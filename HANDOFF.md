@@ -12,7 +12,7 @@
 - Запуск: секрет репозитория `DEEPSEEK_API_KEY`, затем workflow «Translate Japanese meanings (DeepSeek)»
   (`.github/workflows/ja-translate.yml`, ветка `japanese`); он сам коммитит кеш и словарь. Без секрета — пропуск с предупреждением.
 - Карточка: «Русский · JMdict, перевод с английского DeepSeek» (`JaEntry.machineRussian`).
-- CI: run RUN_ID.
+- CI: run 46422364352.
 
 ## Японский: перевод через DeepSeek — 0.40.2
 
