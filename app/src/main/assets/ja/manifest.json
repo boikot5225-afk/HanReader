@@ -4,8 +4,9 @@
   "keys": 158756,
   "files": {
     "dict.tsv": {
-      "bytes": 30376659,
-      "sha256": "8930bbcb6aee8473e675832e21cd1866c9f765401049258b4eae9c5db43444f9"
+      "bytes": 30790211,
+      "sha256": "9869a8406c3d5357cc01d29518edb7099d49cc677055b07ee2a48e87834e0320"
     }
-  }
+  },
+  "ai_translated": 4385
 }
