@@ -9,8 +9,9 @@
 Every written form (kanji and kana) of a kept entry is a key. A line is
     key \t entry \t entry ...
 (entries headed by the key first, then common ones) and an entry is
-    word|reading|pos|common|ru¦ru¦...|en¦en¦...|jlpt
-(jlpt: 1 = N5 … 5 = N1, empty when not listed) sorted by the UTF-8 bytes of the key (the app's SortedTsv binary-searches it in place).
+    word|reading|pos|common|ru¦ru¦...|en¦en¦...|jlpt|ai
+(jlpt: 1 = N5 … 5 = N1, empty when not listed; ai: «ai» when the Russian is DeepSeek's translation
+from data/ja/ru_deepseek.tsv, see translate_ja_meanings.py) sorted by the UTF-8 bytes of the key (the app's SortedTsv binary-searches it in place).
 Kept: entries with a Russian gloss and entries marked common. Russian glosses are cleaned of
 numbering and cross references («(см.) さしみ»); the labels (кн.), (перен.) stay.
 
@@ -101,6 +102,21 @@ def jlpt_of(word, levels):
     return best, forms
 
 
+def ai_meanings():
+    """data/ja/ru_deepseek.tsv: (word, reading, first English sense) -> Russian senses."""
+    path = os.path.join(os.path.dirname(__file__), "..", "data", "ja", "ru_deepseek.tsv")
+    out = {}
+    if os.path.exists(path):
+        for line in open(path, encoding="utf-8"):
+            parts = line.rstrip("\n").split("\t")
+            if len(parts) == 4 and parts[3]:
+                out[tuple(parts[:3])] = parts[3]
+    return out
+
+
+AI = ai_meanings()
+
+
 def entry_of(word, levels):
     kanji = [k for k in word["kanji"] if "sK" not in k.get("tags", [])]
     kana = [k for k in word["kana"] if "sk" not in k.get("tags", [])] or word["kana"]
@@ -123,7 +139,9 @@ def entry_of(word, levels):
         return None
     keys = [k["text"] for k in word["kanji"] + word["kana"]]
     jlpt, listed = jlpt_of(word, levels)
-    line = "|".join([head, reading, pos, "1" if common else "0", "¦".join(ru[:6]), "¦".join(en), str(jlpt) if jlpt < 9 else ""])
+    ai = AI.get((head, reading, en[0])) if not ru and en else None
+    line = "|".join([head, reading, pos, "1" if common else "0", ai or "¦".join(ru[:6]), "¦".join(en), str(jlpt) if jlpt < 9 else ""]
+                    + (["ai"] if ai else []))
     known = set(listed + [head]) if jlpt < 9 else set()
     return head, keys, common, bool(ru), line, jlpt, known
 

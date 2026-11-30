@@ -72,6 +72,12 @@ class JaEngineTest {
             range = ha.start until ha.end)!!.terms.map { it.original })
     }
 
+    @Test fun aMachineTranslatedMeaningIsMarked() {
+        val d = JaDictionary.read("ほげ\tほげ|ほげ|сущ.|1|заглушка|placeholder|5|ai\tほげ|ほげ|сущ.|0|пример|example\n".byteInputStream())
+        assertEquals(listOf(true, false), d.entries("ほげ").map { it.machineRussian })
+        assertEquals(5, d.entries("ほげ").first().jlpt)
+    }
+
     @Test fun furiganaSplitsBetweenKanjiRuns() {
         assertEquals(listOf(JaRuby(0, 1, "と"), JaRuby(2, 3, "け")), JaText.furigana("取り消す", "とりけす"))
         assertEquals(listOf(JaRuby(0, 2, "ひとびと")), JaText.furigana("人々", "ひとびと"))

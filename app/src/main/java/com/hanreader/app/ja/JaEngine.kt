@@ -57,7 +57,7 @@ class JaEngine(val dictionary: JaDictionary, tokenizer: Tokenizer, override val 
         val grammar = JaText.grammar(w)
         return entriesOf(w).map { e ->
             val entry = LexEntry(w.lemma, e.pos, e.russian, e.english, rank = if (e.common) 1 else 0,
-                key = w.lemma, pronunciation = e.reading.takeIf { it != w.lemma }.orEmpty(), source = "JMdict")
+                key = w.lemma, pronunciation = e.reading.takeIf { it != w.lemma }.orEmpty(), source = if (e.machineRussian) "JMdict, перевод с английского DeepSeek" else "JMdict")
             LexAnalysis(w.surface, entry, grammar)
         }
     }

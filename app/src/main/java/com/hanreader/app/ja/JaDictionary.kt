@@ -6,8 +6,12 @@ import org.json.JSONObject
 import java.io.File
 import java.io.InputStream
 
-/** A JMdict entry: [word] as usually written, its [reading] in kana, Russian and English senses; [jlpt] 1 = N5 … 5 = N1, 0 = not listed. */
-data class JaEntry(val word: String, val reading: String, val pos: String, val common: Boolean, val russian: List<String>, val english: List<String>, val jlpt: Int = 0)
+/**
+ * A JMdict entry: [word] as usually written, its [reading] in kana, Russian and English senses; [jlpt] 1 = N5 … 5 = N1, 0 = not listed.
+ * [machineRussian]: JMdict has no Russian here, [russian] is DeepSeek's translation of the English (tools/translate_ja_meanings.py).
+ */
+data class JaEntry(val word: String, val reading: String, val pos: String, val common: Boolean, val russian: List<String>, val english: List<String>,
+                   val jlpt: Int = 0, val machineRussian: Boolean = false)
 
 /** ja/dict.tsv (tools/build_ja_dict.py): every written form of an entry is a key. [jlpt]: ja/jlpt.tsv, the keys of listed words. */
 class JaDictionary(private val table: SortedTsv, val jlpt: Map<String, Int> = emptyMap()) {
@@ -17,7 +21,7 @@ class JaDictionary(private val table: SortedTsv, val jlpt: Map<String, Int> = em
         val f = e.split('|')
         if (f.size < 6) null
         else JaEntry(f[0], f[1], f[2], f[3] == "1", f[4].split('¦').filter { it.isNotEmpty() }, f[5].split('¦').filter { it.isNotEmpty() },
-            f.getOrNull(6)?.toIntOrNull() ?: 0)
+            f.getOrNull(6)?.toIntOrNull() ?: 0, f.getOrNull(7) == "ai")
     }
 
     /** The entries of a word on the page, the one read as [reading] first (上: うえ, かみ, じょう). */

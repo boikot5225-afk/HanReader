@@ -2,6 +2,18 @@
 
 Состояние на 26 ноября 2026, исходники **0.32.0** (versionCode 85), ветка **`amauta`**.
 
+## Японский: русские значения вместо английских — 0.40.3
+
+- В словаре ~4,4 тыс. частых записей JMdict только с английским. `tools/translate_ja_meanings.py` переводит их
+  DeepSeek (пачками по 40, `deepseek-chat`, JSON) в кеш `data/ja/ru_deepseek.tsv`
+  («слово\tчтение\tпервое англ. значение\tрус¦рус»), затем вписывает в `ja/dict.tsv` с 8-м полем `ai`.
+  Кеш — источник правды: повторный запуск платит только за новое, строку можно поправить руками
+  (`--apply-only` вписывает без запросов). `build_ja_dict.py` тоже читает кеш.
+- Запуск: секрет репозитория `DEEPSEEK_API_KEY`, затем workflow «Translate Japanese meanings (DeepSeek)»
+  (`.github/workflows/ja-translate.yml`, ветка `japanese`); он сам коммитит кеш и словарь. Без секрета — пропуск с предупреждением.
+- Карточка: «Русский · JMdict, перевод с английского DeepSeek» (`JaEntry.machineRussian`).
+- CI: run RUN_ID.
+
 ## Японский: перевод через DeepSeek — 0.40.2
 
 - `AiContext.supports` включает `ja-JP`: ручное «Уточнить с DeepSeek» и автопроверка видимых слов работают

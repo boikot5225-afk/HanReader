@@ -1,0 +1,38 @@
+name: Translate Japanese meanings (DeepSeek)
+# JMdict gives some common Japanese words in English only. This translates them into Russian with
+# DeepSeek (repository secret DEEPSEEK_API_KEY), adds the result to data/ja/ru_deepseek.tsv and
+# writes it into app/src/main/assets/ja/dict.tsv. Already translated entries are never re-billed.
+on:
+  push:
+    branches: [japanese]
+    paths: ['tools/translate_ja_meanings.py', '.github/workflows/ja-translate.yml']
+  workflow_dispatch:
+concurrency:
+  group: ja-translate-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  translate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Translate missing meanings and apply them
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+        run: |
+          if [ -z "$DEEPSEEK_API_KEY" ]; then
+            echo "::warning::Secret DEEPSEEK_API_KEY is not set: Settings → Secrets and variables → Actions"
+            exit 0
+          fi
+          python3 tools/translate_ja_meanings.py
+      - name: Commit translations
+        shell: bash
+        run: |
+          if git diff --quiet && [ -z "$(git status --porcelain data/ja)" ]; then echo "Nothing new"; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/ja app/src/main/assets/ja
+          git commit -m "Японский словарь: русские значения от DeepSeek (автосборка)"
+          git push
