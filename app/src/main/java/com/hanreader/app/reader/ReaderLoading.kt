@@ -35,5 +35,5 @@ Device: ${Build.MANUFACTURER} ${Build.MODEL}
 Stage: ${state.stage.name}
 Elapsed milliseconds: ${state.elapsed(now)}
 Failure: ${state.failure?.name ?: "SLOW"}
-Language: ${language.takeIf { it in setOf("es-ES", "en-US", "zh-CN") } ?: "other"}
+Language: ${language.takeIf { it in setOf("es-ES", "en-US", "zh-CN", "ja-JP") } ?: "other"}
 """

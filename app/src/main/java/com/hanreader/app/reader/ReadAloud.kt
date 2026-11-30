@@ -728,7 +728,7 @@ class ReadAloud internal constructor(
                 startedAt = at
                 audible = speech
                 estimatedTracking = true
-                val unitMs = if (language == Languages.CHINESE) 240f else 85f
+                val unitMs = when (language) { Languages.CHINESE -> 240f; Languages.JAPANESE -> 130f; else -> 85f }
                 val timeline = SpeechTimeline.create(speech, tokensFor(speech), 0, emptyList(), 0, unitMs / rate)
                 followDirectSpeech(utteranceId, at, timeline)
                 scheduleMarkers()

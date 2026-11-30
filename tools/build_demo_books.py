@@ -42,5 +42,5 @@ def build(code):
 
 
 if __name__ == "__main__":
-    for code in ("es", "en", "zh"):
+    for code in ("es", "en", "zh", "ja"):
         build(code)

@@ -1732,11 +1732,11 @@ private fun PinyinMenu(mode: PinyinMode, onPick: (PinyinMode) -> Unit) {
     Box {
         TextButton(onClick = { open = true }) {
             Text(
-                when (mode) {
-                    PinyinMode.ALL -> "pīn"
-                    PinyinMode.UNKNOWN -> "pīn·?"
-                    PinyinMode.RECOMMENDED -> "pīn·★"
-                    PinyinMode.OFF -> "pīn"
+                // Japanese: furigana, «ふり».
+                (if (com.hanreader.app.lang.Languages.current == com.hanreader.app.lang.Languages.JAPANESE) "ふり" else "pīn") + when (mode) {
+                    PinyinMode.ALL, PinyinMode.OFF -> ""
+                    PinyinMode.UNKNOWN -> "·?"
+                    PinyinMode.RECOMMENDED -> "·★"
                 },
                 color = if (mode == PinyinMode.OFF) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
                 fontWeight = if (mode == PinyinMode.OFF) FontWeight.Normal else FontWeight.Bold
@@ -1744,7 +1744,7 @@ private fun PinyinMenu(mode: PinyinMode, onPick: (PinyinMode) -> Unit) {
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             Text(
-                "Пиньинь",
+                (com.hanreader.app.lang.Languages.current.readingTitle ?: "пиньинь").replaceFirstChar { it.uppercase() },
                 Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant

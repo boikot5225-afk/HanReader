@@ -150,7 +150,7 @@ private fun Search(vm: ReaderViewModel, onHit: (SearchHit) -> Unit) {
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
-            label = { Text(if (com.hanreader.app.lang.Languages.current.readingTitle != null) "Иероглифы или пиньинь без тонов" else "Слово или фраза") },
+            label = { Text(if (com.hanreader.app.lang.Languages.current == com.hanreader.app.lang.Languages.CHINESE) "Иероглифы или пиньинь без тонов" else "Слово или фраза") },
             singleLine = true,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { vm.search(query) }),

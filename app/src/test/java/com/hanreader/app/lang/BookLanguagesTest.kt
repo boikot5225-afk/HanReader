@@ -12,12 +12,13 @@ class BookLanguagesTest {
         assertEquals(Languages.ENGLISH, BookLanguages.recognize(TxtBook("Chapter 1\nThe rain was falling and he had nowhere to go. She was waiting for him.".toByteArray(), "x")))
         // A Chinese book with an English name in it is still Chinese.
         assertEquals(Languages.CHINESE, BookLanguages.recognize(TxtBook("他在 New York 住了三年，每天都去公园散步。".toByteArray(), "x")))
+        assertEquals(Languages.JAPANESE, BookLanguages.recognize(TxtBook("第一章\n昨日は雨が降っていたので、私たちは家で本を読みませんでした。".toByteArray(), "x")))
     }
 
     /** Amauta Reader reads Spanish and Chinese and opens in Spanish; a new book is read in the language of its text. */
     @Test
     fun anAppReadsItsOwnLanguages() {
-        assertEquals(listOf(Languages.SPANISH, Languages.CHINESE, Languages.ENGLISH), Languages.AVAILABLE)
+        assertEquals(listOf(Languages.SPANISH, Languages.CHINESE, Languages.ENGLISH, Languages.JAPANESE), Languages.AVAILABLE)
         assertEquals(Languages.SPANISH, Languages.default)
         val was = Languages.current
         Languages.current = Languages.SPANISH

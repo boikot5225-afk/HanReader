@@ -11,7 +11,8 @@ object DemoBooks {
     val all = listOf(
         DemoBook("es-ES", "La llave del jardín", "Ключ от сада"),
         DemoBook("en-US", "A light at the station", "Огонёк на станции"),
-        DemoBook("zh-CN", "雨后的信", "Письмо после дождя")
+        DemoBook("zh-CN", "雨后的信", "Письмо после дождя"),
+        DemoBook("ja-JP", "駅のねこ", "Кошка на станции")
     )
     fun forLanguage(tag: String): DemoBook? = all.firstOrNull { it.tag == tag }
 }

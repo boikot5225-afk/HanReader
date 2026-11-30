@@ -116,6 +116,13 @@ class RubyMetrics(
     fun tonedHan(t: RToken) = tones.han && t.syllables.size == t.display.length && t.syllables.isNotEmpty()
     fun tonedPinyin(t: RToken) = tones.pinyin && t.syllables.isNotEmpty() && t.syllables.sumOf { it.length } == t.pinyin.length
 
+    /** Room for a word with furigana: each reading wider than its kanji widens the word by the difference. */
+    fun rubyWidth(ruby: List<Ruby>, han: TextLayoutResult): Float =
+        han.size.width + ruby.sumOf { r -> maxOf(0f, pinyin(r.text).size.width - rubySpan(r, han)).toDouble() }.toFloat()
+
+    fun rubySpan(r: Ruby, han: TextLayoutResult): Float =
+        han.getHorizontalPosition(r.to, true) - han.getHorizontalPosition(r.from, true)
+
     val emWidth: Int by lazy { han("汉", false).size.width }
     val pinyinHeight: Int by lazy { pinyin("hàn").size.height }
 }
@@ -252,10 +259,12 @@ internal fun layout(
             continue
         }
         val hanLayout = metrics.hanOf(t, heading)
-        val wantPinyin = showPinyin && t.pinyin.isNotEmpty() && (hidePinyinFor == null || t.text !in hidePinyinFor)
-        val pinLayout = if (wantPinyin) metrics.pinyinOf(t) else null
+        val ruby = t.ruby
+        val wantPinyin = showPinyin && (ruby?.isNotEmpty() ?: t.pinyin.isNotEmpty()) && (hidePinyinFor == null || t.text !in hidePinyinFor)
+        val pinLayout = if (!wantPinyin) null else if (ruby != null) metrics.pinyin(ruby.joinToString("") { it.text }) else metrics.pinyinOf(t)
         val gap = if (showPinyin && t.kind == TokenKind.HAN) gapPx else 0f
-        val w = maxOf(hanLayout.size.width.toFloat(), pinLayout?.size?.width?.toFloat() ?: 0f) + gap
+        val w = (if (ruby != null && pinLayout != null) metrics.rubyWidth(ruby, hanLayout)
+            else maxOf(hanLayout.size.width.toFloat(), pinLayout?.size?.width?.toFloat() ?: 0f)) + gap
         // Closing punctuation never starts a line: let it hang past the margin.
         val hangs = t.kind == TokenKind.PUNCT && t.text[0] in CLOSING
         if (lineHasContent && x + w > widthPx && !hangs) {
@@ -534,7 +543,17 @@ fun RubyParagraph(
                         cornerRadius = CornerRadius(4.dp.toPx()))
                 }
                 p.pinyinLayout?.let { pl ->
-                    drawText(
+                    val ruby = t.ruby
+                    if (ruby != null) {
+                        // Furigana: each reading centred over its kanji, kept inside the word.
+                        val hanX = p.x + (inner - hanW) / 2f
+                        for (r in ruby) {
+                            val rl = metrics.pinyin(r.text)
+                            val centre = hanX + (p.hanLayout.getHorizontalPosition(r.from, true) + p.hanLayout.getHorizontalPosition(r.to, true)) / 2f
+                            val x = (centre - rl.size.width / 2f).coerceAtMost(p.x + inner - rl.size.width).coerceAtLeast(p.x)
+                            drawText(rl, color = if (isSaved) colors.saved else colors.pinyin, topLeft = Offset(x, p.lineTop + laid.pinTop))
+                        }
+                    } else drawText(
                         pl,
                         color = if (metrics.tonedPinyin(t)) Color.Unspecified else if (isSaved) colors.saved else colors.pinyin,
                         topLeft = Offset(p.x + (inner - pl.size.width) / 2f, p.lineTop + laid.pinTop)

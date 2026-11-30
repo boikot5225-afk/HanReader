@@ -160,7 +160,7 @@ fun LibraryScreen(vm: ReaderViewModel, padding: PaddingValues, onOpen: (Long) ->
                             if (!importing) BigButton("Читать пробную книгу", onClick = openDemo)
                         }
                         Text(
-                            (if (com.hanreader.app.lang.Languages.current.readingTitle != null) "Над словами появится пиньинь. " else "") + "Нажми на слово — увидишь перевод и сможешь сохранить его в карточки вместе с предложением. Словарь и карточки работают без API-ключа. Свою книгу можно добавить кнопкой ниже или открыть из файлового менеджера и Telegram через «Открыть с помощью».",
+                            (com.hanreader.app.lang.Languages.current.readingTitle?.let { "Над словами появится $it. " } ?: "") + "Нажми на слово — увидишь перевод и сможешь сохранить его в карточки вместе с предложением. Словарь и карточки работают без API-ключа. Свою книгу можно добавить кнопкой ниже или открыть из файлового менеджера и Telegram через «Открыть с помощью».",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -413,7 +413,7 @@ private fun KnownWordsPanel(count: Int, mark: LevelMark, onChoose: () -> Unit, w
                     Text("Отмечай слова «Знаю» в карточке слова", style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 } else Text(
-                    if (mark.level == 0) "Отметь свой уровень — " + (if (com.hanreader.app.lang.Languages.current.readingTitle != null) "пиньинь останется" else "подсказки останутся") + " только над новыми словами"
+                    if (mark.level == 0) "Отметь свой уровень — " + (com.hanreader.app.lang.Languages.current.readingTitle?.let { "$it останется" } ?: "подсказки останутся") + " только над новыми словами"
                     else "Отмечено до " + (if (com.hanreader.app.lang.Languages.current == com.hanreader.app.lang.Languages.CHINESE)
                         "${mark.system.title} ${mark.system.levelTitle(mark.level)}" else listOf("A1", "A2", "B1", "B2", "C1", "C2").getOrElse(mark.level - 1) { "?" }) + " и слова «Знаю»",
                     style = MaterialTheme.typography.bodySmall,

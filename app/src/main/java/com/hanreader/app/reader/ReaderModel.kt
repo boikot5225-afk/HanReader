@@ -573,11 +573,19 @@ data class RToken(
     /** The locally selected sense of this occurrence; never appended to visible pinyin. */
     val contextMeaning: String? = null,
     /** Original reading for gloss lookup when only the displayed reading has changed. */
-    val glossReading: String? = null
+    val glossReading: String? = null,
+    /**
+     * Japanese: the line above the word is furigana over its kanji only, while [pinyin] keeps the
+     * dictionary key. Null for other languages (the line above shows [pinyin]); empty: no line.
+     */
+    val ruby: List<Ruby>? = null
 ) {
     /** A hint cache distinguishes senses of the same spelling and pronunciation. */
     val glossKey: String get() = text + "|" + (glossReading ?: pinyin) + (contextMeaning?.let { "|" + it } ?: "")
 }
+
+/** A reading [text] over characters [from, to) of a token (furigana over one run of kanji). */
+data class Ruby(val from: Int, val to: Int, val text: String)
 
 /** A footnote mark in a paragraph: characters [start, end) and the note's text. */
 data class ReaderNote(val start: Int, val end: Int, val text: String)

@@ -1,0 +1,11 @@
+{
+  "format": 1,
+  "source": "jmdict.json",
+  "keys": 158756,
+  "files": {
+    "dict.tsv": {
+      "bytes": 30180732,
+      "sha256": "6ef9bbb472c116dd0a05306ed2c8373da75a7b4a5a81a1523c260453620e7937"
+    }
+  }
+}

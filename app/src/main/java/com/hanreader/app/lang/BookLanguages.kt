@@ -49,11 +49,12 @@ object BookLanguages {
         recognize(book).takeIf { it in Languages.AVAILABLE || it == Languages.current } ?: Languages.current
 
     /**
-     * Chinese when a good share of the letters in the first chapters are Chinese characters; else the
+     * Japanese when a fair share of the letters are kana; Chinese when a good share of the letters in the first chapters are Chinese characters; else the
      * language with an alphabet whose commonest words ([LanguageInfo.markers]) the text uses most.
      */
     fun recognize(book: BookSource): LanguageInfo {
         var han = 0
+        var kana = 0
         var letters = 0
         val alphabetic = Languages.ALL.filter { it.markers.isNotEmpty() }
         val hits = IntArray(alphabetic.size)
@@ -68,13 +69,20 @@ object BookLanguages {
             for (b in book.blocks(c.index)) {
                 val t = (b as? EpubBlock.Text)?.text ?: continue
                 for (ch in t) {
-                    if (ch.isLetter()) { letters++; if (ch.isHan()) { han++; endWord() } else word.append(ch) } else endWord()
+                    if (ch.isLetter()) {
+                        letters++
+                        if (ch.isHan()) { han++; endWord() }
+                        else if (com.hanreader.app.ja.JaScript.isKana(ch)) { kana++; endWord() }
+                        else word.append(ch)
+                    } else endWord()
                 }
                 endWord()
                 if (letters > 20_000) break
             }
             if (letters > 20_000) break
         }
+        // Japanese writes its endings and particles in kana: a fair share of kana is never Chinese.
+        if (letters > 0 && kana * 5 >= letters) return Languages.JAPANESE
         if (letters > 0 && han * 3 >= letters) return Languages.CHINESE
         val best = hits.indices.maxByOrNull { hits[it] } ?: return Languages.SPANISH
         return alphabetic[best]

@@ -234,8 +234,21 @@ object Languages {
         appearanceKnownWords = setOf("door")
     )
 
+    val JAPANESE = LanguageInfo(
+        tag = "ja-JP", title = "Японский", readingTitle = "фуригана", levelsTitle = null,
+        sentenceEnd = "。！？!?…\n",
+        voiceMissing = "Нет японского голоса. Установи его: Настройки Android → Синтез речи",
+        noWordsMessage = "В тексте нет японских слов",
+        isWordChar = com.hanreader.app.ja.JaScript::isJapanese,
+        legacyCharset = "Shift_JIS",
+        ownsWord = { w -> w.any(com.hanreader.app.ja.JaScript::isJapanese) },
+        bookAdjective = "японскую",
+        appearanceSample = "その夜は雨がずっと降っていた。街灯は暗く、彼は来るはずのない人を戸口で待っていた。",
+        appearanceKnownWords = setOf("雨")
+    )
+
     /** Append languages: statistics keep their days by the index here. */
-    val ALL = listOf(CHINESE, SPANISH, ENGLISH)
+    val ALL = listOf(CHINESE, SPANISH, ENGLISH, JAPANESE)
 
     /**
      * The languages this app reads, in the order of BuildConfig.LANGUAGES ("es,zh": Spanish and
@@ -312,6 +325,10 @@ object LanguageEngines {
             Languages.ENGLISH to object : EngineLoader {
                 override fun warmUp(context: Context) = com.hanreader.app.en.EnEngine.warmUp(context)
                 override fun release() = com.hanreader.app.en.EnEngine.release()
+            },
+            Languages.JAPANESE to object : EngineLoader {
+                override fun warmUp(context: Context) = com.hanreader.app.ja.JaEngine.warmUp(context)
+                override fun release() = com.hanreader.app.ja.JaEngine.release()
             }
         )
     }

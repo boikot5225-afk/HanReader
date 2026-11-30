@@ -76,6 +76,21 @@ private val SAMPLE = ReaderBlock.Text(
     )
 )
 
+/** Japanese: words as the reader splits them, furigana over the kanji only. */
+private val JAPANESE_SAMPLE = ReaderBlock.Text(
+    Languages.JAPANESE.appearanceSample,
+    heading = false,
+    tokens = listOf(
+        j("その", 0), j("夜", 2, "よる"), j("は", 3), j("雨", 4, "あめ"), j("が", 5), j("ずっと", 6), j("降っていた", 9, "ふ"), p("。", 14),
+        j("街灯", 15, "がいとう"), j("は", 17), j("暗く", 18, "くら"), p("、", 20), j("彼", 21, "かれ"), j("は", 22), j("来る", 23, "く"),
+        j("はず", 25), j("の", 27), j("ない", 28), j("人", 30, "ひと"), j("を", 31), j("戸口", 32, "とぐち"), j("で", 34),
+        j("待っていた", 35, "ま"), p("。", 40)
+    )
+)
+
+private fun j(w: String, at: Int, kanji: String = "") = RToken(w, w, TokenKind.HAN, at, at + w.length, true,
+    ruby = if (kanji.isEmpty()) emptyList() else listOf(Ruby(0, w.indexOfLast(com.hanreader.app.ja.JaScript::isKanji) + 1, kanji)))
+
 /** A language's own preview, without needing its dictionary. */
 private fun spacedSample(language: LanguageInfo): ReaderBlock.Text {
     val text = language.appearanceSample
@@ -97,7 +112,11 @@ private fun p(w: String, at: Int) = RToken(w, "", TokenKind.PUNCT, at, at + w.le
 fun AppearanceSheet(onDismiss: () -> Unit, levelText: String? = null, showChapterTools: Boolean = true) {
     val a by AppearanceStore.appearance.collectAsState()
     val language = Languages.current
-    val sample = remember(language) { if (language == Languages.CHINESE) SAMPLE else spacedSample(language) }
+    val sample = remember(language) { when (language) {
+        Languages.CHINESE -> SAMPLE
+        Languages.JAPANESE -> JAPANESE_SAMPLE
+        else -> spacedSample(language)
+    } }
     val spec = LocalThemeSpec.current
     val scheme = MaterialTheme.colorScheme
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {

@@ -54,6 +54,8 @@ internal val CREDITS = listOf(
     Credit("Идиомы, пословицы и слова", "Английский Викисловарь (через kaikki.org)", "CC BY-SA 4.0", "EN_WIKTIONARY_NOTICE.txt", "zh"),
     Credit("Испанский словарь", "Русский и английский Викисловарь (через kaikki.org)", "CC BY-SA 4.0", "ES_WIKTIONARY_NOTICE.txt", "es"),
     Credit("Английский словарь", "Русский и английский Викисловарь (через kaikki.org)", "CC BY-SA 4.0", "en/NOTICE.txt"),
+    Credit("Японский словарь", "JMdict, EDRDG (через jmdict-simplified)", "CC BY-SA 4.0", "ja/NOTICE.txt", "ja"),
+    Credit("Японские слова, чтения и словарные формы", "Kuromoji 0.9.0, IPADIC", "Apache 2.0, лицензия IPADIC", "KUROMOJI_NOTICE.txt", "ja"),
     Credit("Машинный перевод значений на русский", "производная от CC-CEDICT и Викисловаря, перевод DeepSeek", "CC BY-SA 4.0", "RU_AI_NOTICE.txt", "zh"),
     Credit("Разбивка текста на слова", "Jieba 0.42.1", "MIT", "JIEBA_NOTICE.txt", "zh"),
     Credit("Имена собственные", "разметка словаря Jieba", "MIT", "NAMES_NOTICE.txt", "zh"),

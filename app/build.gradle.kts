@@ -16,10 +16,10 @@ android {
         buildConfigField("String", "APP_NAME", "\"$appName\"")
         minSdk = 26
         targetSdk = 36
-        versionCode = 103
-        versionName = "0.39.2"
-        // The first language remains the default; English is the third reader module.
-        buildConfigField("String", "LANGUAGES", "\"es,zh,en\"")
+        versionCode = 104
+        versionName = "0.40.0"
+        // The first language remains the default; English is the third reader module, Japanese the fourth.
+        buildConfigField("String", "LANGUAGES", "\"es,zh,en,ja\"")
         // Instrumented tests (app/src/androidTest) on emulators in CI.
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -103,6 +103,8 @@ dependencies {
     implementation("androidx.room:room-ktx:2.8.5")
     ksp("androidx.room:room-compiler:2.8.5")
     implementation("org.jsoup:jsoup:1.18.1")
+    // Japanese word segmentation with IPADIC (pure Java, dictionary as classpath resources).
+    implementation("com.atilika.kuromoji:kuromoji-ipadic:0.9.0")
     testImplementation("junit:junit:4.13.2")
     // Robolectric: run screens and the database on the JVM, without a device.
     testImplementation("org.robolectric:robolectric:4.14.1")
