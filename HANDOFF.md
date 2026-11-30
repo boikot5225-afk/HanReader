@@ -12,7 +12,8 @@
 - Запуск: секрет репозитория `DEEPSEEK_API_KEY`, затем workflow «Translate Japanese meanings (DeepSeek)»
   (`.github/workflows/ja-translate.yml`, ветка `japanese`); он сам коммитит кеш и словарь. Без секрета — пропуск с предупреждением.
 - Карточка: «Русский · JMdict, перевод с английского DeepSeek» (`JaEntry.machineRussian`).
-- CI: run 46422364352.
+- Выполнено 30.11: переведено 4425 из 4427 (остались COVID-19 и MP3), ~9,3 тыс. вхождений в словаре.
+  Неудачная пачка делится пополам (`ask_split`). CI: run 46432024525.
 
 ## Японский: перевод через DeepSeek — 0.40.2
 
