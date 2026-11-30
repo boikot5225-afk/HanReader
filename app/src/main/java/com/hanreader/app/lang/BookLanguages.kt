@@ -95,20 +95,37 @@ object BookLanguages {
  * the date plus its offset (Spanish: 1 020 261 109). Statistics show the current language's days.
  */
 object LanguageDays {
-    private const val OFFSET = 1_000_000_000
+    private const val JAPANESE_OFFSET = 100_000_000
+    private const val OLD_JAPANESE_OFFSET = -1_294_967_296 // 3_000_000_000 stored as an Int in 0.40.x
+    private val dates = 19_000_101..29_991_231
 
-    private fun index(l: LanguageInfo = Languages.current): Int = Languages.ALL.indexOf(l).coerceAtLeast(0)
+    private fun offset(language: LanguageInfo): Int = when (language) {
+        Languages.SPANISH -> 1_000_000_000
+        Languages.ENGLISH -> 2_000_000_000
+        Languages.JAPANESE -> JAPANESE_OFFSET
+        else -> 0
+    }
 
     /** Backup validation must allow the language offset, as well as old Chinese dates. */
-    fun isValidKey(day: Int): Boolean = day >= 0 && day / OFFSET in Languages.ALL.indices &&
-        day % OFFSET in 19_000_101..29_991_231
+    fun isValidKey(day: Int): Boolean = (day - OLD_JAPANESE_OFFSET) in dates ||
+        Languages.ALL.any { day - offset(it) in dates }
 
     /** The stored key of [day] for the current language. */
-    fun key(day: Int): Int = day + index() * OFFSET
+    fun key(day: Int): Int = day + offset(Languages.current)
 
     /** The current language's rows, with plain dates. */
     fun own(rows: List<com.hanreader.app.DailyActivity>): List<com.hanreader.app.DailyActivity> {
-        val i = index()
-        return rows.filter { it.day / OFFSET == i }.map { it.copy(day = it.day - i * OFFSET) }
+        val language = Languages.current
+        val base = offset(language)
+        val matched = rows.mapNotNull { row ->
+            val day = if (language == Languages.JAPANESE && row.day < 0) row.day - OLD_JAPANESE_OFFSET else row.day - base
+            row.copy(day = day).takeIf { day in dates }
+        }
+        if (language != Languages.JAPANESE) return matched
+        return matched.groupBy { it.day }.values.map { day ->
+            val first = day.first()
+            first.copy(readMillis = day.sumOf { it.readMillis }, readChars = day.sumOf { it.readChars },
+                pages = day.sumOf { it.pages }, reviews = day.sumOf { it.reviews })
+        }.sortedBy { it.day }
     }
 }

@@ -15,11 +15,16 @@ import com.hanreader.app.isLearned
 import com.hanreader.app.LexiconDatabase
 import com.hanreader.app.ReaderSave
 import com.hanreader.app.WordCard
+import com.hanreader.app.ai.AiFailure
+import com.hanreader.app.ai.TextModel
+import com.hanreader.app.ai.TextSpec
 import com.hanreader.app.epub.BookFiles
 import com.hanreader.app.epub.BookFormat
 import com.hanreader.app.epub.BookSource
 import com.hanreader.app.epub.EpubException
+import com.hanreader.app.lang.BookLanguages
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -36,6 +41,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.ensureActive
 import java.io.File
+import java.util.UUID
 
 /** The language this build reads (cards, speech): see [com.hanreader.app.lang.Languages]. */
 val STUDY_LANGUAGE: String get() = com.hanreader.app.lang.Languages.current.tag
@@ -59,6 +65,13 @@ data class OpenBook(
     val loading: Boolean = true,
     val error: String? = null
 )
+
+internal sealed interface TextGeneration {
+    data object Idle : TextGeneration
+    data object Running : TextGeneration
+    data class Saved(val id: Long, val chapter: Int) : TextGeneration
+    data class Failed(val message: String) : TextGeneration
+}
 
 class ReaderViewModel @JvmOverloads constructor(app: Application,
     private val aiOverride: com.hanreader.app.ai.ContextAi? = null,
@@ -413,6 +426,74 @@ class ReaderViewModel @JvmOverloads constructor(app: Application,
         }
     }
 
+    private val generatedBooks = Mutex()
+    private val _textGeneration = MutableStateFlow<TextGeneration>(TextGeneration.Idle)
+    internal val textGeneration = _textGeneration.asStateFlow()
+
+    internal fun requestGeneratedText(spec: TextSpec?, bookId: Long?, model: TextModel) {
+        if (_textGeneration.value == TextGeneration.Running) return
+        _textGeneration.value = TextGeneration.Running
+        viewModelScope.launch {
+            _textGeneration.value = try {
+                val (id, chapter) = generateReading(spec, bookId, model)
+                TextGeneration.Saved(id, chapter)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: AiFailure) {
+                TextGeneration.Failed(e.userMessage)
+            } catch (_: Exception) {
+                TextGeneration.Failed("Не удалось сохранить текст в библиотеку.")
+            }
+        }
+    }
+
+    internal fun clearTextGeneration() {
+        if (_textGeneration.value != TextGeneration.Running) _textGeneration.value = TextGeneration.Idle
+    }
+
+    /** Generates one chapter on demand. A continuation keeps the book ID and earlier spine paths. */
+    internal suspend fun generateReading(spec: TextSpec?, bookId: Long?, model: TextModel): Pair<Long, Int> = generatedBooks.withLock {
+        require((spec != null) != (bookId != null))
+        val existing = bookId?.let { books.get(it)?.takeIf { row -> GeneratedBook.isGenerated(row.fileName) }
+            ?: throw AiFailure("Этот текст больше не доступен в библиотеке.") }
+        val previous = existing?.let { row -> withContext(Dispatchers.IO) {
+            if (BookLanguages.of(getApplication(), row.id) != lang) throw AiFailure("Открой библиотеку языка этого текста.")
+            runCatching { GeneratedBook.read(File(booksDir, row.fileName)) }.getOrElse {
+                throw AiFailure("Не удалось прочитать сохранённый текст для продолжения.")
+            }
+        } }
+        val settings = previous?.spec ?: requireNotNull(spec)
+        if (settings.language != lang) throw AiFailure("Открой библиотеку языка, на котором создан текст.")
+        val earlier = previous?.chapters.orEmpty()
+        if (earlier.size >= GeneratedBook.MAX_CHAPTERS) throw AiFailure("В этой книге уже ${GeneratedBook.MAX_CHAPTERS} глав.")
+        val chapter = contextAi.repository.generateReading(settings, model, earlier.lastOrNull(), earlier.size + 1)
+        val story = previous?.copy(chapters = earlier + chapter) ?: GeneratedBook(settings, listOf(chapter))
+        val id = withContext(Dispatchers.IO + NonCancellable) {
+            // Write a new file first. Room switches the reference only when the EPUB is complete.
+            val file = File(booksDir, "generated-${UUID.randomUUID()}.epub")
+            var installed = false
+            try {
+                story.write(file)
+                if (existing == null) {
+                    val created = books.insert(BookEntity(title = story.title, author = "DeepSeek", fileName = file.name, chapterCount = 1))
+                    installed = true
+                    BookLanguages.set(getApplication(), created, settings.language)
+                    created
+                } else {
+                    if (books.extendGeneratedBook(existing.id, existing.fileName, file.name, story.chapters.size) != 1)
+                        throw AiFailure("Книга изменилась во время запроса. Продолжение не было добавлено.")
+                    installed = true
+                    prefs.edit().remove("analysis_v_${existing.id}").apply()
+                    File(booksDir, existing.fileName).delete()
+                    existing.id
+                }
+            } finally {
+                if (!installed) file.delete()
+            }
+        }
+        id to story.chapters.lastIndex
+    }
+
     /**
      * An article from a link: the page is downloaded (only its address leaves the phone) and its
      * text kept as a small EPUB book. The same link again opens the copy saved before, with its place.
@@ -627,10 +708,10 @@ class ReaderViewModel @JvmOverloads constructor(app: Application,
         _open.value = _open.value?.copy(loading = false, error = failure.label)
     }
 
-    fun openBook(id: Long) {
+    fun openBook(id: Long, startChapter: Int? = null) {
         closeBook()
         val generation = ++loadGeneration
-        retryRequest = { openBook(id) }
+        retryRequest = { openBook(id, startChapter) }
         loadingStage(ReaderLoadStage.FILE, generation)
         _openingError.value = null
         openingJob = viewModelScope.launch {
@@ -651,9 +732,10 @@ class ReaderViewModel @JvmOverloads constructor(app: Application,
                         closeBookInternal()
                         _open.value = OpenBook(entity, epub)
                         published = true
-                        loadChapterLocked(entity.chapterIndex.coerceIn(0, epub.chapters.lastIndex), generation = generation)
+                        val chapter = (startChapter ?: entity.chapterIndex).coerceIn(0, epub.chapters.lastIndex)
+                        loadChapterLocked(chapter, block = if (startChapter != null) 0 else null, generation = generation)
                         if (generation == loadGeneration && _open.value?.error == null) {
-                            if (prefs.getInt("analysis_v_${entity.id}", 0) < BookAnalyzer.VERSION) analyzeBook(entity.id)
+                            if (entity.analyzedTokens == 0 || prefs.getInt("analysis_v_${entity.id}", 0) < BookAnalyzer.VERSION) analyzeBook(entity.id)
                             else snapshotProgress(entity.id)
                         }
                     }
@@ -1198,7 +1280,18 @@ class ReaderViewModel @JvmOverloads constructor(app: Application,
                         }
                     }
                 }
-                books.saveAnalysis(bookId, result.words, result.tokens)
+                val saved = db.withTransaction {
+                    if (books.get(bookId)?.fileName != entity.fileName) false
+                    else {
+                        books.saveAnalysis(bookId, result.words, result.tokens)
+                        true
+                    }
+                }
+                if (!saved) {
+                    _analysis.value = _analysis.value - bookId
+                    if (_open.value?.entity?.id == bookId) analyzeBook(bookId)
+                    return@launch
+                }
                 prefs.edit().putInt("analysis_v_$bookId", BookAnalyzer.VERSION).apply()
                 // Names found now are kept whole: rebuild the open chapter in place.
                 _open.value?.let { o -> if (o.entity.id == bookId && engine is ZhEngine) rebuildOpenChapter(o) }

@@ -55,7 +55,7 @@ fun AiSettingsDialog(onClose: () -> Unit) {
         Column(Modifier.fillMaxWidth().heightIn(max = 760.dp).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("Контекстный ИИ", style = MaterialTheme.typography.titleLarge)
             Text("Проверка испанских, английских, китайских и японских подсказок на русском языке. Фрагменты книг и статей Википедии будут переданы DeepSeek. Запросы, включая проверку подключения, оплачиваются с твоего личного API-баланса.")
-            Text("Ключ, выбранный режим и лимит запросов общие для всех трёх языков.", style = MaterialTheme.typography.bodySmall)
+            Text("Ключ и дневной лимит также используются для генерации текстов в библиотеке.", style = MaterialTheme.typography.bodySmall)
             Row {
                 Checkbox(c.consent, onCheckedChange = { ai.settings.update(c.copy(consent = it, enabled = c.enabled && it)) })
                 Text("Согласен передавать фрагменты и оплачивать запросы", Modifier.weight(1f))
@@ -102,7 +102,7 @@ fun AiSettingsDialog(onClose: () -> Unit) {
             }
             Text("Сегодня: запросов ${usage.requests}/${c.limit}, токенов ${usage.tokens}" +
                 if (usage.unknown > 0) ". Расход ещё ${usage.unknown} запросов неизвестен." else ".")
-            Text("Счётчик общий для книг и статей и обнуляется в полночь. Один запрос проверяет до ${AiContext.BATCH} слов со всех абзацев на экране.", style = MaterialTheme.typography.bodySmall)
+            Text("Счётчик общий для проверки, объяснений и генерации. Он обнуляется в полночь. Один запрос на проверку охватывает до ${AiContext.BATCH} видимых слов.", style = MaterialTheme.typography.bodySmall)
             TextButton(enabled = c.enabled && c.hasKey && c.consent && !busy && !saving,
                 onClick = { localMessage = null; action { ai.repository.probe() } }) { Text(if (busy) "Проверяю…" else "Проверить подключение (платный запрос)") }
             (localMessage ?: message)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }

@@ -19,7 +19,8 @@ data class TocEntry(val title: String, val chapterIndex: Int, val depth: Int)
 /** What the reader renders: paragraphs, headings and images, with basic paragraph geometry. */
 sealed interface EpubBlock {
     /** [notes]: footnote marks inside [text] (the «4» of «Villa4»), resolved by [BookSource.note]. */
-    data class Text(val text: String, val heading: Boolean, val notes: List<EpubNote> = emptyList(), val style: EpubTextStyle = EpubTextStyle()) : EpubBlock
+    data class Text(val text: String, val heading: Boolean, val notes: List<EpubNote> = emptyList(),
+        val style: EpubTextStyle = EpubTextStyle(), val ruby: List<EpubRuby> = emptyList()) : EpubBlock
     data class Image(val path: String) : EpubBlock
 }
 
@@ -28,6 +29,9 @@ sealed interface EpubBlock {
  * a link, "n:4" for a bare superscript number (the notes are then in a «Notas» / «Notes» section).
  */
 data class EpubNote(val start: Int, val end: Int, val ref: String)
+
+/** A publisher's reading of characters [start, end) in the extracted paragraph. */
+data class EpubRuby(val start: Int, val end: Int, val reading: String)
 
 class EpubException(message: String) : Exception(message)
 
@@ -223,6 +227,7 @@ class EpubBook(file: File) : BookSource {
         private val buffer = StringBuilder()
         private var bufferHeading = false
         private var pendingSpaceEm = 0f
+        private val rubyReadings = ArrayList<String>()
 
         fun walk(el: Element, heading: Boolean) {
             for (node in el.childNodes()) visit(node, heading)
@@ -236,6 +241,7 @@ class EpubBook(file: File) : BookSource {
                     val tag = node.normalName()
                     when {
                         tag in SKIP -> Unit
+                        tag == "ruby" -> visitRuby(node, heading)
                         tag == "br" -> buffer.append('\n')
                         noteRef(node) != null -> {
                             if (buffer.isEmpty()) bufferHeading = heading
@@ -290,6 +296,45 @@ class EpubBook(file: File) : BookSource {
             }
         }
 
+        private fun visitRuby(element: Element, heading: Boolean) {
+            val initialBlock = out.size
+            val explicitBases = ArrayList<IntRange>()
+            val ranges = ArrayList<EpubRuby>()
+            val readers = element.children().filter { it.normalName() == "rt" }
+            val bases = element.children().filter { it.normalName() == "rb" }
+            val paired = bases.size > 1 && bases.size == readers.size &&
+                bases.last().elementSiblingIndex() < readers.first().elementSiblingIndex()
+            var from = buffer.length
+            var readingIndex = 0
+            for (child in element.childNodes()) {
+                val tag = (child as? Element)?.normalName()
+                if (tag == "rt") {
+                    val reading = (child as Element).text().trim()
+                    val range = if (paired) explicitBases.getOrNull(readingIndex) else from until buffer.length
+                    if (range != null && !range.isEmpty() && reading.isNotBlank())
+                        ranges += EpubRuby(range.first, range.last + 1, reading)
+                    readingIndex++
+                    from = buffer.length
+                } else {
+                    val start = buffer.length
+                    visit(child, heading)
+                    if (tag == "rb") explicitBases += start until buffer.length
+                }
+            }
+            if (out.size != initialBlock) return
+            // Carry character anchors through the same whitespace and footnote normalization as the text.
+            for (range in ranges.asReversed()) {
+                if (range.end > buffer.length) continue
+                val base = buffer.substring(range.start, range.end)
+                val first = base.indexOfFirst { !it.isWhitespace() }
+                if (first < 0) continue
+                val last = base.indexOfLast { !it.isWhitespace() }
+                buffer.insert(range.start + last + 1, RUBY_END)
+                buffer.insert(range.start + first, "$RUBY_START${rubyReadings.size}$RUBY_ID_END")
+                rubyReadings += range.reading
+            }
+        }
+
         private fun append(text: String, heading: Boolean) {
             if (text.isBlank() && buffer.isEmpty()) return
             if (buffer.isEmpty()) bufferHeading = heading
@@ -325,15 +370,33 @@ class EpubBook(file: File) : BookSource {
             val trailing = untrimmed.takeLastWhile { it.isWhitespace() }.count { it == '\n' }
             buffer.setLength(0)
             if (raw.isEmpty()) {
+                rubyReadings.clear()
                 pendingSpaceEm = (pendingSpaceEm + leading * EpubStyles.BLANK_LINE_EM).coerceAtMost(EpubStyles.MAX_SPACE_EM)
                 return
             }
             // Footnote marks travel through the text as MARK_START ref MARK_TEXT shown MARK_END.
             val notes = ArrayList<EpubNote>()
+            val ruby = ArrayList<EpubRuby>()
+            val openRuby = ArrayDeque<Pair<Int, String>>()
             val text = StringBuilder(raw.length)
             var i = 0
             while (i < raw.length) {
                 val c = raw[i]
+                if (c == RUBY_START && rubyReadings.isNotEmpty()) {
+                    val markerEnd = raw.indexOf(RUBY_ID_END, i + 1)
+                    val reading = if (markerEnd > i) raw.substring(i + 1, markerEnd).toIntOrNull()?.let(rubyReadings::getOrNull) else null
+                    if (reading != null) {
+                        openRuby.addLast(text.length to reading)
+                        i = markerEnd + 1
+                        continue
+                    }
+                }
+                if (c == RUBY_END && openRuby.isNotEmpty()) {
+                    val (start, reading) = openRuby.removeLast()
+                    if (text.length > start) ruby += EpubRuby(start, text.length, reading)
+                    i++
+                    continue
+                }
                 if (c == MARK_START) {
                     val t = raw.indexOf(MARK_TEXT, i)
                     val e = raw.indexOf(MARK_END, i)
@@ -349,18 +412,20 @@ class EpubBook(file: File) : BookSource {
                 text.append(c)
                 i++
             }
+            rubyReadings.clear()
             val clean = text.toString()
             if (clean.isNotBlank()) {
                 out += EpubBlock.Text(clean, bufferHeading, notes, bufferStyle.copy(
                     spaceBeforeEm = (bufferStyle.spaceBeforeEm + pendingSpaceEm + leading * EpubStyles.BLANK_LINE_EM).coerceAtMost(EpubStyles.MAX_SPACE_EM),
-                    spaceAfterEm = (bufferStyle.spaceAfterEm + (trailing - 1).coerceAtLeast(0) * EpubStyles.BLANK_LINE_EM).coerceAtMost(EpubStyles.MAX_SPACE_EM)))
+                    spaceAfterEm = (bufferStyle.spaceAfterEm + (trailing - 1).coerceAtLeast(0) * EpubStyles.BLANK_LINE_EM).coerceAtMost(EpubStyles.MAX_SPACE_EM)),
+                    ruby.sortedBy { it.start })
                 pendingSpaceEm = 0f
             }
         }
     }
 
     companion object {
-        private val SKIP = setOf("script", "style", "head", "rt", "rp", "title")
+        private val SKIP = setOf("script", "style", "head", "rt", "rp", "rtc", "title")
         private val HEADINGS = setOf("h1", "h2", "h3", "h4", "h5", "h6")
         private val BLOCKS = HEADINGS + setOf(
             "p", "div", "section", "article", "blockquote", "li", "ul", "ol", "dd", "dt", "dl",
@@ -378,6 +443,9 @@ class EpubBook(file: File) : BookSource {
         private const val MARK_START = '\uE000'
         private const val MARK_TEXT = '\uE001'
         private const val MARK_END = '\uE002'
+        private const val RUBY_START = '\uE003'
+        private const val RUBY_ID_END = '\uE004'
+        private const val RUBY_END = '\uE005'
         /** A link inside the same file. */
         const val CURRENT = "."
         private val NOTE_TEXT = Regex("[\\[(]?(\\d{1,3}|[*†‡a-z])[\\])]?")

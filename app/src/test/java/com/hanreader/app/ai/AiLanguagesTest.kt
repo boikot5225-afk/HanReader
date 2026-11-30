@@ -5,6 +5,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.hanreader.app.*
 import com.hanreader.app.en.EnEngineTest
+import com.hanreader.app.ja.JaEngineTest
 import com.hanreader.app.lang.*
 import com.hanreader.app.reader.*
 import com.hanreader.app.zh.*
@@ -150,6 +151,65 @@ class AiLanguagesTest {
         val tokens = (AiPinyin.chapter(original, listOf(row)).blocks.first() as ReaderBlock.Text).tokens
         assertEquals("huán", tokens.single { it.text == "还" }.pinyin)
         assertEquals("bù", tokens.single { it.text == "不" }.pinyin)
+    }
+
+    @Test fun japaneseContextReadingSurvivesCacheAndBackupWithoutChangingTheOtherOccurrence() = runBlocking {
+        val ja = JaEngineTest.engine
+        val original = chapter("この店は人気がある。深夜の廊下には人気がなかった。", ja)
+        val block = original.blocks.single() as ReaderBlock.Text
+        val words = block.tokens.filter { it.text == "人気" }
+        val target = words.last()
+        val f = AiContext.build(1, original, 0, "chapter.xhtml", ja, emptyMap(), "ANY", range = target.start until target.end)!!
+        val term = f.terms.single()
+        val model = "deepseek-flash"
+        assertEquals("にんき", term.surfaceReading)
+        val payload = f.json().getJSONArray("terms").getJSONObject(0)
+        assertTrue(payload.getBoolean("check_furigana"))
+        assertEquals("にんき", payload.getString("surface_reading"))
+        val legacy = AiContext.validate(response(f, "人気", "присутствие людей"), f, model).single()
+            .copy(cacheKey = f.key(term, model, legacy = true))
+        db.aiCheckDao().put(listOf(legacy))
+        var calls = 0
+        val answer = JSONObject(response(f, "", "")).apply {
+            getJSONArray("results").getJSONObject(0).put("suggested_furigana", "ひとけ")
+        }
+        val invalid = JSONObject(answer.toString()).apply {
+            getJSONArray("results").getJSONObject(0).put("suggested_furigana", "hitoke")
+        }
+        assertThrows(AiResponseFailure::class.java) { AiContext.validate(invalid.toString(), f, model) }
+        val config = AiConfig(enabled = true, automatic = true, consent = true, hasKey = true, model = model)
+        val repo = AiRepository(db, AiClient { _, _, _ ->
+            calls++
+            AiReply(answer.toString(), 10, true)
+        }, { config }, { "test-key" })
+        assertEquals(legacy, repo.check(f, true) { true }.single())
+        assertEquals(0, calls)
+        val row = repo.check(f, false) { true }.single()
+        assertEquals("accepted", row.state)
+        assertEquals("ひとけ", row.pinyin)
+        assertEquals(legacy.translation, row.translation)
+        assertEquals(1, calls)
+        assertEquals(row, repo.check(f, true) { true }.single())
+        assertEquals(1, calls)
+
+        val stored = db.aiCheckDao().all()
+        val applied = AiPinyin.chapter(original, AiContext.applicable(f, stored, model)).blocks.single() as ReaderBlock.Text
+        assertEquals(listOf("にんき", "ひとけ"), applied.tokens.filter { it.text == "人気" }.map { it.jaReading })
+        assertEquals(listOf(Ruby(0, 2, "ひとけ")), applied.tokens.single { it.start == target.start }.ruby)
+        assertEquals(block.text, applied.text)
+        val backup = Backup(1, emptyList(), emptyList(), emptyList(),
+            library = LibraryBackup(db.bookDao().all(), emptyList(), emptyList(), emptyList()), aiChecks = stored)
+        assertEquals(stored, BackupFormat.decode(BackupFormat.encode(backup)).aiChecks)
+
+        val withAuthor = block.copy(tokens = block.tokens.map { if (it == target) it.copy(authorRuby = true) else it })
+        val authorChapter = original.copy(blocks = listOf(withAuthor))
+        val authorFragment = AiContext.build(1, authorChapter, 0, "chapter.xhtml", ja, emptyMap(), "ANY",
+            range = target.start until target.end)!!
+        assertFalse(authorFragment.terms.single().checkFurigana)
+        assertEquals(withAuthor, AiPinyin.chapter(authorChapter, listOf(row)).blocks.single())
+        assertNull(AiContext.validate(answer.toString(), authorFragment, model).single().pinyin)
+        repo.setState(row.cacheKey, "rejected")
+        assertEquals(original, AiPinyin.chapter(original, db.aiCheckDao().all()))
     }
 
     @Test fun visibleBookChecksCanIncludeUnknownWordsAndExcludeOffscreenTerms() = runBlocking {

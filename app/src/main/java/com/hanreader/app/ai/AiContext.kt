@@ -1,5 +1,8 @@
 package com.hanreader.app.ai
 
+import com.hanreader.app.ja.JaEngine
+import com.hanreader.app.ja.JaScript
+import com.hanreader.app.ja.JaText
 import com.hanreader.app.lang.LanguageModule
 import com.hanreader.app.lang.IN_PHRASE
 import com.hanreader.app.reader.*
@@ -10,7 +13,8 @@ import org.json.JSONObject
 import java.security.MessageDigest
 
 data class AiTerm(val id: String, val original: String, val lemma: String, val base: String,
-    val start: Int, val end: Int, val sentence: String, val reading: String? = null)
+    val start: Int, val end: Int, val sentence: String, val reading: String? = null,
+    val surfaceReading: String? = null, val checkFurigana: Boolean = false)
 data class AiFragment(val book: Long, val chapter: Int, val block: Int, val resource: String,
     val text: String, val previous: String, val next: String, val variant: String,
     val manualHash: String, val terms: List<AiTerm>, val boundaries: Set<Int>,
@@ -22,6 +26,10 @@ data class AiFragment(val book: Long, val chapter: Int, val block: Int, val reso
         val parts = mutableListOf<Any>(contextHash, model, term.start, term.end, term.original, term.lemma, term.base)
         term.reading?.let { parts += it }
         if (language == "zh-CN" && !legacy && term.original.all { it.isHan() }) parts += "pinyin-v1"
+        if (language == "ja-JP" && !legacy && term.checkFurigana) {
+            parts += "furigana-v1"
+            parts += term.surfaceReading.orEmpty()
+        }
         return AiContext.hash(JSONArray(parts).toString())
     }
     /**
@@ -48,6 +56,8 @@ data class AiFragment(val book: Long, val chapter: Int, val block: Int, val reso
                 if (text.indexOf(t.original) != text.lastIndexOf(t.original)) put("sentence", t.sentence)
                 if (t.base.isBlank()) put("translation_missing", true)
                 t.reading?.let { put("reading", it) }
+                t.surfaceReading?.let { put("surface_reading", it) }
+                if (t.checkFurigana) put("check_furigana", true)
             }) } }).apply {
             // One unknown word has no prior translation to echo. Give the model an exact
             // occurrence-specific skeleton instead of relying on the generic example.
@@ -118,7 +128,7 @@ object AiContext {
         for ((ti, token) in block.tokens.withIndex()) {
             if (token.kind != TokenKind.HAN || token.pinyin == IN_PHRASE) continue
             // Japanese particles and auxiliaries alone (は, が, です) are not worth a paid check unless chosen.
-            if (range == null && engine is com.hanreader.app.ja.JaEngine && engine.isFunctionWord(token.text)) continue
+            if (range == null && engine is JaEngine && engine.isFunctionWord(token.text)) continue
             var end = token.end
             if (!chinese && ' ' in token.pinyin) {
                 for (next in block.tokens.drop(ti + 1)) {
@@ -142,10 +152,12 @@ object AiContext {
             val reading = if (chinese) words.filter { it.start >= token.start && it.end <= end }
                 .map { it.pinyin }.filter { it.isNotBlank() }.joinToString(" ").takeIf { it.isNotBlank() }
                 // Japanese: the kana reading of the dictionary form (上: うえ or かみ), when it is written with kanji.
-                else if (engine is com.hanreader.app.ja.JaEngine) engine.reading(token.text)?.takeIf { it != lemma }
+                else if (engine is JaEngine) engine.reading(token.text)?.takeIf { it != lemma }
                 else null
+            val japaneseWord = engine is JaEngine && end == token.end && original.all(JaScript::isJapanese) && original.any(JaScript::isKanji)
             terms += AiTerm("t_${token.start}_$end", original, lemma,
-                base, token.start, end, ChapterBuilder.sentence(text, token.start, end), reading)
+                base, token.start, end, ChapterBuilder.sentence(text, token.start, end), reading,
+                surfaceReading = token.jaReading.takeIf { japaneseWord }, checkFurigana = japaneseWord && !token.authorRuby)
             if (range != null) break
         }
         if (terms.isEmpty()) return null
@@ -300,14 +312,23 @@ object AiContext {
             if (range != null) { start = range.first; end = range.last + 1 } else spanLost = true
         }
         responseRequire(fragment.protected.none { it.first < end && it.last >= start }, AiResponseProblem.PROTECTED)
-        val pinyin = if (fragment.language != "zh-CN") null else optional("suggested_pinyin", 100)?.let { suggested ->
-            // One syllable per character of the whole span (不还 → "bù huán"); the reader splits them by words.
-            val text = fragment.text.substring(start, end)
-            val parts = AiPinyin.parse(suggested, text)
-            val current = if (start == t.start && end == t.end) t.reading
-                else fragment.readings.filterKeys { it in start until end }.toSortedMap().values.joinToString("")
-            if (parts == null) null
-            else parts.joinToString(" ").takeIf { parts.joinToString("") != current?.replace(" ", "") }
+        val pinyin = when {
+            fragment.language == "ja-JP" && t.checkFurigana && start == t.start && end == t.end && !spanLost ->
+                optional("suggested_furigana", 100)?.let {
+                    val kana = JaText.checkedReading(t.original, it)
+                    responseRequire(kana != null || translation != null, AiResponseProblem.VALUE)
+                    kana?.takeUnless { it == t.surfaceReading }
+                }
+            fragment.language != "zh-CN" -> null
+            else -> optional("suggested_pinyin", 100)?.let { suggested ->
+                // One syllable per character of the whole span (不还 → "bù huán"); the reader splits them by words.
+                val text = fragment.text.substring(start, end)
+                val parts = AiPinyin.parse(suggested, text)
+                val current = if (start == t.start && end == t.end) t.reading
+                    else fragment.readings.filterKeys { it in start until end }.toSortedMap().values.joinToString("")
+                if (parts == null) null
+                else parts.joinToString(" ").takeIf { parts.joinToString("") != current?.replace(" ", "") }
+            }
         }
         // «Needs correction» with nothing to correct is a broken answer, worth asking again.
         responseRequire(flag != true || suggested != null || pinyin != null,
@@ -360,16 +381,19 @@ object AiContext {
 
     /** Keep only rows whose context, base value and model still match; manual values always win. */
     fun applicable(fragment: AiFragment, rows: List<AiCheck>, model: String): List<AiCheck> {
-        return rows.filter { row ->
+        val applicable = rows.filter { row ->
             val term = fragment.terms.firstOrNull { it.start == row.termStart }
-            val reading = if (term?.reading != null && row.termEnd != term.end) fragment.readings
+            val reading = if (fragment.language == "zh-CN" && term?.reading != null && row.termEnd != term.end) fragment.readings
                 .filterKeys { it >= row.termStart && it < row.termEnd }.toSortedMap().values.filter { it.isNotBlank() }.joinToString(" ")
                 else term?.reading
             term != null && row.articleKey == fragment.articleKey && row.bookId == fragment.book.takeIf { fragment.articleKey == null } && row.contextHash == fragment.contextHash && row.start in fragment.boundaries && row.end in fragment.boundaries && row.termEnd in term.end..fragment.text.length &&
-                term.copy(end = row.termEnd, original = fragment.text.substring(term.start, row.termEnd), reading = reading).let {
+                term.copy(end = row.termEnd, original = fragment.text.substring(term.start, row.termEnd), reading = reading,
+                    surfaceReading = term.surfaceReading.takeIf { term.end == row.termEnd },
+                    checkFurigana = term.checkFurigana && term.end == row.termEnd).let {
                     row.cacheKey == fragment.key(it, model) || row.cacheKey == fragment.key(it, model, legacy = true)
                 }
         }
+        return if (fragment.language == "ja-JP") applicable.sortedByDescending { it.pinyin != null } else applicable
     }
 
     fun overlay(glosses: MutableMap<String, String>, block: ReaderBlock.Text, blockIndex: Int,

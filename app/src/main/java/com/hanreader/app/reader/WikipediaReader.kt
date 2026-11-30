@@ -134,7 +134,8 @@ internal fun WikipediaReader(initialDocument: WikiDocument, source: WikipediaSou
             wikiLearning(ready, dictionary, known, globalMeanings, appearance, studying, levelMark, pinyinMode)
         }
     }
-    val showPinyin = dictionary is ZhEngine && pinyinMode != PinyinMode.OFF
+    val readingTitle = dictionary?.info?.readingTitle?.replaceFirstChar { it.uppercase() }
+    val showPinyin = readingTitle != null && pinyinMode != PinyinMode.OFF
     val hidePinyinFor = remember(ready, learning, pinyinMode) { when (pinyinMode) {
         PinyinMode.ALL, PinyinMode.OFF -> null
         PinyinMode.UNKNOWN -> learning.knownHere
@@ -214,7 +215,7 @@ internal fun WikipediaReader(initialDocument: WikiDocument, source: WikipediaSou
                     TextButton(onClick = { sourceDetails = !sourceDetails }) { Text("Об источнике") }
                     if (dictionary != null) TextButton(onClick = { aiSettings = true }) { Text("DeepSeek") }
                     TextButton(onClick = { contents = !contents }) { Text("Разделы") }
-                    if (dictionary is ZhEngine && onPinyinMode != null) TextButton(onClick = { pinyinSettings = true }) { Text("Пиньинь") }
+                    if (readingTitle != null && onPinyinMode != null) TextButton(onClick = { pinyinSettings = true }) { Text(readingTitle) }
                     if (dictionary != null) TextButton(onClick = { AppearanceStore.update { it.copy(gloss = if (hints) GlossMode.OFF else GlossMode.UNKNOWN) } }) { Text(if (hints) "Подсказки: вкл." else "Подсказки: выкл.") }
                 }
                 if (contents) LazyColumn(Modifier.fillMaxWidth().heightIn(max = 180.dp)) {
@@ -292,9 +293,11 @@ internal fun WikipediaReader(initialDocument: WikiDocument, source: WikipediaSou
                     Surface(tonalElevation = 8.dp) {
                         Column(Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(text.take(400), maxLines = 3, style = MaterialTheme.typography.titleMedium)
-                            if (dictionary is ZhEngine && selectedToken != null) {
-                                val pinyin = remember(selectedToken, row) { AiPinyin.apply(selectedToken, row).pinyin }
-                                if (pinyin.isNotBlank()) Text(pinyin, color = MaterialTheme.colorScheme.primary)
+                            if (readingTitle != null && selectedToken != null) {
+                                val reading = remember(selectedToken, row) { AiPinyin.apply(selectedToken, row).let {
+                                    if (it.ruby == null) it.pinyin else it.jaReading.orEmpty()
+                                } }
+                                if (reading.isNotBlank()) Text(reading, color = MaterialTheme.colorScheme.primary)
                             }
                             if (dictionary != null && (translation != null || text.none(Char::isWhitespace))) Text(translation ?: "Словарного значения нет", maxLines = 3)
                             if (dictionary != null && onKnown != null && text.length <= 200) {
@@ -331,7 +334,7 @@ internal fun WikipediaReader(initialDocument: WikiDocument, source: WikipediaSou
                         }
                     }
                 }
-                if (pinyinSettings) AlertDialog(onDismissRequest = { pinyinSettings = false }, title = { Text("Пиньинь") },
+                if (pinyinSettings && readingTitle != null) AlertDialog(onDismissRequest = { pinyinSettings = false }, title = { Text(readingTitle) },
                     text = { Column { PinyinMode.entries.forEach { mode ->
                         TextButton(onClick = { onPinyinMode?.invoke(mode); pinyinSettings = false }) { Text(mode.title) }
                     } } }, confirmButton = { TextButton(onClick = { pinyinSettings = false }) { Text("Закрыть") } })

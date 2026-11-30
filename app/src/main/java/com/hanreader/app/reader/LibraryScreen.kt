@@ -71,7 +71,8 @@ val BOOK_MIME_TYPES = arrayOf(
 )
 
 @Composable
-fun LibraryScreen(vm: ReaderViewModel, padding: PaddingValues, onOpen: (Long) -> Unit, onStats: (Long) -> Unit, onReadingStats: () -> Unit = {}, onPaste: () -> Unit = {}) {
+fun LibraryScreen(vm: ReaderViewModel, padding: PaddingValues, onOpen: (Long) -> Unit, onStats: (Long) -> Unit,
+    onReadingStats: () -> Unit = {}, onPaste: () -> Unit = {}, onGenerate: (() -> Unit)? = null) {
     val all by vm.library.collectAsState()
     val sort by vm.sort.collectAsState()
     val grid by vm.grid.collectAsState()
@@ -130,6 +131,7 @@ fun LibraryScreen(vm: ReaderViewModel, padding: PaddingValues, onOpen: (Long) ->
         }
         item { ActivityPanel(vm, onReadingStats) }
         item { androidx.compose.material3.TextButton(onClick = { showWikipedia = true }) { Text("Википедия · читать и сохранять статьи") } }
+        if (onGenerate != null) item { TextButton(onClick = onGenerate) { Text("Создать текст") } }
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Overline("Моя библиотека", Modifier.weight(1f))

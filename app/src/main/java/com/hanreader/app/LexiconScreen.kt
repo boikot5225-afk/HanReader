@@ -86,9 +86,16 @@ fun LexiconScreen(vm: LexiconViewModel = viewModel(), reader: ReaderViewModel = 
     var tab by rememberSaveable { mutableStateOf(Tab.READ) }
     // An open book takes the whole screen, like a review session.
     var reading by rememberSaveable { mutableStateOf<Long?>(null) }
+    var readingChapter by rememberSaveable { mutableStateOf<Int?>(null) }
     var bookStats by rememberSaveable { mutableStateOf<Long?>(null) }
     var readingStats by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(reading) { reading?.let { if (reader.open.value?.entity?.id != it) reader.openBook(it) } }
+    LaunchedEffect(reading) {
+        reading?.let { id ->
+            val chapter = readingChapter
+            if (reader.open.value?.entity?.id != id || chapter != null) reader.openBook(id, chapter)
+            readingChapter = null
+        }
+    }
     // A running review session hides the navigation and takes the whole screen.
     var session by rememberSaveable { mutableStateOf<ReviewMode?>(null) }
     // A book sent from another app: import it, then open it.
@@ -108,6 +115,15 @@ fun LexiconScreen(vm: LexiconViewModel = viewModel(), reader: ReaderViewModel = 
     var pasting by remember { mutableStateOf<String?>(null) }
     var pasteBusy by remember { mutableStateOf(false) }
     var pasteError by remember { mutableStateOf<String?>(null) }
+    var generating by rememberSaveable { mutableStateOf(false) }
+    if (generating) com.hanreader.app.reader.GeneratedTextSheet(reader, onOpen = { id, chapter ->
+        generating = false
+        session = null
+        bookStats = null
+        tab = Tab.READ
+        readingChapter = chapter
+        reading = id
+    }, onDismiss = { generating = false })
     LaunchedEffect(incomingText) {
         val t = incomingText ?: return@LaunchedEffect
         IncomingBooks.text.value = null
@@ -215,7 +231,7 @@ fun LexiconScreen(vm: LexiconViewModel = viewModel(), reader: ReaderViewModel = 
                 ) { padding ->
                     when (tab) {
                         Tab.READ -> LibraryScreen(reader, padding, onOpen = { reading = it }, onStats = { bookStats = it }, onReadingStats = { readingStats = true },
-                            onPaste = { pasteError = null; pasting = "" })
+                            onPaste = { pasteError = null; pasting = "" }, onGenerate = { generating = true })
                         Tab.TODAY -> TodayScreen(
                             cards = visibleCards,
                             settings = settings,

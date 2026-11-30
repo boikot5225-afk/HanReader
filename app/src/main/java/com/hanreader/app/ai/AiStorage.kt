@@ -31,6 +31,7 @@ data class AiCheck(
     val state: String,
     val createdAt: Long = System.currentTimeMillis(),
     val articleKey: String? = null,
+    /** Reading override in the original storage column: pinyin for Chinese, kana for Japanese. */
     val pinyin: String? = null
 ) {
     init { require((bookId != null) != (articleKey != null)) }

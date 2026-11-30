@@ -578,7 +578,9 @@ data class RToken(
      * Japanese: the line above the word is furigana over its kanji only, while [pinyin] keeps the
      * dictionary key. Null for other languages (the line above shows [pinyin]); empty: no line.
      */
-    val ruby: List<Ruby>? = null
+    val ruby: List<Ruby>? = null,
+    val jaReading: String? = null,
+    val authorRuby: Boolean = false
 ) {
     /** A hint cache distinguishes senses of the same spelling and pronunciation. */
     val glossKey: String get() = text + "|" + (glossReading ?: pinyin) + (contextMeaning?.let { "|" + it } ?: "")
@@ -638,7 +640,9 @@ object ChapterBuilder {
                     chars += b.text.length
                     val p = prepare(b.text)
                     val notes = b.notes.mapNotNull { n -> book.note(index, n.ref)?.let { ReaderNote(n.start, n.end, it) } }
-                    ReaderBlock.Text(p.text, b.heading, p.tokens, p.shown, notes, b.style)
+                    val tokens = if (engine is com.hanreader.app.ja.JaEngine && b.ruby.isNotEmpty())
+                        engine.withAuthorRuby(p.text, p.tokens, b.ruby) else p.tokens
+                    ReaderBlock.Text(p.text, b.heading, tokens, p.shown, notes, b.style)
                 }
             }
         }

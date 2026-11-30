@@ -5,6 +5,7 @@ import com.atilika.kuromoji.ipadic.Tokenizer
 import com.hanreader.app.BookWord
 import com.hanreader.app.epub.BookSource
 import com.hanreader.app.epub.EpubBlock
+import com.hanreader.app.epub.EpubRuby
 import com.hanreader.app.lang.*
 import com.hanreader.app.reader.BookAnalysis
 import com.hanreader.app.reader.RToken
@@ -48,7 +49,46 @@ class JaEngine(val dictionary: JaDictionary, tokenizer: Tokenizer, override val 
         if (word) synchronized(cache) { if (w.surface !in cache) cache[w.surface] = w.copy(start = 0, end = w.surface.length) }
         RToken(w.surface, if (word) w.lemma else "", kind, w.start, w.end,
             word && (dictionary.contains(w.lemma) || dictionary.contains(w.surface)),
-            ruby = if (word) JaText.furigana(w.surface, w.reading).map { Ruby(it.from, it.to, it.text) } else emptyList())
+            ruby = if (word) JaText.furigana(w.surface, w.reading).map { Ruby(it.from, it.to, it.text) } else emptyList(),
+            jaReading = w.reading)
+    }
+
+    /** EPUB readings can cover part of a token or a whole name split by the tokenizer. */
+    internal fun withAuthorRuby(paragraph: String, tokens: List<RToken>, spans: List<EpubRuby>): List<RToken> {
+        val out = tokens.toMutableList()
+        val authorSpans = spans.filter { it.start >= 0 && it.start < it.end && it.end <= paragraph.length }
+        for (span in authorSpans) {
+            val at = out.binarySearchBy(span.start) { it.start }
+            val first = (if (at >= 0) at else -at - 2).coerceAtLeast(0)
+            if (first !in out.indices || out[first].end <= span.start) continue
+            var last = first
+            while (last + 1 < out.size && out[last].end < span.end) last++
+            val group = out.subList(first, last + 1)
+            val token = group.first()
+            val end = group.last().end
+            val surface = paragraph.substring(token.start, end)
+            val from = span.start - token.start
+            val to = span.end - token.start
+            val ruby = group.flatMap { part -> part.ruby.orEmpty().map { r ->
+                val shift = part.start - token.start
+                r.copy(from = r.from + shift, to = r.to + shift)
+            } }.filter { it.from >= to || it.to <= from } + Ruby(from, to, span.reading)
+            val ordered = ruby.sortedBy { it.from }
+            val complete = buildString {
+                var prior = 0
+                for (r in ordered) {
+                    append(surface, prior, r.from)
+                    append(r.text)
+                    prior = r.to
+                }
+                append(surface.substring(prior))
+            }.let(JaScript::hiragana).takeIf { it.all(JaScript::isKana) }
+            val revised = if (group.size == 1) token else RToken(surface, wordOf(surface).lemma,
+                TokenKind.HAN, token.start, end, dictionary.contains(surface))
+            group.clear()
+            out.add(first, revised.copy(ruby = ordered, jaReading = complete, authorRuby = true))
+        }
+        return out
     }
 
     override fun chapter(paragraphs: List<String>, options: TextOptions): (String) -> PreparedText = { p -> PreparedText(p, p, tokens(p)) }

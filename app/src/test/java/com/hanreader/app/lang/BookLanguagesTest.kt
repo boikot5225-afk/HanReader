@@ -1,5 +1,8 @@
 package com.hanreader.app.lang
 
+import com.hanreader.app.Backup
+import com.hanreader.app.BackupFormat
+import com.hanreader.app.DailyActivity
 import com.hanreader.app.epub.TxtBook
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -78,6 +81,23 @@ class BookLanguagesTest {
                 com.hanreader.app.DailyActivity(2_020_261_109, readMillis = 3))
             assertEquals(listOf(20261109 to 3L), LanguageDays.own(rows).map { it.day to it.readMillis })
             assertEquals(Languages.SPANISH.tag, Languages.legacyOf("come"))
+        } finally { Languages.current = old }
+    }
+
+    @Test fun japaneseActivityCombinesOldAndNewRowsAndSurvivesBackup() {
+        val old = Languages.current
+        try {
+            Languages.current = Languages.JAPANESE
+            val date = 20261130
+            val legacy = DailyActivity((3_000_000_000L + date).toInt(), readMillis = 20, pages = 1, reviews = 2)
+            val fresh = DailyActivity(LanguageDays.key(date), readMillis = 15, readChars = 40, pages = 2, reviews = 1)
+            assertEquals(120_261_130, fresh.day)
+            val other = DailyActivity(2_020_261_130, readMillis = 90, pages = 5)
+            val backup = Backup(1, emptyList(), emptyList(), emptyList(), activity = listOf(legacy, fresh, other))
+            val restored = BackupFormat.decode(BackupFormat.encode(backup)).activity.orEmpty()
+            assertEquals(listOf(DailyActivity(date, 35, 40, 3, 3)), LanguageDays.own(restored))
+            Languages.current = Languages.ENGLISH
+            assertEquals(listOf(other.copy(day = date)), LanguageDays.own(restored))
         } finally { Languages.current = old }
     }
 }

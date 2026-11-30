@@ -783,7 +783,8 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
             onKnown = vm::setKnown,
             onSave = { item, group, translation, sentence ->
                 val token = (summaryChapter.blocks[item.block] as? ReaderBlock.Text)?.tokens?.getOrNull(item.token)
-                val pinyin = (group?.reading ?: token?.pinyin)?.takeIf { sumEngine is ZhEngine && it.isNotBlank() }
+                val pinyin = if (sumEngine is ZhEngine) (group?.reading ?: token?.pinyin)?.takeIf { it.isNotBlank() }
+                    else token?.jaReading?.takeIf { token.text == item.key }
                 vm.saveWord(ReaderSave(
                     word = item.key, reading = pinyin ?: sumEngine.reading(item.key).orEmpty(), translation = translation, sentence = sentence,
                     bookId = book.entity.id, bookTitle = book.entity.title, chapterIndex = chapter.index, chapterTitle = chapter.title
@@ -1895,7 +1896,9 @@ internal fun WordSheet(
     // The word cards and «Знаю» are about: Spanish hablo → hablar; Chinese: the word itself.
     val cardWord = remember(word, esLemma, engine) { if (zh != null) word else esLemma ?: engine.lemma(word) }
     // One token: its reading in context (慢慢地 de, not the dictionary's dì).
-    val contextualPinyin = remember(first, aiCheck) { AiPinyin.apply(first, aiCheck).pinyin }
+    val contextualToken = remember(first, aiCheck) { AiPinyin.apply(first, aiCheck) }
+    val contextualPinyin = contextualToken.pinyin
+    val japaneseReading = contextualToken.jaReading.takeIf { selection.first == selection.last }
     // A construction DeepSeek read anew (借钱不还: bù huán) keeps that reading over the dictionary's.
     val aiReading = remember(tokens, selection, aiCheck) {
         if (aiCheck?.pinyin == null || aiCheck.state != "accepted") null
@@ -2009,7 +2012,7 @@ internal fun WordSheet(
                         Text("→ $cardWord", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.alignByBaseline())
                     }
-                    Text(if (zh == null) es.firstOrNull()?.entry?.pronunciation.orEmpty() else reading, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary,
+                    Text(if (zh == null) japaneseReading ?: es.firstOrNull()?.entry?.pronunciation.orEmpty() else reading, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.alignByBaseline())
                 }
                 if (canMark) KnownToggle(known = knownNow, onKnown = { onKnown(cardWord, it) })
@@ -2060,8 +2063,9 @@ internal fun WordSheet(
                 onClick = {
                     // Spanish: the card's second line is the part of speech and gender («сущ., ж. р.»).
                     onSave(saveWord, if (aiExpression != null) aiExpressionReading else if (zh == null) es.firstOrNull()?.entry?.let { e ->
-                        listOf(e.pronunciation, e.posLabel).filter { it.isNotEmpty() }.joinToString(" · ")
-                    }.orEmpty() else reading, primaryMeaning, sentence) { r ->
+                        val pronunciation = japaneseReading?.takeIf { word == saveWord } ?: e.pronunciation
+                        listOf(pronunciation, e.posLabel).filter { it.isNotEmpty() }.joinToString(" · ")
+                    } ?: japaneseReading?.takeIf { word == saveWord }.orEmpty() else reading, primaryMeaning, sentence) { r ->
                         scope.launch {
                             status = r.fold(
                                 onSuccess = { created -> if (created) "Добавлено в карточки" else "Уже в карточках: добавлен новый пример" },

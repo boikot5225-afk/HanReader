@@ -65,6 +65,8 @@ class JaEngineTest {
         val eaten = fragment.terms.single { it.original == "食べさせられた" }
         assertEquals("食べる", eaten.lemma)
         assertEquals("たべる", eaten.reading)
+        assertEquals("たべさせられた", eaten.surfaceReading)
+        assertTrue(eaten.checkFurigana)
         assertEquals("ja-JP", fragment.language)
         // A word chosen by hand is checked even when it is a particle.
         val ha = tokens.first { it.text == "は" }
@@ -82,5 +84,8 @@ class JaEngineTest {
         assertEquals(listOf(JaRuby(0, 1, "と"), JaRuby(2, 3, "け")), JaText.furigana("取り消す", "とりけす"))
         assertEquals(listOf(JaRuby(0, 2, "ひとびと")), JaText.furigana("人々", "ひとびと"))
         assertEquals(emptyList<JaRuby>(), JaText.furigana("ケーキ", "けーき"))
+        assertEquals("とりけす", JaText.checkedReading("取り消す", "トリケス"))
+        assertEquals(null, JaText.checkedReading("取り消す", "とりけした"))
+        assertEquals(null, JaText.checkedReading("人気", "hitoke"))
     }
 }

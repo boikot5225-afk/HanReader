@@ -108,7 +108,7 @@ class AiRepository(
     fun observe(book: Long) = dao.observe(book)
     fun observeChapter(book: Long, chapter: Int) = dao.observeChapter(book, chapter)
 
-    private suspend fun request(payload: JSONObject, expected: AiConfig): AiReply {
+    private suspend fun request(payload: JSONObject, expected: AiConfig, model: String = expected.model): AiReply {
         val c = config()
         if (c != expected || !c.enabled || !c.consent || !c.hasKey) throw AiFailure("Включи Контекстный ИИ и сохрани ключ в настройках.")
         refreshUsage()
@@ -118,7 +118,7 @@ class AiRepository(
         _busy.value = true
         var accounted = false
         try {
-            val reply = client.complete(secret, c.model, payload)
+            val reply = client.complete(secret, model, payload)
             setUsage(_usage.value.copy(tokens = _usage.value.tokens + (reply.tokens ?: 0),
                 unknown = _usage.value.unknown + if (reply.tokens == null) 1 else 0))
             accounted = true
@@ -127,6 +127,12 @@ class AiRepository(
             if (!accounted) setUsage(_usage.value.copy(unknown = _usage.value.unknown + 1))
             _busy.value = false
         }
+    }
+
+    internal suspend fun generateReading(spec: TextSpec, model: TextModel, previous: GeneratedChapter?, number: Int): GeneratedChapter = mutex.withLock {
+        val payload = GeneratedText.payload(spec, previous, number).put("output_limit", spec.length.maxTokens)
+        val reply = request(payload, config(), model.id)
+        withContext(Dispatchers.Default) { GeneratedText.parse(reply, spec) }
     }
 
     suspend fun check(fragment: AiFragment, automatic: Boolean, stillValid: suspend () -> Boolean): List<AiCheck> =
@@ -199,7 +205,9 @@ class AiRepository(
         val cached = fragment.terms.mapNotNull { term ->
             val key = fragment.key(term, c.model)
             val legacy = fragment.key(term, c.model, legacy = true)
-            val row = dao.get(key) ?: if (legacy != key) dao.get(legacy)?.takeIf { it.state != "checked" } else null
+            val row = dao.get(key) ?: if (legacy != key) dao.get(legacy)?.takeIf {
+                it.state != "checked" && (!term.checkFurigana || automatic || it.state == "rejected")
+            } else null
             row?.let { key to it }
         }.toMap()
         val uncached = fragment.terms.filter { fragment.key(it, c.model) !in cached &&
@@ -303,13 +311,20 @@ class AiRepository(
         val saved = db.withTransaction {
             if (exists(fragment) && stillValid()) {
                 val prior = dao.context(fragment.book.takeIf { fragment.articleKey == null }, fragment.contextHash, fragment.articleKey)
-                kept = rows.map { row ->
+                kept = rows.map { incoming ->
+                    val kana = fragment.language == "ja-JP" && incoming.pinyin != null
+                    val previous = if (kana) prior.firstOrNull {
+                        it.state == "accepted" && it.translation != null && it.pinyin == null &&
+                            it.start == incoming.start && it.end == incoming.end && it.cacheKey != incoming.cacheKey
+                    } else null
+                    val row = if (previous != null && incoming.translation == null)
+                        incoming.copy(translation = previous.translation) else incoming
                     if (row.translation == null && row.pinyin == null) row else {
                         val overlaps = prior.filter { it.start < row.end && it.end > row.start }
                         when {
                             overlaps.any { it.state == "rejected" } -> row.copy(state = "rejected")
                             overlaps.any { it.state == "accepted" && (it.start != row.start || it.end != row.end ||
-                                it.translation != row.translation || it.pinyin != row.pinyin) } -> row.copy(state = "proposed")
+                                it.translation != row.translation || (it.pinyin != row.pinyin && it != previous)) } -> row.copy(state = "proposed")
                             else -> row
                         }
                     }

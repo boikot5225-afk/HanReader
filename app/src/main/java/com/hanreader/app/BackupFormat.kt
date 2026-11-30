@@ -331,7 +331,7 @@ object BackupFormat {
                         if (c.isNull("explanation")) null else c.getString("explanation"),
                         c.getString("confidence"), c.getString("state"), c.getLong("createdAt"),
                         pinyin = if (c.isNull("pinyin")) null else c.get("pinyin") as? String
-                            ?: throw BackupFormatException("Файл копии повреждён: неверный пиньинь"))
+                            ?: throw BackupFormatException("Файл копии повреждён: неверное чтение"))
                 }
             } else null
             validateAi(checks, library)
@@ -358,7 +358,7 @@ object BackupFormat {
                 c.confidence !in setOf("high", "medium", "low") ||
                 c.state !in setOf("checked", "accepted", "proposed", "rejected") ||
                 (c.translation != null && c.translation.isBlank()) ||
-                (c.pinyin != null && com.hanreader.app.ai.AiPinyin.parse(c.pinyin, c.original) == null) ||
+                (c.pinyin != null && !com.hanreader.app.ai.AiPinyin.isValidStoredReading(c.original, c.pinyin)) ||
                 (c.state in setOf("accepted", "proposed", "rejected") && c.translation == null && c.pinyin == null)) {
                 throw BackupFormatException("Файл копии повреждён: некорректная проверка ИИ")
             }

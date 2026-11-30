@@ -242,7 +242,8 @@ private fun SummaryRow(
     // The meanings it had in this chapter, the one for the card first; without them, the first place's.
     val groups = remember(item, meanings) { meanings?.groups(item.places.ifEmpty { listOf(Place(item.block, item.token, t.end)) }).orEmpty() }
     val top = groups.firstOrNull()?.takeIf { it.meaning.isNotBlank() }
-    val pinyin = if (engine is ZhEngine) top?.reading?.takeIf { it.isNotBlank() } ?: t.pinyin.ifBlank { engine.reading(item.key).orEmpty() } else ""
+    val pinyin = if (engine is ZhEngine) top?.reading?.takeIf { it.isNotBlank() } ?: t.pinyin.ifBlank { engine.reading(item.key).orEmpty() }
+        else if (t.ruby != null) t.jaReading ?: engine.reading(item.key).orEmpty() else ""
     val dictionary = remember(item.key, t, engine) {
         (if (engine is ZhEngine) engine.cardTranslation(t.text, (t.glossReading ?: t.pinyin).takeIf { it.isNotEmpty() }, t.contextMeaning)
             else if (item.phrase) engine.glossShort(t.text, item.key) else engine.cardTranslation(t.text, t.pinyin.takeIf { it.isNotEmpty() })

@@ -2,6 +2,7 @@ package com.hanreader.app.ja
 
 import com.atilika.kuromoji.ipadic.Token
 import com.atilika.kuromoji.ipadic.Tokenizer
+import java.text.Normalizer
 
 /** Japanese scripts. Pure Kotlin: the reader's Japanese text model is tested on the JVM. */
 object JaScript {
@@ -141,7 +142,7 @@ class JaText(private val tokenizer: Tokenizer, private val contains: (String) ->
          * Furigana over the kanji of [surface] only: 食べさせられた (たべさせられた) → た over 食;
          * 取り消す → と over 取, け over 消. Empty when there is no kanji or the reading does not fit.
          */
-        fun furigana(surface: String, reading: String?): List<JaRuby> {
+        fun furigana(surface: String, reading: String?, strict: Boolean = false): List<JaRuby> {
             if (reading == null || surface.none(JaScript::isKanji)) return emptyList()
             val runs = ArrayList<IntRange>()
             var i = 0
@@ -153,22 +154,37 @@ class JaText(private val tokenizer: Tokenizer, private val contains: (String) ->
                 i = j
             }
             fun isKanjiRun(r: IntRange) = JaScript.isKanji(surface[r.first])
-            if (runs.all { r -> isKanjiRun(r) || surface.substring(r.first, r.last + 1).all(JaScript::isKana) }) {
-                val pattern = runs.joinToString("", "^", "$") { r ->
-                    if (isKanjiRun(r)) "(.+?)" else Regex.escape(JaScript.hiragana(surface.substring(r.first, r.last + 1)))
+            val literal = runs.map { r -> JaScript.hiragana(surface.substring(r.first, r.last + 1)) }
+            val matches = ArrayList<JaRuby>()
+            val visited = HashSet<Pair<Int, Int>>()
+            fun align(run: Int, at: Int): Boolean {
+                if (run == runs.size) return at == reading.length
+                if (!visited.add(run to at)) return false
+                val range = runs[run]
+                if (!isKanjiRun(range)) return reading.startsWith(literal[run], at) && align(run + 1, at + literal[run].length)
+                for (end in at + 1..reading.length) {
+                    val count = matches.size
+                    matches += JaRuby(range.first, range.last + 1, reading.substring(at, end))
+                    if (align(run + 1, end)) return true
+                    matches.removeAt(count)
                 }
-                val m = Regex(pattern).find(reading)
-                if (m != null) {
-                    var g = 1
-                    return runs.filter(::isKanjiRun).map { r -> JaRuby(r.first, r.last + 1, m.groupValues[g++]) }
-                }
+                return false
             }
+            if (runs.indices.all { isKanjiRun(runs[it]) || literal[it].all(JaScript::isKana) } && align(0, 0)) return matches
+            if (strict) return emptyList()
             val first = surface.indexOfFirst(JaScript::isKanji)
             val last = surface.indexOfLast(JaScript::isKanji) + 1
             val before = JaScript.hiragana(surface.substring(0, first))
             val after = JaScript.hiragana(surface.substring(last))
             if (!reading.startsWith(before) || !reading.endsWith(after) || reading.length <= before.length + after.length) return emptyList()
             return listOf(JaRuby(first, last, reading.substring(before.length, reading.length - after.length)))
+        }
+
+        /** Accept only kana for a complete surface word, with its written okurigana in place. */
+        internal fun checkedReading(surface: String, reading: String): String? {
+            if (surface.length !in 1..100 || !surface.all(JaScript::isJapanese)) return null
+            val kana = JaScript.hiragana(Normalizer.normalize(reading.trim(), Normalizer.Form.NFKC))
+            return kana.takeIf { it.length in 1..100 && it.all(JaScript::isKana) && furigana(surface, it, strict = true).isNotEmpty() }
         }
 
         private val ENDINGS = mapOf(

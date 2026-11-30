@@ -534,6 +534,9 @@ interface BookDao {
     @Query("UPDATE books SET analyzedTokens = :tokens WHERE id = :id")
     suspend fun setAnalyzed(id: Long, tokens: Int)
 
+    @Query("UPDATE books SET fileName = :fileName, chapterCount = :chapters, analyzedTokens = 0 WHERE id = :id AND fileName = :previous")
+    suspend fun extendGeneratedBook(id: Long, previous: String, fileName: String, chapters: Int): Int
+
     @Query("UPDATE book_words SET ignored = :ignored WHERE bookId = :bookId AND word = :word")
     suspend fun setIgnored(bookId: Long, word: String, ignored: Boolean)
 

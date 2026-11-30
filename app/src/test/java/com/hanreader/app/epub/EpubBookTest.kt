@@ -12,7 +12,7 @@ import java.util.zip.ZipOutputStream
 
 class EpubBookTest {
 
-    private fun sampleEpub(): File {
+    private fun sampleEpub(secondChapter: String = "<p>结束。</p>"): File {
         val file = File.createTempFile("sample", ".epub")
         ZipOutputStream(file.outputStream()).use { zip ->
             fun put(name: String, text: String) {
@@ -43,9 +43,30 @@ class EpubBookTest {
                 """<html><body><h2>第一章　开始</h2><p>　　他终于<span>回来</span>了。</p>
                 <div><p>第二段<br/>换行</p><img src="../Images/a.jpg"/></div><p>   </p></body></html>"""
             )
-            put("OEBPS/Text/ch2.xhtml", "<html><body><p>结束。</p></body></html>")
+            put("OEBPS/Text/ch2.xhtml", "<html><body>$secondChapter</body></html>")
         }
         return file
+    }
+
+    @Test fun keepsRubyAfterWhitespaceNormalizationAndWhenReopening() {
+        val file = sampleEpub("""<p>  <ruby>今日<rp>(</rp><rt>こんにち</rt><rp>)</rp></ruby> は
+            <ruby><rb>東</rb><rb>京</rb><rt>とう</rt><rt>きょう</rt></ruby>です。</p>""")
+        try {
+            repeat(2) {
+                EpubBook(file).use { book ->
+                    val block = book.blocks(1).single() as EpubBlock.Text
+                    assertEquals("今日 は 東京です。", block.text)
+                    assertEquals(listOf(EpubRuby(0, 2, "こんにち"), EpubRuby(5, 6, "とう"), EpubRuby(6, 7, "きょう")), block.ruby)
+                    val chapter = com.hanreader.app.reader.ChapterBuilder.build(book, 1, com.hanreader.app.ja.JaEngineTest.engine)
+                    val tokens = (chapter.blocks.single() as com.hanreader.app.reader.ReaderBlock.Text).tokens
+                    assertEquals(block.text, tokens.joinToString("") { it.text })
+                    val today = tokens.first()
+                    assertEquals("こんにち", today.jaReading)
+                    assertTrue(today.authorRuby)
+                    assertEquals(listOf(com.hanreader.app.reader.Ruby(0, 2, "こんにち")), today.ruby)
+                }
+            }
+        } finally { file.delete() }
     }
 
     @Test
