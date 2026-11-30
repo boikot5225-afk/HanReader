@@ -95,6 +95,20 @@ class JaEngine(val dictionary: JaDictionary, tokenizer: Tokenizer, override val 
     override fun isName(word: String): Boolean = wordOf(word).isName
     override fun knownByParts(word: String, known: Set<String>): Boolean = lemma(word) in known
 
+    /** JLPT N5…N1 from the unofficial lists (tanos.co.uk); level 1 = N5. */
+    override val levels: WordLevels = object : WordLevels {
+        private val byLevel = (1..5).map { l -> dictionary.jlpt.filterValues { it <= l }.keys }
+        override val name = "JLPT"
+        override val scaleTitle = "JLPT N5–N1 (неофициальные списки)"
+        override val about = "Все слова до выбранного уровня станут знакомыми, фуригана над ними исчезнет. " +
+            "Официальных списков JLPT нет: здесь списки Джонатана Уоллера (tanos.co.uk), около 8 000 слов. Слова «Знаю» не изменятся."
+        override val all = (1..5).toList()
+        override fun title(level: Int) = if (level in 1..5) "N${6 - level}" else "N1+"
+        override fun of(word: String): Int = dictionary.jlpt[word] ?: entriesOf(wordOf(word)).firstOrNull()?.jlpt ?: 0
+        override fun estimate(word: String): Int = of(word).takeIf { it > 0 } ?: 6
+        override fun knownAt(level: Int): Set<String> = if (level <= 0) emptySet() else byLevel[level.coerceAtMost(5) - 1]
+    }
+
     override fun analyze(bookId: Long, book: BookSource, onProgress: (Int, Int) -> Unit): BookAnalysis {
         val counts = LinkedHashMap<String, IntArray>()
         val names = HashSet<String>()

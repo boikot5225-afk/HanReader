@@ -179,6 +179,8 @@ interface WordLevels {
     fun estimate(word: String): Int
     /** Every word known at [level]: the lists up to it plus what follows from them. */
     fun knownAt(level: Int): Set<String>
+    /** What choosing a level does, for the level dialog; null: the A1–C2 frequency bands. */
+    val about: String? get() = null
 }
 
 /**
@@ -235,7 +237,7 @@ object Languages {
     )
 
     val JAPANESE = LanguageInfo(
-        tag = "ja-JP", title = "Японский", readingTitle = "фуригана", levelsTitle = null,
+        tag = "ja-JP", title = "Японский", readingTitle = "фуригана", levelsTitle = "JLPT",
         sentenceEnd = "。！？!?…\n",
         voiceMissing = "Нет японского голоса. Установи его: Настройки Android → Синтез речи",
         noWordsMessage = "В тексте нет японских слов",

@@ -12,7 +12,7 @@ import org.junit.Test
 /** Exercises the generated production dictionary with the real tokenizer. */
 class JaEngineTest {
     companion object {
-        val engine by lazy { JaEngine(JaDictionary.read(File("src/main/assets/ja/dict.tsv").inputStream()), Tokenizer()) }
+        val engine by lazy { JaEngine(JaDictionary.read(File("src/main/assets/ja/dict.tsv").inputStream(), File("src/main/assets/ja/jlpt.tsv").inputStream()), Tokenizer()) }
     }
 
     private val sentence = "彼女に食べさせられたケーキは美味しくなかった。昨日は雨が降っていた。"
@@ -41,6 +41,16 @@ class JaEngineTest {
         assertEquals("побудительный залог: заставить, позволить (-させる) · страдательный залог или возможность (-られる) · прошедшее время (-た)", first.grammar)
         assertEquals("идти (о дожде, снеге)", engine.glossShort("降っていた"))
         assertEquals("降る", engine.lemma("降っていた"))
+    }
+
+    @Test fun kanaWordsTakeTheirUsualSenseAndWordsHaveJlptLevels() {
+        // いる written in kana: 居る «быть, находиться», not 要る «быть нужным».
+        assertTrue(engine.glossShort("いる")!!, engine.glossShort("いる")!!.startsWith("быть"))
+        val levels = engine.levels
+        assertEquals("JLPT N5", levels.label(levels.of("食べる")))
+        assertEquals(6, levels.estimate("駅前広場"))
+        assertTrue("食べる" in levels.knownAt(1) && "居る" in levels.knownAt(1))
+        assertTrue(levels.knownAt(1).size < levels.knownAt(5).size)
     }
 
     @Test fun furiganaSplitsBetweenKanjiRuns() {

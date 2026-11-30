@@ -125,7 +125,6 @@ fun LibraryScreen(vm: ReaderViewModel, padding: PaddingValues, onOpen: (Long) ->
         item { com.hanreader.app.ai.AiSettingsSection() }
         item { com.hanreader.app.images.CardImageSettingsSection() }
         item {
-            // Word levels (HSK) exist for Chinese only for now.
             KnownWordsPanel(known.size, levelMark, onChoose = { showLevel = true },
                 withLevels = com.hanreader.app.lang.Languages.current.levelsTitle != null)
         }
@@ -414,8 +413,11 @@ private fun KnownWordsPanel(count: Int, mark: LevelMark, onChoose: () -> Unit, w
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 } else Text(
                     if (mark.level == 0) "Отметь свой уровень — " + (com.hanreader.app.lang.Languages.current.readingTitle?.let { "$it останется" } ?: "подсказки останутся") + " только над новыми словами"
-                    else "Отмечено до " + (if (com.hanreader.app.lang.Languages.current == com.hanreader.app.lang.Languages.CHINESE)
-                        "${mark.system.title} ${mark.system.levelTitle(mark.level)}" else listOf("A1", "A2", "B1", "B2", "C1", "C2").getOrElse(mark.level - 1) { "?" }) + " и слова «Знаю»",
+                    else "Отмечено до " + (when (com.hanreader.app.lang.Languages.current) {
+                        com.hanreader.app.lang.Languages.CHINESE -> "${mark.system.title} ${mark.system.levelTitle(mark.level)}"
+                        com.hanreader.app.lang.Languages.JAPANESE -> "JLPT N${6 - mark.level}"
+                        else -> listOf("A1", "A2", "B1", "B2", "C1", "C2").getOrElse(mark.level - 1) { "?" }
+                    }) + " и слова «Знаю»",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -425,7 +427,7 @@ private fun KnownWordsPanel(count: Int, mark: LevelMark, onChoose: () -> Unit, w
     }
 }
 
-/** Levels of a language other than Chinese (Spanish: A1–C2 by word frequency). */
+/** Levels of a language other than Chinese (Spanish: A1–C2 by word frequency, Japanese: JLPT). */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SimpleLevelDialog(vm: ReaderViewModel, current: LevelMark, onClose: () -> Unit) {
@@ -440,8 +442,8 @@ private fun SimpleLevelDialog(vm: ReaderViewModel, current: LevelMark, onClose: 
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    "Все слова до выбранного уровня станут знакомыми. Уровни приблизительные: по частотности слов, " +
-                        "A1 — 500 самых частых, A2 — 1 500, B1 — 3 000, B2 — 5 000, C1 — 8 000, C2 — 16 000. Слова «Знаю» не изменятся.",
+                    levels?.about ?: ("Все слова до выбранного уровня станут знакомыми. Уровни приблизительные: по частотности слов, " +
+                        "A1 — 500 самых частых, A2 — 1 500, B1 — 3 000, B2 — 5 000, C1 — 8 000, C2 — 16 000. Слова «Знаю» не изменятся."),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

@@ -8,3 +8,8 @@ in conformance with the Group's licence: https://www.edrdg.org/edrdg/licence.htm
 Creative Commons Attribution-ShareAlike 4.0 (CC BY-SA 4.0):
 https://creativecommons.org/licenses/by-sa/4.0/
 The derived data are distributed under the same licence.
+
+JLPT levels (ja/jlpt.tsv and the last field of ja/dict.tsv) come from the unofficial JLPT
+vocabulary lists by Jonathan Waller, https://www.tanos.co.uk/jlpt/ (CC BY), as cleaned up in
+open-anki-jlpt-decks by Jamie Sinclair and contributors, https://github.com/jamsinclair/open-anki-jlpt-decks
+(MIT License). There are no official JLPT word lists; the levels are approximate.

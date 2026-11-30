@@ -3,15 +3,22 @@
 
     gh release download -R scriptin/jmdict-simplified -p 'jmdict-all-*.json.tgz'
     tar xzf jmdict-all-*.json.tgz
-    python3 tools/build_ja_dict.py jmdict-all-*.json
+    git clone --depth 1 https://github.com/jamsinclair/open-anki-jlpt-decks /tmp/jlpt
+    python3 tools/build_ja_dict.py jmdict-all-*.json /tmp/jlpt/src
 
 Every written form (kanji and kana) of a kept entry is a key. A line is
     key \t entry \t entry ...
 (entries headed by the key first, then common ones) and an entry is
-    word|reading|pos|common|ru¦ru¦...|en¦en¦...
-sorted by the UTF-8 bytes of the key (the app's SortedTsv binary-searches it in place).
+    word|reading|pos|common|ru¦ru¦...|en¦en¦...|jlpt
+(jlpt: 1 = N5 … 5 = N1, empty when not listed) sorted by the UTF-8 bytes of the key (the app's SortedTsv binary-searches it in place).
 Kept: entries with a Russian gloss and entries marked common. Russian glosses are cleaned of
 numbering and cross references («(см.) さしみ»); the labels (кн.), (перен.) stay.
+
+JLPT levels: the unofficial lists of Jonathan Waller (tanos.co.uk, CC BY) as cleaned up in
+open-anki-jlpt-decks (src/n5.csv … n1.csv). They also give ja/jlpt.tsv, «key \t level», the
+dictionary keys of the listed words (for «I know everything up to N4»).
+Of several entries under one key, [PREFER] and then the easier JLPT level come first: いる is
+居る «to be» before 要る «to need» (both N5, both written in kana).
 """
 import hashlib
 import json
@@ -29,6 +36,14 @@ POS = [
 ]
 SEE = re.compile(r"\((?:[^()]*\s)?см\.\)\s*[\u3040-\u30ff\u4e00-\u9fff【】\d\s,、]*$")
 NUMBER = re.compile(r"^\s*\d+\)\s*")
+# The usual sense of frequent words written in kana: kana key -> its kanji form.
+PREFER = {
+    "いる": "居る", "なる": "成る", "ある": "有る", "する": "為る", "くる": "来る", "みる": "見る", "いう": "言う",
+    "いく": "行く", "できる": "出来る", "いい": "良い", "よい": "良い", "ない": "無い", "こと": "事", "もの": "物",
+    "とき": "時", "ところ": "所", "ほう": "方", "なか": "中", "うち": "内", "くれる": "呉れる", "あげる": "上げる",
+    "もらう": "貰う", "おく": "置く", "しまう": "仕舞う", "わかる": "分かる", "ため": "為", "よう": "様",
+    "まま": "儘", "ほど": "程", "ころ": "頃", "はず": "筈", "わけ": "訳", "ひと": "人", "きく": "聞く",
+}
 UNSAFE = str.maketrans({"|": "/", "¦": "/", "\t": " ", "\n": " "})
 
 
@@ -50,7 +65,43 @@ def clean_ru(text):
     return re.sub(r"\s+", " ", text).strip(" ;,").translate(UNSAFE)
 
 
-def entry_of(word):
+def clean_jlpt(text):
+    """「けっこん (する)」, 「コピーする」, 「(て) しまう」 -> the word itself."""
+    text = re.sub(r"\([^)]*\)", "", text).replace(" ", "").strip("～〜")
+    return text[:-2] if len(text) > 3 and text.endswith("する") else text
+
+
+def jlpt_lists(folder):
+    """(written form, reading) -> level 1 (N5) … 5 (N1)."""
+    import csv
+    levels = {}
+    for level, n in enumerate([5, 4, 3, 2, 1], 1):
+        for row in csv.DictReader(open(os.path.join(folder, f"n{n}.csv"), encoding="utf-8")):
+            forms = [clean_jlpt(x) for x in row["expression"].split(";")]
+            readings = [clean_jlpt(x) for x in (row["reading"] or row["expression"]).split(";")]
+            pairs = list(zip(forms, readings)) if len(forms) == len(readings) else [(f, r) for f in forms for r in readings]
+            # Also: columns swapped (いただく,頂く) and the honorific prefix dropped (お皿 → 皿).
+            pairs += [(r, f) for f, r in pairs] + [(f[1:], r[1:]) for f, r in pairs if f[:1] in "おご" and r[:1] in "おご"]
+            for f, r in pairs:
+                if f and r:
+                    levels[(f, r)] = min(levels.get((f, r), 9), level)
+    return levels
+
+
+def jlpt_of(word, levels):
+    """The easiest listed (form, reading) of the entry and the forms that matched."""
+    kana = [k["text"] for k in word["kana"]]
+    best, forms = 9, []
+    for f in [k["text"] for k in word["kanji"]] + kana:
+        for r in kana:
+            level = levels.get((f, r))
+            if level:
+                best = min(best, level)
+                forms.append(f)
+    return best, forms
+
+
+def entry_of(word, levels):
     kanji = [k for k in word["kanji"] if "sK" not in k.get("tags", [])]
     kana = [k for k in word["kana"] if "sk" not in k.get("tags", [])] or word["kana"]
     usually_kana = "uk" in word["sense"][0].get("misc", [])
@@ -71,28 +122,37 @@ def entry_of(word):
     if not ru and not common:
         return None
     keys = [k["text"] for k in word["kanji"] + word["kana"]]
-    line = "|".join([head, reading, pos, "1" if common else "0", "¦".join(ru[:6]), "¦".join(en)])
-    return head, keys, common, bool(ru), line
+    jlpt, listed = jlpt_of(word, levels)
+    line = "|".join([head, reading, pos, "1" if common else "0", "¦".join(ru[:6]), "¦".join(en), str(jlpt) if jlpt < 9 else ""])
+    known = set(listed + [head]) if jlpt < 9 else set()
+    return head, keys, common, bool(ru), line, jlpt, known
 
 
-def main(path):
+def main(path, jlpt_folder):
     data = json.load(open(path, encoding="utf-8"))
-    by_key = {}
+    levels = jlpt_lists(jlpt_folder)
+    by_key, known = {}, {}
     for order, word in enumerate(data["words"]):
-        e = entry_of(word)
+        e = entry_of(word, levels)
         if e is None:
             continue
-        head, keys, common, has_ru, line = e
+        head, keys, common, has_ru, line, jlpt, listed = e
+        for k in listed:
+            known[k] = min(known.get(k, 9), jlpt)
         for k in dict.fromkeys(keys):
-            by_key.setdefault(k, []).append((k != head, not common, not has_ru, order, line))
+            preferred = PREFER.get(k) in (x["text"] for x in word["kanji"])
+            by_key.setdefault(k, []).append((k != head, not preferred, jlpt, not common, not has_ru, order, line))
     os.makedirs(OUT, exist_ok=True)
-    lines = sorted((k.encode("utf-8"), k + "\t" + "\t".join(x[4] for x in sorted(v))) for k, v in by_key.items())
+    lines = sorted((k.encode("utf-8"), k + "\t" + "\t".join(x[-1] for x in sorted(v))) for k, v in by_key.items())
     target = os.path.join(OUT, "dict.tsv")
     with open(target, "w", encoding="utf-8", newline="\n") as f:
         for _, line in lines:
             f.write(line + "\n")
+    with open(os.path.join(OUT, "jlpt.tsv"), "w", encoding="utf-8", newline="\n") as f:
+        for k in sorted(known, key=lambda k: k.encode("utf-8")):
+            f.write(f"{k}\t{known[k]}\n")
     body = open(target, "rb").read()
-    manifest = {"format": 1, "source": os.path.basename(path), "keys": len(lines),
+    manifest = {"format": 2, "source": os.path.basename(path), "keys": len(lines),
                 "files": {"dict.tsv": {"bytes": len(body), "sha256": hashlib.sha256(body).hexdigest()}}}
     with open(os.path.join(OUT, "manifest.json"), "w", encoding="utf-8") as f:
         json.dump(manifest, f, ensure_ascii=False, indent=2)
@@ -101,4 +161,4 @@ def main(path):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    main(sys.argv[1], sys.argv[2])
