@@ -54,7 +54,7 @@ fun AiSettingsDialog(onClose: () -> Unit) {
     ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().heightIn(max = 760.dp).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("Контекстный ИИ", style = MaterialTheme.typography.titleLarge)
-            Text("Проверка испанских, английских и китайских подсказок на русском языке. Фрагменты книг и статей Википедии будут переданы DeepSeek. Запросы, включая проверку подключения, оплачиваются с твоего личного API-баланса.")
+            Text("Проверка испанских, английских, китайских и японских подсказок на русском языке. Фрагменты книг и статей Википедии будут переданы DeepSeek. Запросы, включая проверку подключения, оплачиваются с твоего личного API-баланса.")
             Text("Ключ, выбранный режим и лимит запросов общие для всех трёх языков.", style = MaterialTheme.typography.bodySmall)
             Row {
                 Checkbox(c.consent, onCheckedChange = { ai.settings.update(c.copy(consent = it, enabled = c.enabled && it)) })

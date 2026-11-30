@@ -89,6 +89,9 @@ class JaEngine(val dictionary: JaDictionary, tokenizer: Tokenizer, override val 
     override fun cardTranslation(word: String, reading: String?): String? =
         entry(word, null)?.let { it.russian.ifEmpty { it.english }.take(2).joinToString("; ").ifEmpty { null } }
 
+    /** A particle, an auxiliary or a sign alone: は, が, です. */
+    fun isFunctionWord(word: String): Boolean = wordOf(word).parts.firstOrNull()?.pos1 in FUNCTION
+
     override fun lemma(word: String): String = wordOf(word).lemma
     override fun reading(word: String): String? = wordOf(word).let { w -> entriesOf(w).firstOrNull()?.reading ?: w.lemmaReading }
     override fun studyable(word: String): Boolean = !isName(word) && entry(word, null) != null
@@ -129,6 +132,8 @@ class JaEngine(val dictionary: JaDictionary, tokenizer: Tokenizer, override val 
     }
 
     companion object {
+        private val FUNCTION = setOf("助詞", "助動詞", "記号", "フィラー")
+
         private fun short(s: String): String {
             // Labels such as «(кн.)» lead many senses; the note over a word shows the meaning itself.
             val bare = s.replace(Regex("^(?:\\([^)]*\\)\\s*)+"), "").ifEmpty { s }

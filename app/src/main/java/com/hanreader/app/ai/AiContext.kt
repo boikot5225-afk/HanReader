@@ -67,7 +67,7 @@ object AiContext {
     const val RULES = "es-context-1"
     /** Keep existing Spanish cache keys: enabling another language must not re-bill old checks. */
     fun rules(language: String) = if (language == "es-ES") RULES else "$language-context-1"
-    fun supports(language: String) = language in setOf("es-ES", "en-US", "zh-CN")
+    fun supports(language: String) = language in setOf("es-ES", "en-US", "zh-CN", "ja-JP")
     const val BATCH = 20
     const val MAX_PARAGRAPH = 6000
     fun hash(text: String): String = MessageDigest.getInstance("SHA-256").digest(text.toByteArray())
@@ -117,6 +117,8 @@ object AiContext {
         val terms = ArrayList<AiTerm>()
         for ((ti, token) in block.tokens.withIndex()) {
             if (token.kind != TokenKind.HAN || token.pinyin == IN_PHRASE) continue
+            // Japanese particles and auxiliaries alone (は, が, です) are not worth a paid check unless chosen.
+            if (range == null && engine is com.hanreader.app.ja.JaEngine && engine.isFunctionWord(token.text)) continue
             var end = token.end
             if (!chinese && ' ' in token.pinyin) {
                 for (next in block.tokens.drop(ti + 1)) {
@@ -138,7 +140,10 @@ object AiContext {
                 engine.cardAnalyses(block.tokens, block.text, ti, ti).firstOrNull()?.entry?.lemma ?: engine.lemma(token.text)
                 else key
             val reading = if (chinese) words.filter { it.start >= token.start && it.end <= end }
-                .map { it.pinyin }.filter { it.isNotBlank() }.joinToString(" ").takeIf { it.isNotBlank() } else null
+                .map { it.pinyin }.filter { it.isNotBlank() }.joinToString(" ").takeIf { it.isNotBlank() }
+                // Japanese: the kana reading of the dictionary form (上: うえ or かみ), when it is written with kanji.
+                else if (engine is com.hanreader.app.ja.JaEngine) engine.reading(token.text)?.takeIf { it != lemma }
+                else null
             terms += AiTerm("t_${token.start}_$end", original, lemma,
                 base, token.start, end, ChapterBuilder.sentence(text, token.start, end), reading)
             if (range != null) break

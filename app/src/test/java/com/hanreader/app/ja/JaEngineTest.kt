@@ -1,7 +1,10 @@
 package com.hanreader.app.ja
 
 import com.atilika.kuromoji.ipadic.Tokenizer
+import com.hanreader.app.ai.AiContext
 import com.hanreader.app.lang.TextOptions
+import com.hanreader.app.reader.ChapterContent
+import com.hanreader.app.reader.ReaderBlock
 import com.hanreader.app.reader.Ruby
 import com.hanreader.app.zh.TokenKind
 import java.io.File
@@ -51,6 +54,22 @@ class JaEngineTest {
         assertEquals(6, levels.estimate("駅前広場"))
         assertTrue("食べる" in levels.knownAt(1) && "居る" in levels.knownAt(1))
         assertTrue(levels.knownAt(1).size < levels.knownAt(5).size)
+    }
+
+    @Test fun aContextCheckSendsWordsWithReadingsButNotParticles() {
+        val tokens = engine.tokens(sentence)
+        val chapter = ChapterContent(0, "Test", listOf(ReaderBlock.Text(sentence, false, tokens)), 0, sentence.length)
+        val fragment = AiContext.build(1, chapter, 0, "c.xhtml", engine, emptyMap(), "ANY", includeMissing = true)!!
+        val originals = fragment.terms.map { it.original }
+        assertTrue(originals.toString(), "は" !in originals && "が" !in originals && "に" !in originals)
+        val eaten = fragment.terms.single { it.original == "食べさせられた" }
+        assertEquals("食べる", eaten.lemma)
+        assertEquals("たべる", eaten.reading)
+        assertEquals("ja-JP", fragment.language)
+        // A word chosen by hand is checked even when it is a particle.
+        val ha = tokens.first { it.text == "は" }
+        assertEquals(listOf("は"), AiContext.build(1, chapter, 0, "c.xhtml", engine, emptyMap(), "ANY",
+            range = ha.start until ha.end)!!.terms.map { it.original })
     }
 
     @Test fun furiganaSplitsBetweenKanjiRuns() {
