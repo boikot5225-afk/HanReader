@@ -67,6 +67,7 @@ class GeneratedTextTest {
             assertEquals(spec, original.spec)
             assertEquals(TextModel.PRO.id, calls.single().first)
             assertFalse(calls.single().second.has("previous_ending"))
+            val writingGuide = calls.single().second.getString("writing_guide")
 
             output = AiReply("{}", 20, false)
             val reopened = ReaderViewModel(app, ai)
@@ -89,6 +90,7 @@ class GeneratedTextTest {
             val (model, payload) = calls.last()
             assertEquals(TextModel.FLASH.id, model)
             assertEquals(spec.level, payload.getString("level"))
+            assertEquals(writingGuide, payload.getString("writing_guide"))
             assertEquals(spec.genre.label, payload.getString("genre"))
             assertEquals(2, payload.getInt("chapter_number"))
             assertEquals(first.synopsis, payload.getString("synopsis_so_far"))
@@ -118,5 +120,38 @@ class GeneratedTextTest {
         assertEquals("HSK 2.0 6", GeneratedText.levels("zh-CN", HskSystem.HSK2).last())
         assertEquals("A1", GeneratedText.levels("es-ES", HskSystem.HSK3).first())
         assertEquals("C2", GeneratedText.levels("en-US", HskSystem.HSK3).last())
+    }
+
+    @Test fun usesDifferentWritingGuidesAndAcceptsMixedJapaneseAtEveryJlptLevel() {
+        val examples = mapOf(
+            "JLPT N5" to "学校の前に男の人がいました。小さい犬と山へ行きました。",
+            "JLPT N4" to "駅で友だちと待ち合わせをしてから、図書館に行くことにした。",
+            "JLPT N3" to "大雨の影響で電車が遅れたため、到着が遅くなると連絡した。",
+            "JLPT N2" to "現場の状況を考慮すると、方針を改めるという判断には妥当性がある。",
+            "JLPT N1" to "古びた日記をひもとくうち、記憶にひそむ都合のよい脚色が露わになった。"
+        )
+        assertEquals(examples.keys.toList(), GeneratedText.levels(spec.language, HskSystem.HSK3))
+        val guides = examples.map { (level, body) ->
+            val levelSpec = spec.copy(level = level)
+            // Some titles are naturally written entirely in kana.
+            val chapter = first.copy(title = "さがしもの", paragraphs = listOf(body))
+            assertEquals(chapter, GeneratedText.parse(AiReply(GeneratedText.writeChapter(chapter).toString(), 100, true), levelSpec))
+            GeneratedText.payload(levelSpec).getString("writing_guide")
+        }
+        assertEquals(examples.size, guides.toSet().size)
+        assertTrue(guides.first().contains("学校"))
+        assertFalse(GeneratedText.payload(spec.copy(language = Languages.CHINESE.tag)).has("writing_guide"))
+    }
+
+    @Test fun rejectsKanaOnlyAndNearlyKanaOnlyProseEvenWithKanjiInTheTitle() {
+        val n5 = spec.copy(level = "JLPT N5")
+        val kanaSentence = "そこにおとこのひとがひとりすわっていました。"
+        val paragraphs = listOf(kanaSentence, "男のひとがいました。" + kanaSentence.repeat(4))
+        for (body in paragraphs) {
+            val chapter = first.copy(title = "駅の鍵", paragraphs = listOf(body))
+            val reply = AiReply(GeneratedText.writeChapter(chapter).toString(), 100, true)
+            val failure = assertThrows(AiFailure::class.java) { GeneratedText.parse(reply, n5) }
+            assertTrue(failure.message.orEmpty().contains("каной"))
+        }
     }
 }
