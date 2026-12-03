@@ -64,27 +64,30 @@ class ChapterSwitchTest {
         val entity = com.hanreader.app.BookEntity(id = 1, title = "换章", author = "", fileName = "x", chapterCount = 3)
         val vm = ReaderViewModel(app)
         var shown by androidx.compose.runtime.mutableStateOf(chapters[0])
+        var renderedChapter = -1
         compose.setContent {
             LexiconTheme {
+                val current = shown
                 val a = com.hanreader.app.Appearance(mode = ReadingMode.PAGES)
                 val spec = com.hanreader.app.LocalThemeSpec.current
                 val metrics = rememberRubyMetrics(androidx.compose.ui.text.rememberTextMeasurer(cacheSize = 0), a, spec, spec.defaultHanFont.family)
                 val colors = rubyColors(a, spec)
                 PagedChapter(
-                    vm = vm, book = OpenBook(entity.copy(chapterIndex = shown.index), epub, shown, loading = false),
-                    chapter = shown, metrics = metrics, colors = colors, appearance = a, showPinyin = true,
+                    vm = vm, book = OpenBook(entity.copy(chapterIndex = current.index), epub, current, loading = false),
+                    chapter = current, metrics = metrics, colors = colors, appearance = a, showPinyin = true,
                     hidePinyinFor = null, showBanner = false, glossFor = null, banner = {},
                     paragraph = { b, i, lines -> RubyParagraph(b, metrics, true, null, emptySet(), null, colors, {}, lines = lines) },
                     bars = androidx.compose.foundation.layout.PaddingValues(), speed = 200f, keysEnabled = false,
-                    onTapCenter = {}, onAnyTap = { false }, onProgress = {}, registerJump = {}, registerBlockJump = {},
+                    onTapCenter = {}, onAnyTap = { false }, onProgress = { renderedChapter = current.index },
+                    registerJump = {}, registerBlockJump = {},
                     bookmarkedBlocks = emptySet()
                 )
             }
         }
-        compose.waitForIdle()
+        compose.waitUntil(20_000) { renderedChapter == 0 }
         for (target in listOf(1, 0, 2, 1, 2, 0)) {
-            shown = chapters[target]
-            compose.waitForIdle()
+            compose.runOnIdle { shown = chapters[target] }
+            compose.waitUntil(20_000) { renderedChapter == target }
         }
         epub.close()
     }
