@@ -65,6 +65,7 @@ data class SummaryItem(
 object ChapterSummary {
     const val WORDS = 12
     const val PHRASES = 4
+    internal data class Candidate(val item: SummaryItem, val hinted: Boolean)
 
     /** The key of a word on the page: its phrase, its reading in context (limitarse) or its dictionary word. */
     fun keyOf(t: RToken, engine: LanguageModule): String? = when {
@@ -85,7 +86,16 @@ object ChapterSummary {
         isKnown: (word: String, key: String) -> Boolean,
         skip: (word: String, key: String) -> Boolean,
         tapped: Set<String>
-    ): List<SummaryItem> {
+    ): List<SummaryItem> = items(collect(chapter, engine, glossFor, repeats, isKnown, skip), tapped)
+
+    internal fun collect(
+        chapter: ChapterContent,
+        engine: LanguageModule,
+        glossFor: Map<String, String>?,
+        repeats: Int,
+        isKnown: (word: String, key: String) -> Boolean,
+        skip: (word: String, key: String) -> Boolean
+    ): List<Candidate> {
         class Acc(val key: String, val shown: String, val phrase: Boolean, val block: Int, val token: Int) {
             var count = 0
             var hinted = 0
@@ -127,16 +137,21 @@ object ChapterSummary {
                 if (glossFor == null || glossOf(glossFor, t, bi) != null) a.hinted++
             }
         }
-        val candidates = acc.values.filter { a ->
+        return acc.values.mapNotNull { a ->
             val word = (chapter.blocks[a.block] as ReaderBlock.Text).tokens[a.token].text
-            (a.hinted > 0 || a.key in tapped) && !isKnown(word, a.key) && !skip(word, a.key)
+            if (isKnown(word, a.key) || skip(word, a.key)) null
+            else Candidate(SummaryItem(a.key, a.shown, a.phrase, a.count, a.count > repeats, false,
+                a.block, a.token, a.places), a.hinted > 0)
         }
-        fun item(a: Acc) = SummaryItem(a.key, a.shown, a.phrase, a.count, a.count > repeats, a.key in tapped, a.block, a.token, a.places)
+    }
+
+    internal fun items(candidates: List<Candidate>, tapped: Set<String>): List<SummaryItem> {
+        val eligible = candidates.asSequence().filter { it.hinted || it.item.key in tapped }.map { it.item }
         // Tapped first, then those whose hint faded, then by how often they stood in the chapter.
-        fun score(a: Acc) = (if (a.key in tapped) 1000 else 0) + (if (a.count > repeats) 100 else 0) + a.count
-        val phrases = candidates.filter { it.phrase }.sortedByDescending(::score).take(PHRASES).map(::item)
-        val words = candidates.filter { !it.phrase }.sortedByDescending(::score).take(WORDS + PHRASES - phrases.size).map(::item)
-        return words + phrases
+        fun score(item: SummaryItem) = (if (item.key in tapped) 1000 else 0) + (if (item.faded) 100 else 0) + item.count
+        val phrases = eligible.filter { it.phrase }.sortedByDescending(::score).take(PHRASES).toList()
+        val words = eligible.filter { !it.phrase }.sortedByDescending(::score).take(WORDS + PHRASES - phrases.size)
+        return (words + phrases).map { if (it.key in tapped) it.copy(tapped = true) else it }.toList()
     }
 
     /** Where a phrase that starts at token [start] ends: its last word (the others are IN_PHRASE). */

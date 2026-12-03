@@ -52,6 +52,7 @@ class PaginationTest {
             val a = Appearance()
             val theme = ReaderTheme.CLASSIC.spec
             val m = rememberRubyMetrics(rememberTextMeasurer(cacheSize = 0), a, theme, theme.defaultHanFont.family)
+            val measurer = rememberTextMeasurer(cacheSize = 0)
             LaunchedEffect(Unit) {
                 val width = 340f
                 val quote = layout(first.tokens, width, m, false, false, null, 0f, 4f, true, true, style = style)
@@ -67,7 +68,8 @@ class PaginationTest {
                 assertTrue(hinted.glosses.all { it.x >= 0f && it.x + it.layout.size.width <= width + 0.1f })
                 val ch = chapter.copy(blocks = listOf(first, next, first))
                 val spec = PageSpec(width, 4000f, 24f, 0f, false, 0f, 4f, false, null, true, true)
-                val pages = Paginator.paginate(ch, m, spec) { null }
+                val pages = Paginator.paginateInBackground(ch, m.withMeasurer(measurer), spec) { null }
+                assertEquals(Paginator.paginate(ch, m, spec) { null }, pages)
                 val items = pages.single().items.filterIsInstance<PageItem.Lines>()
                 assertEquals(listOf(false, false, true), items.map { it.spacingBefore })
                 assertEquals(quote.lineCount, items.first().lines.count())

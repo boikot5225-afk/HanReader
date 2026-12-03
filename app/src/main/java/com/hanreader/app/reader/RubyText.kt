@@ -60,6 +60,9 @@ class RubyMetrics(
     /** Colours of tones 1-4 and the neutral tone. */
     val tonePalette: List<Color> = Tones.LIGHT
 ) {
+    internal fun withMeasurer(measurer: TextMeasurer): RubyMetrics =
+        RubyMetrics(measurer, hanStyle, pinyinStyle, headingStyle, glossStyle, tones, tonePalette)
+
     private val gloss = HashMap<String, TextLayoutResult>()
 
     /** A translation at most [maxWidthPx] wide, cut with an ellipsis. */

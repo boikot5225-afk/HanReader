@@ -36,4 +36,16 @@ class ChapterSummaryTest {
         // A word marked known and words without a hint stay out.
         assertFalse(items.any { it.key == "房子" || it.key == "睡觉" })
     }
+
+    @Test
+    fun tappingAnUnhintedWordReusesTheSummaryOfTheChapter() {
+        val chapter = ChapterBuilder.build(TxtBook(text.toByteArray(), "x"), 0, engine)
+        val candidates = ChapterSummary.collect(chapter, engine, mapOf("猫头鹰" to "сова"), repeats = 3,
+            isKnown = { _, key -> key == "房子" }, skip = { _, _ -> false })
+
+        assertEquals(listOf("猫头鹰"), ChapterSummary.items(candidates, emptySet()).map { it.key })
+        val afterTap = ChapterSummary.items(candidates, setOf("狐狸", "房子"))
+        assertEquals(listOf("狐狸", "猫头鹰"), afterTap.map { it.key })
+        assertTrue(afterTap.first().tapped)
+    }
 }

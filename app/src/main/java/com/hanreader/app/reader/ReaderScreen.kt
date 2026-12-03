@@ -493,15 +493,17 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     // Words tapped in this chapter: they come first in its review.
     val tappedHere = remember(chapter?.index) { androidx.compose.runtime.mutableStateListOf<String>() }
     val tappedSnapshot = tappedHere.toSet()
-    val summaryItems: List<SummaryItem> = readerWork(emptyList(), chapter, glossFor, known, saved, studying, names, tappedSnapshot, appearance.chapterSummary, engine, matcher) {
+    val summaryCandidates = readerWork(emptyList<ChapterSummary.Candidate>(), chapter, glossFor, known, saved, studying, names, appearance.chapterSummary, engine, matcher) {
         val eng = engine
         if (chapter == null || eng == null || !appearance.chapterSummary) emptyList()
-        else ChapterSummary.items(
+        else ChapterSummary.collect(
             chapter, eng, glossFor, com.hanreader.app.Appearance.GLOSS_REPEATS,
             isKnown = { word, key -> key in known || (' ' !in key && matcher.isKnown(word)) },
-            skip = { word, key -> key in saved || key in studying || word in names || key in names || VocabularyStats.isName(word, eng) },
-            tapped = tappedSnapshot
+            skip = { word, key -> key in saved || key in studying || word in names || key in names || VocabularyStats.isName(word, eng) }
         )
+    }
+    val summaryItems = readerWork(emptyList(), summaryCandidates, tappedSnapshot) {
+        ChapterSummary.items(summaryCandidates, tappedSnapshot)
     }
     val paragraph: @Composable (ReaderBlock.Text, Int, IntRange?) -> Unit = { block, i, lines ->
         val boundsKey = "$i:${lines?.first}:${lines?.last}"
@@ -1054,11 +1056,10 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
                 readAloud.startSentence(chapter, sel.block, block.tokens[sel.first].start)
                 selection = null
             },
-            recommendations = recommended.associateBy { it.word }.let { byLemma ->
-                // The word card looks a recommendation up by the word on the page: Spanish forms too.
-                val eng = engine
-                if (eng == null || eng is ZhEngine) byLemma else chapterWords.mapNotNull { w -> byLemma[eng.lemma(w)]?.let { w to it } }.toMap() + byLemma
-            },
+            recommendation = if (eng is ZhEngine) {
+                val word = block.text.substring(start, end)
+                recommended.firstOrNull { it.word == word }
+            } else null,
             userNames = userNames,
             bookNames = names,
             onUserName = { w, on -> vm.setUserName(w, on); selection = null },
@@ -1302,10 +1303,13 @@ internal fun PagedChapter(
         val requestKey = remember(layoutKey, retry) { Any() }
         val pageLoading = remember(requestKey) { ReaderLoadState(ReaderLoadStage.PAGES) }
         var pageExpired by remember(requestKey) { mutableStateOf(false) }
+        val pageMeasurer = rememberTextMeasurer(cacheSize = 0)
         val pages by produceState<Pair<Any, Result<List<Page>>>?>(null, requestKey) {
             val result = try {
                 Result.success(kotlinx.coroutines.withTimeout(READER_LOAD_TIMEOUT_MS) {
-                    Paginator.paginate(chapter, metrics, pageSpec) { path -> imageAspect?.invoke(path) ?: vm?.imageAspect(path) }
+                    Paginator.paginateInBackground(chapter, metrics.withMeasurer(pageMeasurer), pageSpec) { path ->
+                        imageAspect?.invoke(path) ?: vm?.imageAspect(path)
+                    }
                 })
             } catch (e: kotlinx.coroutines.TimeoutCancellationException) { Result.failure(e) }
             catch (e: kotlinx.coroutines.CancellationException) { throw e }
@@ -1865,7 +1869,7 @@ internal fun WordSheet(
     /** Starts reading aloud from the sentence of the word. */
     onReadFromHere: (() -> Unit)? = null,
     onSave: (String, String, String, String, (Result<Boolean>) -> Unit) -> Unit,
-    recommendations: Map<String, Recommendation> = emptyMap(),
+    recommendation: Recommendation? = null,
     userNames: Set<String> = emptySet(),
     /** Names the book analysis found (and the reader marked): their card gives the name in Russian. */
     bookNames: Set<String> = emptySet(),
@@ -2155,7 +2159,7 @@ internal fun WordSheet(
                             color = if (russian.isEmpty()) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    recommendations[word]?.let { r ->
+                    recommendation?.let { r ->
                         Text(
                             "Рекомендовано для твоего уровня: в книге ${r.bookCount} раз" +
                                 (if (r.level in 1..7) " · HSK ${HskSystem.HSK3.levelTitle(r.level)}" else ""),

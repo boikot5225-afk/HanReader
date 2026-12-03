@@ -1,6 +1,8 @@
 package com.hanreader.app.reader
 
 import com.hanreader.app.zh.TokenKind
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
 
 /** What a page shows: whole or partial paragraphs, images, the chapter's study banner. */
@@ -41,10 +43,21 @@ data class PageSpec(
 )
 
 object Paginator {
+    /** [metrics] belongs to this request. Its caches must not be shared with the renderer. */
+    internal suspend fun paginateInBackground(
+        chapter: ChapterContent,
+        metrics: RubyMetrics,
+        spec: PageSpec,
+        imageAspect: suspend (String) -> Float?
+    ): List<Page> = withContext(Dispatchers.Default) {
+        paginate(chapter, metrics, spec) { path ->
+            withContext(Dispatchers.Main.immediate) { imageAspect(path) }
+        }
+    }
+
     /**
      * Splits a chapter into pages of [spec.heightPx]. Paragraphs break between lines; an image
-     * never splits and is scaled to fit. Runs on the main thread (text measuring) and yields
-     * between paragraphs so the UI stays responsive.
+     * never splits and is scaled to fit. Yields between paragraphs to honor cancellation.
      */
     internal suspend fun paginate(
         chapter: ChapterContent,
