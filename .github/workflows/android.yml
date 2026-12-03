@@ -23,6 +23,9 @@ jobs:
   build:
     if: inputs.publish_run_id == ''
     runs-on: ubuntu-latest
+    env:
+      # Robolectric resolves Android jars separately from Gradle's dependency cache.
+      ORG_GRADLE_PROJECT_robolectricRepoUrl: https://maven-central.storage-download.googleapis.com/maven2
     permissions:
       # write: to publish the beta APK as a release asset.
       contents: write
