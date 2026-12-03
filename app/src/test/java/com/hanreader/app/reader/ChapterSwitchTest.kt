@@ -116,7 +116,7 @@ class ChapterSwitchTest {
                 )
             }
         }
-        compose.waitForIdle()
+        compose.waitUntil(20_000) { page == 0 }
         val root = compose.onRoot()
         // Left end of the running header: used to turn back a page, now the menu.
         root.performTouchInput { click(androidx.compose.ui.geometry.Offset(width * 0.1f, 20f)) }
