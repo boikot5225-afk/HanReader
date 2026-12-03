@@ -29,6 +29,9 @@ class EntityLinksFlowTest {
     private val previous = Languages.current
     private lateinit var vm: ReaderViewModel
     private fun await(condition: () -> Boolean) { compose.waitUntil(30_000) { shadowOf(Looper.getMainLooper()).idle(); condition() } }
+    private fun awaitSharedRecord() {
+        await { compose.onAllNodesWithText("Общая запись: Osiel Cárdenas").fetchSemanticsNodes().isNotEmpty() }
+    }
     private fun mutate(work: ((Result<Unit>) -> Unit) -> Unit): Result<Unit> {
         var result: Result<Unit>? = null
         work { result = it }; await { result != null }; return result!!
@@ -117,7 +120,7 @@ class EntityLinksFlowTest {
         compose.onNodeWithText("Это тот же человек или термин…").performClick()
         compose.onNodeWithText("Osiel Cárdenas", substring = false).performClick()
         await { rows().any { EntityLinks.aliases(it).contains("Cárdenas") } }
-        compose.onNodeWithText("Общая запись: Osiel Cárdenas").assertExists()
+        awaitSharedRecord()
         compose.onNodeWithText("Варианты имени и названия").performClick()
         compose.waitForIdle()
         val root = compose.activity.window.decorView
@@ -161,7 +164,7 @@ class EntityLinksFlowTest {
         compose.onNodeWithText("Osiel Cárdenas", substring = false).performClick()
         await { rows().any { it.chapterIndex == -1 && it.text == "Osiel Cárdenas" } }
         val root = rows().single { it.chapterIndex == -1 && it.text == "Osiel Cárdenas" }
-        compose.onNodeWithText("Общая запись: Osiel Cárdenas").assertExists()
+        awaitSharedRecord()
         assertEquals(root.id, EntityLinks.root(rows().first { it.id == short.id }, rows().filter { it.chapterIndex == -1 })!!.id)
         val local = rows().first { it.id == localId }
         assertEquals("Заметка полного имени", local.note); assertEquals(1, local.color)
@@ -200,6 +203,6 @@ class EntityLinksFlowTest {
         } }
         compose.onNodeWithText("Создать общую запись для этого названия").performClick()
         await { rows().any { it.chapterIndex == -1 && it.text == "Osiel Cárdenas" } }
-        compose.onNodeWithText("Общая запись: Osiel Cárdenas").assertExists()
+        awaitSharedRecord()
     }
 }
