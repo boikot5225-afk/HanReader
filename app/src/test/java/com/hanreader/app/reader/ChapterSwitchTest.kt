@@ -2,6 +2,7 @@ package com.hanreader.app.reader
 
 import android.app.Application
 import android.net.Uri
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.core.app.ApplicationProvider
@@ -19,6 +20,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
@@ -35,6 +37,13 @@ import java.util.zip.ZipOutputStream
 class ChapterSwitchTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     private val app: Application = ApplicationProvider.getApplicationContext()
+
+    private fun awaitPage(condition: () -> Boolean) {
+        compose.waitUntil(20_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            condition()
+        }
+    }
 
     private fun book(): File {
         val file = File(app.cacheDir, "switch.epub")
@@ -84,10 +93,10 @@ class ChapterSwitchTest {
                 )
             }
         }
-        compose.waitUntil(20_000) { renderedChapter == 0 }
+        awaitPage { renderedChapter == 0 }
         for (target in listOf(1, 0, 2, 1, 2, 0)) {
-            compose.runOnIdle { shown = chapters[target] }
-            compose.waitUntil(20_000) { renderedChapter == target }
+            compose.runOnUiThread { shown = chapters[target] }
+            awaitPage { renderedChapter == target }
         }
         epub.close()
     }
@@ -119,7 +128,7 @@ class ChapterSwitchTest {
                 )
             }
         }
-        compose.waitUntil(20_000) { page == 0 }
+        awaitPage { page == 0 }
         val root = compose.onRoot()
         // Left end of the running header: used to turn back a page, now the menu.
         root.performTouchInput { click(androidx.compose.ui.geometry.Offset(width * 0.1f, 20f)) }
