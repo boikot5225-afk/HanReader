@@ -49,9 +49,14 @@ object Paginator {
         metrics: RubyMetrics,
         spec: PageSpec,
         imageAspect: suspend (String) -> Float?
-    ): List<Page> = withContext(Dispatchers.Default) {
-        paginate(chapter, metrics, spec) { path ->
-            withContext(Dispatchers.Main.immediate) { imageAspect(path) }
+    ): List<Page> {
+        // The reader owns its image cache on the calling thread.
+        val aspects = mutableMapOf<String, Float?>()
+        for (block in chapter.blocks) {
+            if (block is ReaderBlock.Image && block.path !in aspects) aspects[block.path] = imageAspect(block.path)
+        }
+        return withContext(Dispatchers.Default) {
+            paginate(chapter, metrics, spec) { path -> aspects[path] }
         }
     }
 
