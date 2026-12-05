@@ -196,6 +196,7 @@ internal class RubyLayout(
 }
 
 private const val CLOSING = "，。、；：？！”’）》」』〉】…—·,.;:?!)"
+private const val OPENING = "([{（《「『〈【"
 
 internal fun layout(
     tokens: List<RToken>,
@@ -270,7 +271,18 @@ internal fun layout(
             else maxOf(hanLayout.size.width.toFloat(), pinLayout?.size?.width?.toFloat() ?: 0f)) + gap
         // Closing punctuation never starts a line: let it hang past the margin.
         val hangs = t.kind == TokenKind.PUNCT && t.text[0] in CLOSING
-        if (lineHasContent && x + w > widthPx && !hangs) {
+        val followingWidth = if (heading && t.kind == TokenKind.PUNCT && t.text[0] in OPENING) {
+            val next = tokens.getOrNull(i + 1)
+            when {
+                next == null -> 0f
+                next.kind != TokenKind.SPACE -> metrics.hanOf(next, heading).size.width.toFloat()
+                '\n' in next.text -> 0f
+                else -> tokens.getOrNull(i + 2)?.let {
+                    metrics.emWidth * 0.3f + metrics.hanOf(it, heading).size.width
+                } ?: 0f
+            }
+        } else 0f
+        if (lineHasContent && x + w + followingWidth > widthPx && !hangs) {
             // A language with hyphenation: the part of the word that fits stays, with a hyphen.
             val split = if (hyphenate != null && t.kind == TokenKind.HAN && !heading && pinLayout == null && t.display == t.text)
                 hyphenate(t.display).lastOrNull { p -> x + metrics.han(t.display.substring(0, p) + "-", false).size.width <= widthPx }
@@ -429,7 +441,9 @@ fun RubyParagraph(
     /** Words highlighted in the whole book: token -> colour of the dashed line under them. */
     dashed: Map<Int, Color> = emptyMap(),
     onLines: ((List<ReaderLineRange>) -> Unit)? = null,
-    spokenWord: Boolean = true
+    spokenWord: Boolean = true,
+    directlyKnown: ((RToken) -> Boolean)? = null,
+    hideKnownGloss: ((Int, RToken) -> Boolean)? = null
 ) {
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val density = LocalDensity.current
@@ -507,6 +521,7 @@ fun RubyParagraph(
             translate(top = -offsetY) {
             for (g in laid.glosses) {
                 if (lines != null && ((g.lineTop / laid.lineHeight + 0.5f).toInt()) !in shown) continue
+                if (hideKnownGloss?.invoke(blockIndex, block.tokens[g.token]) == true) continue
                 drawText(g.layout, color = colors.gloss, topLeft = Offset(g.x, g.lineTop))
             }
             for (p in laid.items) {
@@ -572,12 +587,14 @@ fun RubyParagraph(
                     val c = marked[p.token] ?: colors.saved
                     drawCircle(c, radius = 5f, center = Offset(p.x + p.width - 1f, p.lineTop + laid.hanTop + 3f))
                 }
-                val hasHistoryLine = familiarity != null && !isSaved && p.token !in noMarks &&
+                val known = directlyKnown?.invoke(t) == true
+                val hasHistoryLine = !known && familiarity != null && !isSaved && p.token !in noMarks &&
                     recommendedMarks?.contains(t.text) != true && unknownMarks?.contains(t.text) == true
                 val lineColor = when {
                     t.kind != TokenKind.HAN -> null
                     isSaved -> colors.saved
                     p.token in noMarks -> null
+                    known -> null
                     recommendedMarks != null && t.text in recommendedMarks -> colors.recommendedLine
                     hasHistoryLine -> when (familiarity?.get(t.text)?.level) {
                         FamiliarityLevel.REPEATED -> colors.repeatedLine

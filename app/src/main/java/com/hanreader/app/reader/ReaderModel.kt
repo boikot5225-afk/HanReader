@@ -580,7 +580,9 @@ data class RToken(
      */
     val ruby: List<Ruby>? = null,
     val jaReading: String? = null,
-    val authorRuby: Boolean = false
+    val authorRuby: Boolean = false,
+    /** Dictionary form of a contextual phrase, including at its dependent tokens. */
+    val phraseLemma: String? = null
 ) {
     /** A hint cache distinguishes senses of the same spelling and pronunciation. */
     val glossKey: String get() = text + "|" + (glossReading ?: pinyin) + (contextMeaning?.let { "|" + it } ?: "")
@@ -754,6 +756,19 @@ class KnownMatcher(private val known: Set<String>, private val engine: LanguageM
         if (word in known) return true
         val e = engine ?: return false
         return cache.getOrPut(word) { e.knownByParts(word, known) }
+    }
+
+    /** A fast check for drawing a token while the chapter's vocabulary is being recalculated. */
+    fun isDirectlyKnown(token: RToken): Boolean {
+        if (token.kind != TokenKind.HAN) return false
+        val key = if (engine is com.hanreader.app.lang.AlphabeticModule)
+            com.hanreader.app.lang.ContextRules.key(token.pinyin).substringBefore('/') else ""
+        val phrase = token.phraseLemma ?: key.takeIf { ' ' in it }
+        if (phrase != null) return phrase !in unknown &&
+            (phrase in known || key != com.hanreader.app.lang.IN_PHRASE && key in known && key !in unknown)
+        if (token.text in unknown) return false
+        if (token.text in known) return true
+        return key.isNotEmpty() && key != com.hanreader.app.lang.IN_PHRASE && key in known && key !in unknown
     }
 
     /** Words of a chapter treated as known: the set the renderer hides pinyin for. */

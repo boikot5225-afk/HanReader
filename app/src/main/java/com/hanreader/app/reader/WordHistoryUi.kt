@@ -58,9 +58,14 @@ internal fun historyEnabled(): Boolean {
 }
 
 /** A null snapshot means translations are still being prepared. A ready snapshot can have hints off. */
-internal data class HistoryHints(val glosses: Map<String, String>?, val kept: Map<Int, Set<Int>>? = null) {
+internal data class HistoryHints(
+    val glosses: Map<String, String>?,
+    val kept: Map<Int, Set<Int>>? = null,
+    val hidden: ((Int, RToken) -> Boolean)? = null
+) {
     fun isUnassisted(block: Int, index: Int, token: RToken): Boolean {
         val hints = glosses ?: return true
+        if (hidden?.invoke(block, token) == true) return true
         // A multiword hint can be shown over a different token in the same expression.
         if (token.pinyin == com.hanreader.app.lang.IN_PHRASE || hints["@$block:${token.start}"] == "") return false
         val allowed = kept == null || kept[block]?.contains(index) == true

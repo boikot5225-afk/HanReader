@@ -32,6 +32,7 @@ import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.core.view.WindowCompat
@@ -46,6 +47,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -142,14 +144,18 @@ internal data class Selection(val block: Int, val first: Int, val last: Int, val
 
 /** Keep dictionary work off Compose's main thread. Obsolete results are cancelled on key changes. */
 @Composable
-private fun <T> readerWork(initial: T, vararg keys: Any?, work: () -> T): T {
+private fun <T> readerWork(initial: T, vararg keys: Any?, keepPrevious: Boolean = false, work: suspend () -> T): T {
     val result by produceState(initial, *keys) {
-        value = initial
+        if (!keepPrevious) value = initial
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { work() }
     }
     return result
 }
 
+/** Keep the published hints while a new result for the same chapter is being computed. */
+@Composable
+internal fun <T> chapterWork(scope: Any, initial: T, vararg keys: Any?, work: suspend () -> T): T =
+    key(scope) { readerWork(initial, *keys, keepPrevious = true, work = work) }
 
 @OptIn(ExperimentalMaterial3Api::class, FlowPreview::class, ExperimentalLayoutApi::class)
 @Composable
@@ -243,10 +249,12 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     val colors = rubyColors(appearance, spec)
 
     val chapter = book.chapter
+    val chapterScope = remember(book.epub, chapter, engine) { Any() }
+    val glossScope = remember(chapterScope, appearance.gloss) { Any() }
     var scrollToSpeech by remember { mutableStateOf<(suspend (Int, Int) -> Unit)?>(null) }
     val matcher = remember(known, engine) { KnownMatcher(known, engine) }
     // Words of this chapter treated as known (marked, learned or transparent compounds of them).
-    val knownHere = readerWork(emptySet<String>(), chapter, matcher) { chapter?.let { matcher.knownIn(it) } ?: emptySet() }
+    val knownHere = chapterWork(chapterScope, emptySet<String>(), matcher) { chapter?.let { matcher.knownIn(it) } ?: emptySet() }
     val bookWordsFlow = remember(book.entity.id) { vm.bookWords(book.entity.id) }
     val bookWords by bookWordsFlow.collectAsState(initial = emptyList())
     val userNames by vm.userNames.collectAsState()
@@ -300,13 +308,13 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     val showPinyin = pinyinMode != PinyinMode.OFF && com.hanreader.app.lang.Languages.current.readingTitle != null
     // Recommended words for the reader's level (blue), words not known yet (red).
     val levelMark by vm.levelMark.collectAsState()
-    val readerLevel = readerWork<ReaderLevel?>(null, matcher, levelMark, engine) { engine?.let { e ->
+    val readerLevel = chapterWork<ReaderLevel?>(chapterScope, null, matcher, levelMark) { engine?.let { e ->
         if (e is ZhEngine) Recommendations.level(levelMark, matcher, e.hsk)
         else e.levels?.let { Recommendations.level(levelMark.level, matcher, it) }
     } }
     val bookWordMap = remember(bookWords) { bookWords.associateBy { it.word } }
     val wantRecommended = appearance.markRecommended || pinyinMode == PinyinMode.RECOMMENDED || appearance.gloss == GlossMode.RECOMMENDED
-    val recommended = readerWork(emptyList<Recommendation>(), chapter, matcher, saved, names, bookWordMap, readerLevel, appearance.recommendedPerChapter, wantRecommended, engine) {
+    val recommended = chapterWork(chapterScope, emptyList<Recommendation>(), matcher, saved, names, bookWordMap, readerLevel, appearance.recommendedPerChapter, wantRecommended) {
         val eng = engine
         if (!wantRecommended || chapter == null || eng == null || readerLevel == null) emptyList()
         else Recommendations.forChapter(chapter, matcher, saved, names, bookWordMap, eng, readerLevel, appearance.recommendedPerChapter)
@@ -316,19 +324,19 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     }
     // Recommendations are dictionary forms (Spanish hablar); the marks and hints go on the words of
     // the page that are forms of them (habló, hablaban).
-    val recommendedSet = readerWork(emptySet<String>(), recommended, chapterWords, engine) {
+    val recommendedSet = chapterWork(chapterScope, emptySet<String>(), recommended, chapterWords) {
         val lemmas = recommended.mapTo(HashSet()) { it.word }
         val eng = engine
-        if (eng == null || eng is ZhEngine) lemmas else chapterWords.filterTo(HashSet()) { eng.lemma(it) in lemmas }
+        if (lemmas.isEmpty() || eng == null || eng is ZhEngine) lemmas else chapterWords.filterTo(HashSet()) { eng.lemma(it) in lemmas }
     }
     val wantUnknown = appearance.markUnknown || appearance.gloss == GlossMode.UNKNOWN
-    val unknownSet = readerWork(emptySet<String>(), chapterWords, knownHere, saved, names, wantUnknown, engine) {
+    val unknownSet = chapterWork(chapterScope, emptySet<String>(), chapterWords, knownHere, saved, names, wantUnknown) {
         val eng = engine
         if (!wantUnknown) emptySet()
         else chapterWords.filterTo(HashSet()) { it !in knownHere && it !in saved && it !in names && (eng == null || !VocabularyStats.isName(it, eng)) }
     }
     // Words of the page whose card still shows its translation (Spanish habló: the card of hablar).
-    val hintFor: Map<String, String> = readerWork(emptyMap(), chapterWords, studyHints, names, engine) {
+    val hintFor: Map<String, String> = chapterWork(chapterScope, emptyMap(), chapterWords, studyHints, names) {
         val eng = engine
         if (studyHints.isEmpty() || eng == null) emptyMap()
         else HashMap<String, String>().apply {
@@ -339,7 +347,13 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
         }
     }
     // Short translations above the pinyin: over unknown words or over recommended ones, and over words in study.
-    val baseGlossFor: Map<String, String>? = readerWork(null, appearance.gloss, unknownSet, recommendedSet, hintFor, engine, chapter, userMeanings, appearance.esVariant, book.entity.id, known) {
+    val localMeanings = remember(book.entity.id, chapter?.index, userMeanings) {
+        chapter?.let { ContextMeanings.herein(userMeanings, book.entity.id, it.index) }.orEmpty()
+    }
+    val hideKnownGloss: (Int, RToken) -> Boolean = remember(matcher, localMeanings) {
+        { block, token -> matcher.isDirectlyKnown(token) && "$block:${token.start}" !in localMeanings }
+    }
+    val baseGlossFor: Map<String, String>? = chapterWork(glossScope, null, unknownSet, recommendedSet, hintFor, userMeanings, appearance.esVariant, known) {
         val eng = engine
         // A language with an alphabet: phrases carry one hint, words their reading in context.
         val zhless = eng is com.hanreader.app.lang.AlphabeticModule
@@ -366,7 +380,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
                         j++
                     }
                     // A phrase the reader marked «Знаю» (in the chapter review) gets no hint.
-                    if (!hinted || t.pinyin in known) continue
+                    if (!hinted || matcher.isDirectlyKnown(t)) continue
                     eng.glossShort(t.text, t.pinyin)?.let { put(t.text + "|" + t.pinyin, it) }
                     for (k in i + 1 until j) if (tokens[k].kind == TokenKind.HAN) put(tokens[k].text + "|" + tokens[k].pinyin, "")
                 }
@@ -379,11 +393,11 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
                 }
             }
             // The reader's meanings for this book and for single places win over the dictionary's.
-            if (chapter != null) ContextMeanings.addTo(this, chapter, ContextMeanings.herein(userMeanings, book.entity.id, chapter.index),
+            if (chapter != null) ContextMeanings.addTo(this, chapter, localMeanings,
                 ContextMeanings.ofBook(userMeanings, book.entity.id), eng, words)
         }
     }
-    val readyGlosses: Map<String, String>? = readerWork(baseGlossFor, baseGlossFor, validAiRows, chapter, aiConfig.indicators) {
+    val readyGlosses: Map<String, String>? = chapterWork(glossScope, baseGlossFor, baseGlossFor, validAiRows, aiConfig.indicators) {
         val base = baseGlossFor
         if (base == null || chapter == null || validAiRows.isEmpty()) base
         else HashMap(base).apply {
@@ -398,7 +412,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     // Fading translations: a word's first few appearances carry it, the later ones only the underline.
     // Counted from where reading started in this chapter (the place the book opened at), not from its start.
     val fadeFrom = remember(chapter?.index) { if (chapter != null && book.entity.chapterIndex == chapter.index) book.entity.blockIndex else 0 }
-    val glossTokens: Map<Int, Set<Int>>? = readerWork(null, glossFor, chapter, appearance.glossFade, fadeFrom) {
+    val glossTokens: Map<Int, Set<Int>>? = chapterWork(glossScope, null, glossFor, appearance.glossFade, fadeFrom) {
         val g = glossFor
         if (g == null || chapter == null || !appearance.glossFade) null else fadingGlosses(chapter, g, com.hanreader.app.Appearance.GLOSS_REPEATS, fadeFrom)
     }
@@ -422,7 +436,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     val historyHints = when {
         appearance.gloss == GlossMode.OFF -> HistoryHints(null)
         readyGlosses == null || (appearance.glossFade && glossTokens == null) -> null
-        else -> HistoryHints(readyGlosses, glossTokens.takeIf { appearance.glossFade })
+        else -> HistoryHints(readyGlosses, glossTokens.takeIf { appearance.glossFade }, hideKnownGloss)
     }
     TrackWordEncounters(encounterSource, chapter, engine, encounterSpans,
         !sheetOpen && !chrome && bookNote == null && noteText == null &&
@@ -542,9 +556,11 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
             },
             lines = lines,
             glossFor = glossFor,
-            glossOnly = glossTokens?.let { it[i] ?: emptySet() },
+            glossOnly = if (appearance.glossFade) glossTokens?.get(i) else null,
             blockIndex = i,
             unknownMarks = if (appearance.markUnknown) unknownSet else null,
+            directlyKnown = matcher::isDirectlyKnown,
+            hideKnownGloss = hideKnownGloss,
             familiarity = familiarity.takeIf { appearance.colorUnknownByHistory },
             noMarks = remember(block, names, engine) { engine?.let { VocabularyStats.nameTokens(block, names, it) } ?: emptySet() },
             recommendedMarks = if (appearance.markRecommended) recommendedSet else null,
@@ -1978,6 +1994,10 @@ internal fun WordSheet(
             Triple(r,key,meaning ?: e.cardTranslation(key))
         } }
     }
+    val titleEnd = phrase?.first?.takeIf { it.first == selection.first && first.phraseLemma == cardWord }
+        ?.let { tokens[it.last].end } ?: last.end
+    val shownWord = block.shown.substring(first.start, titleEnd)
+    val sourceWord = block.text.substring(first.start, titleEnd)
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -1985,9 +2005,12 @@ internal fun WordSheet(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             // Wraps: a long combination must not squeeze the reading into a column.
-            val markFlow = remember(cardWord) { markOf(cardWord) }
-            val mark by markFlow.collectAsState(initial = null)
-            val knownNow = isKnown(word)
+            val mark by key(cardWord) { remember(cardWord) { markOf(cardWord) }.collectAsState(initial = null) }
+            val knownNow = when (mark?.source) {
+                ReaderViewModel.UNKNOWN -> false
+                "manual" -> true
+                else -> isKnown(cardWord) || (first.phraseLemma == cardWord && first.pinyin in known)
+            }
             val wordChar = com.hanreader.app.lang.Languages.current.isWordChar
             val canMark = if (alpha != null) word.any(wordChar) && word.all {
                 wordChar(it) || it in "'’- " || Character.getType(it) == Character.NON_SPACING_MARK.toInt()
@@ -2004,15 +2027,14 @@ internal fun WordSheet(
             }
             Row(verticalAlignment = Alignment.Top) {
                 FlowRow(Modifier.weight(1f), verticalArrangement = Arrangement.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    val shownWord = block.shown.substring(first.start, last.end)
-                    Text(shownWord, fontFamily = WordFont, fontSize = when { word.length > 6 -> 28.sp; word.length >= 3 -> 32.sp; else -> 40.sp }, fontWeight = FontWeight.SemiBold,
+                    Text(shownWord, fontFamily = WordFont, fontSize = when { shownWord.length > 6 -> 28.sp; shownWord.length >= 3 -> 32.sp; else -> 40.sp }, fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.alignByBaseline())
-                    if (shownWord != word) {
-                        Text(word, fontFamily = WordFont, style = MaterialTheme.typography.titleMedium,
+                    if (shownWord != sourceWord) {
+                        Text(sourceWord, fontFamily = WordFont, style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.alignByBaseline())
                     }
                     // A form of another word: hablo → hablar.
-                    if (zh == null && !cardWord.equals(word, ignoreCase = true)) {
+                    if (zh == null && !cardWord.equals(sourceWord, ignoreCase = true)) {
                         Text("→ $cardWord", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.alignByBaseline())
                     }
@@ -2365,7 +2387,7 @@ internal fun KnownToggle(known: Boolean, onKnown: (Boolean) -> Unit, modifier: M
             val selected = known == value
             Box(
                 Modifier.fillMaxHeight().background(if (selected) scheme.primary else Color.Transparent)
-                    .clickable { onKnown(value) }.padding(horizontal = 12.dp),
+                    .selectable(selected = selected, role = Role.RadioButton, onClick = { onKnown(value) }).padding(horizontal = 12.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(

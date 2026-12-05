@@ -24,7 +24,10 @@ class EnEngine(val dictionary: EnDictionary, override val loadMs: Long = 0, priv
     private fun convert(a: EnAnalysis, possessive: Boolean = false, canonical: EnAnalysis? = null): LexAnalysis {
         val e = a.entry
         val entry = LexEntry(canonical?.entry?.word ?: e.word, posNames[e.pos] ?: e.pos, e.russian.sortedBy { if (LOW_PRIORITY.containsMatchIn(it)) 1 else 0 }, e.english, rank = canonical?.entry?.rank ?: e.rank,
-            key = (canonical?.entry?.word ?: e.word) + "/" + e.pos, pronunciation = (canonical?.entry ?: e).pronunciations.map { it.ipa }.distinct().take(2).joinToString(" · "),
+            key = (canonical?.entry?.word ?: e.word) + "/" + e.pos,
+            pronunciation = (canonical?.entry ?: e).pronunciations.map { it.ipa.trim() }
+                .distinctBy { it.removeSurrounding("[", "]").removeSurrounding("/").trim() }
+                .take(2).joinToString(" · "),
             source = e.russianSource)
         val description = buildList {
             if (possessive) add("притяжательная форма")
@@ -212,10 +215,11 @@ class EnEngine(val dictionary: EnDictionary, override val loadMs: Long = 0, priv
             val range = separated?.first ?: phraseStarting(out, text, i)
             if (range != null) {
                 val key = separated?.second ?: phraseKey(out, text, range.first, range.last)!!
-                out[i] = out[i].copy(pinyin = key, contextMeaning = null, defined = true)
+                val lemma = choices(key).firstOrNull()?.entry?.lemma ?: key
+                out[i] = out[i].copy(pinyin = key, contextMeaning = null, defined = true, phraseLemma = lemma)
                 // The object remains an ordinary, independently tappable word.
                 for (j in i + 1..range.last) if (out[j].kind == TokenKind.HAN && (separated == null || j == range.last))
-                    out[j] = out[j].copy(pinyin = IN_PHRASE, contextMeaning = null)
+                    out[j] = out[j].copy(pinyin = IN_PHRASE, contextMeaning = null, phraseLemma = lemma)
                 i = range.last + 1
             } else i++
         }

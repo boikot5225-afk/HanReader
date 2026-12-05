@@ -21,6 +21,21 @@ class EnBookContextAuditTest {
         return p.tokens[i] to engine.cardAnalyses(p.tokens,text,i,i).first().entry
     }
     private fun primary(text:String,word:String)=engine.senses(card(text,word).second).first()
+
+    @Test fun aKnownCompoundDoesNotHideTheProfessionInAnotherOccurrence() {
+        val text = "I had just come out of a three-chair barber shop where a relief barber might be working."
+        val tokens = engine.chapter(listOf(text), TextOptions())(text).tokens
+        val matcher = com.hanreader.app.reader.KnownMatcher(setOf("barbershop", "relief"), engine)
+        val barbers = tokens.filter { it.text == "barber" }
+        assertEquals("barbershop", barbers.first().phraseLemma)
+        assertTrue(matcher.isDirectlyKnown(barbers.first()))
+        assertTrue(matcher.isDirectlyKnown(tokens.single { it.text == "shop" }))
+        assertFalse(matcher.isDirectlyKnown(barbers.last()))
+        val relief = tokens.single { it.text == "relief" }
+        assertTrue(matcher.isDirectlyKnown(relief))
+        assertTrue(com.hanreader.app.reader.KnownMatcher(setOf("barber shop"), engine).isDirectlyKnown(barbers.first()))
+        assertEquals("[rɪˈliːf]", card(text, "relief").second.pronunciation)
+    }
     @Test fun ordinaryNounsNeverBecomeLowercaseSurnames() {
         assertFalse(engine.dictionary.analyses("arms").any { it.entry.word=="Arms" })
         assertFalse(engine.dictionary.analyses("heard").any { it.entry.word=="Heard" })

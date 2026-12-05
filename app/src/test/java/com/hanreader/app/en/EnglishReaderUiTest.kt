@@ -11,7 +11,7 @@ import com.hanreader.app.*
 import com.hanreader.app.lang.Languages
 import com.hanreader.app.lang.TextOptions
 import com.hanreader.app.reader.*
-import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -36,16 +36,21 @@ class EnglishReaderUiTest {
     @Before fun setup() { Languages.current = Languages.ENGLISH; speaker = Speaker(app); Doubts.clear(app) }
     @After fun cleanup() { speaker.close(); Languages.current = before }
 
-    private fun show(text: String, word: String) {
-        val engine = EnEngineTest.engine
+    private fun show(text: String, word: String, engine: EnEngine = EnEngineTest.engine) {
         val p = engine.chapter(listOf(text), TextOptions())(text)
         val i = p.tokens.indexOfFirst { it.text == word }
         assertTrue(i >= 0)
+        val marks = HashMap<String, MutableStateFlow<KnownWord?>>()
         compose.setContent {
             LexiconTheme {
                 var selection by remember { mutableStateOf(Selection(0, i, i)) }
                 WordSheet(selection, ReaderBlock.Text(text, false, p.tokens), engine, emptySet(), emptySet(),
-                    { false }, { flowOf(null) }, speaker, onKnown = { word, known -> if (known) marked = word }, onClearKnown = {},
+                    { false }, { marks.getOrPut(it) { MutableStateFlow(null) } }, speaker,
+                    onKnown = { key, known ->
+                        if (known) marked = key
+                        marks.getValue(key).value = KnownWord(key, if (known) "manual" else ReaderViewModel.UNKNOWN,
+                            language = Languages.ENGLISH.tag)
+                    }, onClearKnown = {},
                     highlight = null, onHighlight = { _, _, _ -> }, onNote = { _, _ -> }, onRemoveHighlight = {},
                     onChange = { selection = it }, onDismiss = {},
                     onSave = { word, reading, translation, sentence, done ->
@@ -96,6 +101,15 @@ class EnglishReaderUiTest {
         compose.runOnIdle { assertEquals("look up", marked) }
         compose.onNodeWithText("Сохранить в карточки").performScrollTo().performClick()
         compose.runOnIdle { assertEquals("look up", saved?.get(0)) }
+    }
+
+    @Test fun barberShopDisplaysAndTogglesTheSameDictionaryEntry() {
+        show("I had just come out of a three-chair barber shop where a relief barber might be working.",
+            "barber", EnBookContextAuditTest.engine)
+        compose.onNodeWithText("barber shop").assertExists()
+        compose.onNodeWithText("Знаю").performClick().assertIsSelected()
+        compose.runOnIdle { assertEquals("barbershop", marked) }
+        compose.onNodeWithText("Не знаю").performClick().assertIsSelected()
     }
 
     @Test fun englishAppearanceHasNoSpanishRegionControls() {

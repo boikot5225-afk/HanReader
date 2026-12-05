@@ -1,6 +1,7 @@
 package com.hanreader.app.reader
 
 import android.app.Application
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.*
@@ -11,10 +12,12 @@ import com.hanreader.app.*
 import com.hanreader.app.epub.TxtBook
 import com.hanreader.app.lang.Languages
 import com.hanreader.app.zh.TokenKind
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.*
 import org.junit.Assert.*
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -27,6 +30,34 @@ class GlossStabilityTest {
     private val previous = Languages.current
     @Before fun setup() { Languages.current = Languages.SPANISH }
     @After fun cleanup() { compose.activity.viewModelStore.clear(); Languages.current = previous }
+
+    @Test fun recomputingKnownWordsKeepsOtherHintsVisibleUntilTheNewResult() {
+        val original = mapOf("barber" to "парикмахер", "relief" to "подменный")
+        val refreshed = mapOf("barber" to "парикмахер")
+        val finish = CompletableDeferred<Map<String, String>>()
+        var update by mutableStateOf(false)
+        val scope = Any()
+        var rendered = emptyMap<String, String>()
+        var pending = false
+        compose.setContent {
+            val hints = chapterWork(scope, emptyMap<String, String>(), update) {
+                if (update) finish.await() else original
+            }
+            SideEffect { rendered = hints; pending = update }
+        }
+        fun await(condition: () -> Boolean) {
+            compose.waitUntil(20_000) {
+                shadowOf(Looper.getMainLooper()).idle()
+                condition()
+            }
+        }
+        await { rendered == original }
+        compose.runOnUiThread { update = true }
+        await { pending }
+        assertEquals(original, rendered)
+        finish.complete(refreshed)
+        await { rendered == refreshed }
+    }
 
     private fun block(): ReaderBlock.Text {
         val text = (1..10).joinToString(" ") { "La noche era tranquila y las luces de la ciudad brillaban en la ventana." }

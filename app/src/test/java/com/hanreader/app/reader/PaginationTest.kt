@@ -42,6 +42,28 @@ import java.io.File
 class PaginationTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
+    @Test fun openingParenthesisStaysWithTheYearInAHeading() {
+        val tokens = plainWikiText("LOVELY (1940)").tokens
+        val opener = tokens.indexOfFirst { it.text == "(" }
+        val year = tokens.indexOfFirst { it.text == "1940" }
+        assertTrue(opener >= 0 && year > opener)
+        var checked = false
+        compose.setContent {
+            val theme = ReaderTheme.CLASSIC.spec
+            val metrics = rememberRubyMetrics(rememberTextMeasurer(cacheSize = 0), Appearance(), theme, theme.defaultHanFont.family)
+            LaunchedEffect(Unit) {
+                val width = metrics.han("LOVELY", true).size.width + metrics.emWidth * 0.3f +
+                    metrics.han("(", true).size.width + 1f
+                val result = layout(tokens, width, metrics, true, false, null, 0f, 4f, false, false)
+                val byToken = result.items.associateBy { it.token }
+                assertEquals(1, result.lineOf(byToken.getValue(opener)))
+                assertEquals(1, result.lineOf(byToken.getValue(year)))
+                checked = true
+            }
+        }
+        compose.waitUntil(20_000) { checked }
+    }
+
     @Test
     fun quotationGeometryAndCompactSpacingAgreeWithPagination() {
         val style = com.hanreader.app.epub.EpubTextStyle(inset = true, indent = false, alignment = "right")
