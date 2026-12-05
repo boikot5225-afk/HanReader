@@ -3,7 +3,7 @@
 Needs OPENROUTER_API_KEY. Synthesizes short speech with gTTS, sends it as base64 JSON, prints a summary
 and stores the raw responses in probe_out/. Run by .github/workflows/transcribe-probe.yml.
 """
-import base64, json, os, sys, time, urllib.request, urllib.error
+import base64, json, os, subprocess, sys, time, urllib.request, urllib.error
 from gtts import gTTS
 
 MODEL = os.environ.get("MODEL", "microsoft/mai-transcribe-2.5")
@@ -29,9 +29,16 @@ for lang, text in SAMPLES.items():
     path = f"probe_out/{lang}.mp3"
     gTTS(text, lang=lang).save(path)
     audio = base64.b64encode(open(path, "rb").read()).decode()
-    for variant, extra in [("verbose", {"response_format": "verbose_json", "timestamp_granularities": ["word", "segment"]}),
-                           ("verbose+lang", {"response_format": "verbose_json", "timestamp_granularities": ["word", "segment"], "language": lang})]:
-        status, res, secs = call({"model": MODEL, "input_audio": {"data": audio, "format": "mp3"}, **extra})
+    # What the app sends: mono 16 kHz AAC-LC 48 kbit/s in ADTS frames (MediaAudio.encodeAac).
+    aac = f"probe_out/{lang}.aac"
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", path, "-ac", "1", "-ar", "16000", "-c:a", "aac",
+                    "-profile:a", "aac_low", "-b:a", "48k", "-f", "adts", aac], check=True)
+    aac_audio = base64.b64encode(open(aac, "rb").read()).decode()
+    verbose = {"response_format": "verbose_json", "timestamp_granularities": ["word", "segment"]}
+    for variant, data, fmt, extra in [("verbose", audio, "mp3", verbose),
+                                      ("verbose+lang", audio, "mp3", {**verbose, "language": lang}),
+                                      ("aac16k+lang", aac_audio, "aac", {**verbose, "language": lang})]:
+        status, res, secs = call({"model": MODEL, "input_audio": {"data": data, "format": fmt}, **extra})
         json.dump(res, open(f"probe_out/{lang}-{variant}.json", "w"), ensure_ascii=False, indent=1)
         print(f"== {lang} {variant}: HTTP {status}, {secs:.1f}s")
         if status != 200:

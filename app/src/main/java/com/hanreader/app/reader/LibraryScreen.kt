@@ -132,6 +132,7 @@ fun LibraryScreen(vm: ReaderViewModel, padding: PaddingValues, onOpen: (Long) ->
         item { ActivityPanel(vm, onReadingStats) }
         item { androidx.compose.material3.TextButton(onClick = { showWikipedia = true }) { Text("Википедия · читать и сохранять статьи") } }
         if (onGenerate != null) item { TextButton(onClick = onGenerate) { Text("Создать текст") } }
+        item { com.hanreader.app.media.MediaImportSection(vm, onOpen) }
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Overline("Моя библиотека", Modifier.weight(1f))

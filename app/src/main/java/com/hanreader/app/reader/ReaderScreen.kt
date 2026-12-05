@@ -107,6 +107,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.unit.toSize
@@ -227,6 +228,8 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     // Reading aloud: one sentence at a time, the page follows the voice.
     val readAloud = remember(context, language) { ReadAloud(context, language = language) }
     DisposableEffect(readAloud) { onDispose { readAloud.close() } }
+    val playback = remember(book.entity.id) { com.hanreader.app.media.MediaPlayback(context) }
+    DisposableEffect(playback) { onDispose { playback.release() } }
     readAloud.title = book.entity.title
     // A card over the text pauses the voice; closing it goes on reading.
     val speechCovered = selection != null || bookNote != null || wikiTarget != null || showKnowledge || showPrepare || summaryOpen != null
@@ -239,7 +242,16 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
             resumeAfterSheet = false
         }
     }
-    ImmersiveEffects(hideBars = !chrome && !sheetOpen, keepOn = appearance.keepScreenOn || readAloud.playing, brightness = appearance.brightness)
+    var resumeMediaAfterSheet by remember { mutableStateOf(false) }
+    LaunchedEffect(speechCovered) {
+        if (speechCovered) {
+            if (playback.playing) { playback.pause(); resumeMediaAfterSheet = true }
+        } else {
+            if (resumeMediaAfterSheet && !playback.playing) playback.play()
+            resumeMediaAfterSheet = false
+        }
+    }
+    ImmersiveEffects(hideBars = !chrome && !sheetOpen, keepOn = appearance.keepScreenOn || readAloud.playing || playback.playing, brightness = appearance.brightness)
 
     val spec = LocalThemeSpec.current
     val scheme = MaterialTheme.colorScheme
@@ -252,6 +264,42 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     val chapterScope = remember(book.epub, chapter, engine) { Any() }
     val glossScope = remember(chapterScope, appearance.gloss) { Any() }
     var scrollToSpeech by remember { mutableStateOf<(suspend (Int, Int) -> Unit)?>(null) }
+
+    // ---- a transcript of a recording: its player above the text ----
+    var mediaBook by remember(book.entity.id) { mutableStateOf<com.hanreader.app.media.MediaBook?>(null) }
+    LaunchedEffect(book.entity.id) { mediaBook = vm.mediaBook(book.entity) }
+    val timeline = remember(mediaBook) { mediaBook?.let { com.hanreader.app.media.MediaTimeline(it) } }
+    // Paragraph k of the transcript's chapter is the k-th text paragraph on screen.
+    val mediaBlocks = remember(chapter, timeline) {
+        if (timeline == null || chapter == null) emptyList()
+        else chapter.blocks.indices.filter { (chapter.blocks[it] as? ReaderBlock.Text)?.let { b -> !b.heading && b.text.isNotBlank() } == true }
+    }
+    LaunchedEffect(timeline) {
+        val tl = timeline ?: return@LaunchedEffect
+        // Start where the reader stopped reading.
+        val start = book.entity.let { e ->
+            val para = mediaBlocks.indexOf(e.blockIndex).coerceAtLeast(0)
+            tl.sentenceFor(e.chapterIndex, para, e.charOffset).coerceAtLeast(0)
+        }
+        playback.load(tl, android.net.Uri.parse(tl.book.uri), start)
+    }
+    LaunchedEffect(playback.playing) {
+        while (playback.playing) { playback.tick(); kotlinx.coroutines.delay(40) }
+        playback.tick()
+    }
+    // (block, characters, a single word) heard now in this chapter.
+    val mediaSpoken: Triple<Int, IntRange, Boolean>? = run {
+        val cue = timeline?.sentences?.getOrNull(playback.sentence) ?: return@run null
+        if (cue.chapter != chapter?.index) return@run null
+        val block = mediaBlocks.getOrNull(cue.paragraph) ?: return@run null
+        val w = playback.word
+        Triple(block, if (w != null) w.start until w.end else cue.span.start until cue.span.end, w != null)
+    }
+    val mediaScope = rememberCoroutineScope()
+    val relinkMedia = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) mediaScope.launch { vm.relinkMedia(book.entity, uri)?.let { mediaBook = it } }
+    }
     val matcher = remember(known, engine) { KnownMatcher(known, engine) }
     // Words of this chapter treated as known (marked, learned or transparent compounds of them).
     val knownHere = chapterWork(chapterScope, emptySet<String>(), matcher) { chapter?.let { matcher.knownIn(it) } ?: emptySet() }
@@ -571,8 +619,8 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
             },
             spoken = readAloud.audible?.takeIf { it.chapter == chapter?.index && it.block == i }?.let { speech ->
                 tokensOf(block, readAloud.word ?: (speech.start until speech.end))
-            },
-            spokenWord = readAloud.word != null
+            } ?: mediaSpoken?.takeIf { it.first == i && !readAloud.active }?.let { tokensOf(block, it.second) },
+            spokenWord = if (readAloud.active) readAloud.word != null else mediaSpoken?.third == true
         )
     }
 
@@ -601,6 +649,14 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     LaunchedEffect(readAloud.audible, readAloud.confirmedOffset, readAloud.playing, scrollToSpeech) {
         if (readAloud.playing) followSpeech(readAloud.audible)
     }
+    // The text follows the recording, into the next chapter too.
+    LaunchedEffect(playback.sentence, playback.playing, scrollToSpeech) {
+        if (!playback.playing) return@LaunchedEffect
+        val cue = timeline?.sentences?.getOrNull(playback.sentence) ?: return@LaunchedEffect
+        val c = chapter ?: return@LaunchedEffect
+        if (cue.chapter != c.index) vm.goToChapter(cue.chapter, block = cue.paragraph, char = cue.span.start)
+        else mediaBlocks.getOrNull(cue.paragraph)?.let { scrollToSpeech?.invoke(it, cue.span.start) }
+    }
     val pauseSpeechForNavigation = { if (readAloud.playing) readAloud.pause() }
 
     /** Jump to a paragraph, remembering where the reader was. */
@@ -614,6 +670,15 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     val chapterBookmarks = bookmarks.filter { it.chapterIndex == chapter?.index }
     val pageBookmark = chapterBookmarks.firstOrNull { it.blockIndex in progress.firstBlock..progress.lastBlock }
 
+    // The player panel takes the top of the screen; the text starts below it.
+    var mediaPanelHeight by remember { mutableStateOf(0.dp) }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val textBars = if (timeline == null) bars else PaddingValues(
+        start = bars.calculateLeftPadding(androidx.compose.ui.unit.LayoutDirection.Ltr),
+        top = bars.calculateTopPadding() + mediaPanelHeight,
+        end = bars.calculateRightPadding(androidx.compose.ui.unit.LayoutDirection.Ltr),
+        bottom = bars.calculateBottomPadding()
+    )
     Box(Modifier.fillMaxSize().background(scheme.background).onGloballyPositioned { encounterViewport.viewport = it.boundsInWindow() }) {
         when {
             book.error != null || chapter == null || book.loading && loadingState?.keepContent != true -> {
@@ -638,7 +703,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
                     }
                 },
                 paragraph = paragraph,
-                bars = bars,
+                bars = textBars,
                 speed = speed,
                 keysEnabled = appearance.volumeKeys && !sheetOpen,
                 onTapCenter = { chrome = !chrome },
@@ -660,7 +725,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
                 appearance = appearance,
                 emPx = metrics.emWidth.toFloat(),
                 paragraph = paragraph,
-                bars = bars,
+                bars = textBars,
                 speed = speed,
                 banner = {
                     if (engine != null && coverage != null && coverage.total > 0) {
@@ -690,6 +755,19 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
                 encounterViewport = encounterViewport,
                 playerVisible = readAloud.active && !chrome,
                 onManualNavigation = pauseSpeechForNavigation
+            )
+        }
+
+        if (timeline != null) {
+            val screenHeight = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp
+            com.hanreader.app.media.MediaPanel(
+                playback = playback,
+                video = timeline.book.video,
+                maxVideoHeight = screenHeight * 0.35f,
+                onRelink = { relinkMedia.launch(arrayOf("audio/*", "video/*")) },
+                onUserSeek = { chrome = false },
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = bars.calculateTopPadding())
+                    .onSizeChanged { size -> with(density) { size.height.toDp() }.let { if (it != mediaPanelHeight) mediaPanelHeight = it } }
             )
         }
 
@@ -1069,8 +1147,15 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
             onChange = { selection = it },
             onDismiss = { selection = null },
             onReadFromHere = {
-                resumeAfterSheet = false
-                readAloud.startSentence(chapter, sel.block, block.tokens[sel.first].start)
+                val tl = timeline
+                if (tl != null && !readAloud.active) {
+                    resumeMediaAfterSheet = false
+                    val para = mediaBlocks.indexOf(sel.block)
+                    if (para >= 0) playback.playSentence(tl.sentenceFor(chapter.index, para, block.tokens[sel.first].start))
+                } else {
+                    resumeAfterSheet = false
+                    readAloud.startSentence(chapter, sel.block, block.tokens[sel.first].start)
+                }
                 selection = null
             },
             recommendation = if (eng is ZhEngine) {

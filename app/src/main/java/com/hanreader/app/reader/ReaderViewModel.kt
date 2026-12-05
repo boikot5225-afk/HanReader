@@ -426,6 +426,79 @@ class ReaderViewModel @JvmOverloads constructor(app: Application,
         }
     }
 
+    // ---- Audio and video: recognised by MAI-Transcribe into a book that plays along ----
+
+    private val _mediaImport = MutableStateFlow<com.hanreader.app.media.MediaImportState>(com.hanreader.app.media.MediaImportState.Idle)
+    internal val mediaImport = _mediaImport.asStateFlow()
+    private var mediaJob: kotlinx.coroutines.Job? = null
+
+    internal fun mediaName(uri: Uri): String? = runCatching {
+        getApplication<Application>().contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+    }.getOrNull()?.substringBeforeLast('.')
+
+    internal fun importMedia(uri: Uri, title: String) {
+        if (mediaJob?.isActive == true) return
+        val app = getApplication<Application>()
+        val language = com.hanreader.app.lang.Languages.current
+        _mediaImport.value = com.hanreader.app.media.MediaImportState.Working("Готовлю запись…", null)
+        mediaJob = viewModelScope.launch {
+            _mediaImport.value = try {
+                // The player opens the same file later, after restarts: keep the permission to read it.
+                runCatching { app.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+                val key = withContext(Dispatchers.IO) { com.hanreader.app.media.OpenRouterTranscriber.vault(app).read() }
+                    ?: throw AiFailure("Сначала сохрани ключ OpenRouter.")
+                var shown = -1
+                val result = withContext(Dispatchers.Default) {
+                    com.hanreader.app.media.MediaImporter(app).run(uri, title, language.tag, language.sentenceEnd, key) { w ->
+                        val percent = w.progress?.let { (it * 100).toInt() } ?: -1
+                        if (percent != shown || (_mediaImport.value as? com.hanreader.app.media.MediaImportState.Working)?.stage != w.stage) {
+                            shown = percent
+                            _mediaImport.value = w
+                        }
+                    }
+                }
+                val id = withContext(Dispatchers.IO + NonCancellable) {
+                    val stamp = System.currentTimeMillis()
+                    val temp = File(booksDir, "import-$stamp.tmp")
+                    result.book.write(temp)
+                    importFile(temp, stamp, title, com.hanreader.app.media.MediaBook.newFileName())
+                }
+                com.hanreader.app.media.MediaImportState.Done(id, (result.book.durationMs / 60_000).toInt(), result.costUsd)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                com.hanreader.app.media.MediaImportState.Idle
+            } catch (e: AiFailure) {
+                com.hanreader.app.media.MediaImportState.Failed(e.userMessage)
+            } catch (e: EpubException) {
+                com.hanreader.app.media.MediaImportState.Failed(e.message ?: "Не удалось сохранить текст записи.")
+            } catch (_: Exception) {
+                com.hanreader.app.media.MediaImportState.Failed("Не удалось распознать запись.")
+            }
+        }
+    }
+
+    internal fun cancelMediaImport() { mediaJob?.cancel() }
+
+    internal fun clearMediaImport() {
+        if (mediaJob?.isActive != true) _mediaImport.value = com.hanreader.app.media.MediaImportState.Idle
+    }
+
+    /** The timings of an opened transcript; null for any other book. */
+    internal suspend fun mediaBook(entity: BookEntity): com.hanreader.app.media.MediaBook? =
+        if (!com.hanreader.app.media.MediaBook.isMedia(entity.fileName)) null
+        else withContext(Dispatchers.IO) { runCatching { com.hanreader.app.media.MediaBook.read(File(booksDir, entity.fileName)) }.getOrNull() }
+
+    /** Points a transcript at the recording again (moved or restored on another phone). */
+    internal suspend fun relinkMedia(entity: BookEntity, uri: Uri): com.hanreader.app.media.MediaBook? = withContext(Dispatchers.IO) {
+        runCatching {
+            getApplication<Application>().contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        runCatching {
+            val file = File(booksDir, entity.fileName)
+            com.hanreader.app.media.MediaBook.read(file).copy(uri = uri.toString()).also { it.write(file) }
+        }.getOrNull()
+    }
+
     private val generatedBooks = Mutex()
     private val _textGeneration = MutableStateFlow<TextGeneration>(TextGeneration.Idle)
     internal val textGeneration = _textGeneration.asStateFlow()
