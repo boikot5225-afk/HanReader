@@ -73,6 +73,11 @@ object Sentences {
         if (tail.isEmpty()) return sentence
         return sentence.copy(start = sentence.end - tail.length, text = tail)
     }
+
+    internal fun untilPosition(sentence: Spoken, char: Int): Spoken {
+        if (char !in (sentence.start + 1) until sentence.end) return sentence
+        return sentence.copy(end = char, text = sentence.text.substring(0, char - sentence.start))
+    }
 }
 
 internal enum class SpeechMode(val title: String) {
@@ -111,7 +116,8 @@ class ReadAloud internal constructor(
     private val media = ReadAloudMedia(context, this)
 
     /** Recorded sentences: the one playing and the next ones, by utterance id. */
-    private class Clip(val index: Int, val speech: Spoken, val id: String, val file: File, val rate: Float) {
+    private class Clip(val index: Int, val speech: Spoken, val id: String, val file: File, val rate: Float,
+                       val words: List<IntRange>) {
         var sampleRate = 0
         val markers = ArrayList<SpeechMarker>()
         var usableMarkers = true
@@ -128,7 +134,7 @@ class ReadAloud internal constructor(
         private set
     var playing by mutableStateOf(false)
         private set
-    /** The sentence being read. */
+    /** The part of the current sentence sent to the voice. */
     var current by mutableStateOf<Spoken?>(null)
         private set
     /** A sentence does not become visible until Android starts playing it. */
@@ -185,6 +191,8 @@ class ReadAloud internal constructor(
 
     /** Called when the chapter's last sentence is done: load the next chapter and call [start] again. */
     var onChapterEnd: (() -> Unit)? = null
+    /** First source offset on the following page, if it starts in the same paragraph. */
+    internal var nextSpeechPageStart: ((Spoken) -> Int?)? = null
 
     private var sentences: List<Spoken> = emptyList()
     private var index = 0
@@ -201,6 +209,7 @@ class ReadAloud internal constructor(
     private var lastMarker: SpeechMarker? = null
     private var hasUsableFrames = true
     private val waitingMarkers = ArrayDeque<SpeechMarker>()
+    private var directWords: List<IntRange> = emptyList()
 
     val chapterIndex: Int? get() = sentences.firstOrNull()?.chapter
 
@@ -518,8 +527,12 @@ class ReadAloud internal constructor(
             canTrackAudio = false
         }
         currentClip = null
+        // With direct TTS, a page transition must work even if the voice sends no word callbacks.
+        val part = nextSpeechPageStart?.invoke(s)?.let { Sentences.untilPosition(s, it) } ?: s
+        current = part
+        directWords = speechWords(part, tokensFor(part))
         generation++
-        if (engine.speak(s.text, TextToSpeech.QUEUE_FLUSH, null, utteranceId) == TextToSpeech.ERROR) {
+        if (engine.speak(part.text, TextToSpeech.QUEUE_FLUSH, null, utteranceId) == TextToSpeech.ERROR) {
             message = "Ошибка озвучки"
             pause()
         }
@@ -540,7 +553,7 @@ class ReadAloud internal constructor(
         val engine = tts ?: return null
         engine.setSpeechRate(rate)
         val file = runCatching { File.createTempFile("amauta-speech-", ".wav", cacheDir) }.getOrNull() ?: return null
-        val clip = Clip(at, speech, "rec-${++clipSerial}-$at", file, rate)
+        val clip = Clip(at, speech, "rec-${++clipSerial}-$at", file, rate, speechWords(speech, tokensFor(speech)))
         clips[clip.id] = clip
         if (engine.synthesizeToFile(speech.text, null, file, clip.id) == TextToSpeech.SUCCESS) return clip
         clips.remove(clip.id)
@@ -688,6 +701,7 @@ class ReadAloud internal constructor(
         sampleRate = 0
         lastMarker = null
         hasUsableFrames = true
+        directWords = emptyList()
     }
 
     private fun scheduleMarkers() {
@@ -745,6 +759,13 @@ class ReadAloud internal constructor(
                 }
                 if (!playing || !isCurrent(utteranceId)) return@post
                 main.removeCallbacksAndMessages(audioCallbacks)
+                val end = current?.end
+                val sentence = sentences.getOrNull(index)
+                if (end != null && sentence != null && end < sentence.end) {
+                    offset = end
+                    speakCurrent()
+                    return@post
+                }
                 finishPass()
             }
         }
@@ -771,6 +792,7 @@ class ReadAloud internal constructor(
                     if (start < 0 || start >= end || end > s.text.length || frame < 0 || !clip.usableMarkers) return@post
                     val prior = clip.markers.lastOrNull()
                     val range = (s.start + start) until (s.start + end)
+                    if (!isWordMarker(range, clip.words)) return@post
                     if (prior != null && frame <= prior.frame) {
                         if (frame == prior.frame && range.first != prior.range.first) clip.usableMarkers = false
                         return@post
@@ -782,6 +804,7 @@ class ReadAloud internal constructor(
                 if (!playing || !isCurrent(utteranceId) || start < 0 || start >= end || end > s.text.length ||
                     frame < 0 || !hasUsableFrames || waitingMarkers.size >= 128) return@post
                 val marker = SpeechMarker(frame, (s.start + start) until (s.start + end))
+                if (!isWordMarker(marker.range, directWords)) return@post
                 val prior = lastMarker
                 if (prior != null && frame <= prior.frame) {
                     if (frame == prior.frame && marker.range.first != prior.range.first) {

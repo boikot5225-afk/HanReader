@@ -596,10 +596,9 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
         speech ?: return
         if (speech.chapter != chapter?.index) return
         val char = readAloud.confirmedOffset ?: speech.start
-        if (appearance.mode == ReadingMode.PAGES) blockJump?.invoke(speech.block, char)
-        else scrollToSpeech?.invoke(speech.block, char)
+        scrollToSpeech?.invoke(speech.block, char)
     }
-    LaunchedEffect(readAloud.audible, readAloud.confirmedOffset, readAloud.playing, blockJump, scrollToSpeech) {
+    LaunchedEffect(readAloud.audible, readAloud.confirmedOffset, readAloud.playing, scrollToSpeech) {
         if (readAloud.playing) followSpeech(readAloud.audible)
     }
     val pauseSpeechForNavigation = { if (readAloud.playing) readAloud.pause() }
@@ -647,6 +646,8 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
                 onProgress = { progress = it },
                 registerJump = { jumpToPage = it },
                 registerBlockJump = { blockJump = it },
+                registerSpeechScroll = { scrollToSpeech = it },
+                registerNextSpeechPageStart = { readAloud.nextSpeechPageStart = it },
                 bookmarkedBlocks = chapterBookmarks.map { it.blockIndex }.toSet(),
                 onCancelLoading = { vm.closeBook(); onClose() }, onSaveLoadingReport = saveLoadingReport,
                 hideRunningHeader = readAloud.active && !chrome,
@@ -1282,7 +1283,9 @@ internal fun PagedChapter(
     imageAspect: (suspend (String) -> Float?)? = null,
     imageContent: (@Composable (String) -> Unit)? = null,
     hideRunningHeader: Boolean = false,
-    onManualNavigation: (() -> Unit)? = null
+    onManualNavigation: (() -> Unit)? = null,
+    registerSpeechScroll: ((suspend (Int, Int) -> Unit)?) -> Unit = {},
+    registerNextSpeechPageStart: (((Spoken) -> Int?)?) -> Unit = {}
 ) {
     val density = LocalDensity.current
     val saveReport = onSaveLoadingReport ?: rememberReaderReportSaver()
@@ -1380,7 +1383,19 @@ internal fun PagedChapter(
                     val target = lead + Paginator.pageFor(list, block, char)
                     if (pager.currentPage != target) scope.launch { pager.scrollToPage(target) }
                 }
-                onDispose { registerJump(null); registerBlockJump(null) }
+                registerSpeechScroll { block, char ->
+                    val target = lead + Paginator.pageFor(list, block, char)
+                    if (pager.currentPage != target) pager.scrollToPage(target)
+                }
+                registerNextSpeechPageStart { speech ->
+                    if (speech.chapter == chapter.index) Paginator.nextSpeechPageStart(list, speech) else null
+                }
+                onDispose {
+                    registerJump(null)
+                    registerBlockJump(null)
+                    registerSpeechScroll(null)
+                    registerNextSpeechPageStart(null)
+                }
             }
             DisposableEffect(keysEnabled) {
                 val owner = Any()

@@ -163,4 +163,10 @@ object Paginator {
         }
         return best
     }
+
+    internal fun nextSpeechPageStart(pages: List<Page>, speech: Spoken): Int? {
+        val page = pageFor(pages, speech.block, speech.start)
+        val next = pages.getOrNull(page + 1) ?: return null
+        return next.firstChar.takeIf { next.firstBlock == speech.block && it > speech.start && it < speech.end }
+    }
 }

@@ -1,6 +1,7 @@
 package com.hanreader.app.reader
 
 import android.app.Application
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.*
@@ -15,6 +16,7 @@ import org.junit.*
 import org.junit.Assert.*
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -99,6 +101,35 @@ class EqualChapterPaginationTest {
         compose.runOnIdle { ReaderKeys.turns.tryEmit(1) }
         compose.waitUntil(20_000) { articlePage == 1 }
         assertEquals("A suspended book consumed the article's volume key", 0, parentPage)
+        source.close()
+    }
+
+    @Test fun speechCanFollowASentenceAcrossTheActualPageBreak() {
+        Languages.current = Languages.CHINESE
+        val text = "他听见门外响起脚步声，".repeat(70) + "后来门开了。"
+        val source = TxtBook(text.toByteArray(), "Fixture")
+        val chapter = ChapterBuilder.build(source, 0, ZhEngine(com.hanreader.app.zh.ZhSegmenterTest.dict, 0))
+        val sentence = Sentences.of(chapter).single()
+        val entity = BookEntity(id = 8, title = "Fixture", author = "", fileName = "fixture.txt", chapterCount = 1)
+        var page = -1
+        var nextBreak: ((Spoken) -> Int?)? = null
+        var speechOffset by mutableStateOf<Int?>(null)
+        compose.setContent { LexiconTheme {
+            val appearance = Appearance(mode = ReadingMode.PAGES)
+            val theme = LocalThemeSpec.current
+            val metrics = rememberRubyMetrics(rememberTextMeasurer(cacheSize = 0), appearance, theme, WordFont)
+            var follow by remember { mutableStateOf<(suspend (Int, Int) -> Unit)?>(null) }
+            LaunchedEffect(follow, speechOffset) { speechOffset?.let { follow?.invoke(sentence.block, it) } }
+            PagedChapter(null, OpenBook(entity, source, chapter, false), chapter, metrics, rubyColors(appearance, theme), appearance,
+                showPinyin = false, hidePinyinFor = null, showBanner = false, glossFor = null,
+                banner = {}, paragraph = { _, _, _ -> }, bars = PaddingValues(), speed = 200f,
+                keysEnabled = false, onTapCenter = {}, onAnyTap = { false }, onProgress = { page = it.position },
+                registerJump = {}, registerBlockJump = {}, bookmarkedBlocks = emptySet(),
+                registerSpeechScroll = { follow = it }, registerNextSpeechPageStart = { nextBreak = it })
+        } }
+        compose.waitUntil(20_000) { shadowOf(Looper.getMainLooper()).idle(); page == 0 }
+        compose.runOnUiThread { speechOffset = checkNotNull(nextBreak?.invoke(sentence)) }
+        compose.waitUntil(20_000) { shadowOf(Looper.getMainLooper()).idle(); page == 1 }
         source.close()
     }
 

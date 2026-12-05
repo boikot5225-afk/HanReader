@@ -256,6 +256,44 @@ class ReadAloudTest {
 
     @Test
     @Config(shadows = [ManualTtsShadow::class])
+    fun directVoiceWithWholeSentenceMarkersContinuesOntoTheNextPageBeforeFinishingTheSentence() {
+        val (reader, tts) = newManualReader()
+        val sentence = Sentences.of(chapter)[1]
+        val cut = sentence.start + 6
+        val pages = listOf(
+            Page(listOf(PageItem.Lines(sentence.block, 0..0, false)), sentence.block, 6, sentence.start),
+            Page(listOf(PageItem.Lines(sentence.block, 1..1, false)), sentence.block, 4, cut)
+        )
+        reader.nextSpeechPageStart = { Paginator.nextSpeechPageStart(pages, it) }
+        reader.changePractice(mode = SpeechMode.SINGLE)
+        reader.start(chapter, sentence.block, sentence.start)
+        assertEquals(sentence.text.take(6), tts.lastSpokenText)
+        val firstPartId = reader.utteranceId
+        val callback = tts.utteranceProgressListener
+        val looper = shadowOf(Looper.getMainLooper())
+        callback.onStart(firstPartId)
+        callback.onRangeStart(firstPartId, 0, 6, 0)
+        looper.idle()
+        assertTrue(reader.estimatedTracking)
+        val first = reader.word!!.first
+        looper.idleFor(Duration.ofMillis(850))
+        assertTrue(reader.word!!.first > first)
+
+        finishCurrent(reader, tts)
+        assertTrue(reader.playing)
+        assertFalse(reader.sentenceFinished)
+        assertEquals(sentence.text.drop(6), tts.lastSpokenText)
+        callback.onStart(reader.utteranceId)
+        looper.idle()
+        assertEquals(1, Paginator.pageFor(pages, reader.audible!!.block, reader.confirmedOffset!!))
+        finishCurrent(reader, tts)
+        assertTrue(reader.sentenceFinished)
+        assertFalse(reader.playing)
+        reader.close()
+    }
+
+    @Test
+    @Config(shadows = [ManualTtsShadow::class])
     fun singleSentenceStopsAfterIt() {
         val (reader, tts) = newManualReader()
         val list = Sentences.of(chapter)
@@ -429,6 +467,22 @@ class ReadAloudTest {
         assertNull(timeline.wordAt(49))
         assertEquals(10..11, timeline.wordAt(799))
         assertEquals(12..13, timeline.wordAt(800))
+    }
+
+    @Test
+    fun recordingThatOnlyReportsBroadRangesOrOmitsTheLastWordStillTracksTheEnd() {
+        val tokens = listOf("银行", "门口", "天气", "晴朗").mapIndexed { i, text ->
+            RToken(text, "", com.hanreader.app.zh.TokenKind.HAN, i * 2, i * 2 + 2, true)
+        }
+        val speech = Spoken(0, 0, 0, 9, "银行门口天气晴朗。")
+        val broadRanges = listOf(SpeechMarker(0, 0..3), SpeechMarker(1_000, 4..7))
+        val missingEnd = listOf(SpeechMarker(0, 0..1), SpeechMarker(500, 2..3), SpeechMarker(1_000, 4..5))
+        for (markers in listOf(broadRanges, missingEnd)) {
+            val timeline = SpeechTimeline.create(speech, tokens, 1_000, markers, 2_000)
+            assertTrue(timeline.estimated)
+            assertEquals(0..1, timeline.wordAt(0))
+            assertEquals(6..7, timeline.wordAt(1_900))
+        }
     }
 
     @Test

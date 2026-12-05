@@ -4,6 +4,20 @@ import com.hanreader.app.zh.TokenKind
 
 internal data class SpeechMarker(val frame: Int, val range: IntRange)
 
+/** A callback covering several words cannot locate the voice within that range. */
+internal fun isWordMarker(range: IntRange, words: List<IntRange>): Boolean {
+    val first = words.binarySearchBy(range.first) { it.last }.let { if (it < 0) -it - 1 else it }
+    val word = words.getOrNull(first) ?: return false
+    return word.first <= range.last && (words.getOrNull(first + 1)?.first ?: Int.MAX_VALUE) > range.last
+}
+
+internal fun speechWords(speech: Spoken, tokens: List<RToken>): List<IntRange> = tokens.mapNotNull { token ->
+    if (token.kind != TokenKind.HAN && (token.kind != TokenKind.OTHER || token.text.none(Char::isDigit))) return@mapNotNull null
+    val start = maxOf(speech.start, token.start)
+    val end = minOf(speech.end, token.end)
+    if (start < end) start until end else null
+}
+
 internal class SpeechTimeline private constructor(private val cues: List<Pair<Int, IntRange>>, val estimated: Boolean) {
     fun wordAt(positionMs: Int): IntRange? {
         val i = cues.binarySearchBy(positionMs) { it.first }
@@ -13,16 +27,17 @@ internal class SpeechTimeline private constructor(private val cues: List<Pair<In
     companion object {
         fun create(speech: Spoken, tokens: List<RToken>, sampleRate: Int, markers: List<SpeechMarker>,
             durationMs: Int, estimatedUnitMs: Float = 0f, pauses: AudioPauses? = null): SpeechTimeline {
-            val words = tokens.filter { it.kind == TokenKind.HAN && it.start < speech.end && it.end > speech.start }
+            val words = speechWords(speech, tokens)
             val timed = if (sampleRate > 0 && durationMs > 0) markers.mapNotNull { marker ->
                 val ms = marker.frame * 1_000L / sampleRate
-                if (ms in 0 until durationMs.toLong()) ms.toInt() to marker.range else null
+                if (ms in 0 until durationMs.toLong() && isWordMarker(marker.range, words)) ms.toInt() to marker.range else null
             }.distinctBy { it.first } else emptyList()
-            val covered = words.count { token ->
-                timed.any { (_, span) -> span.first < token.end && span.last >= token.start }
+            fun covers(word: IntRange): Boolean = timed.any { (_, span) ->
+                span.first <= word.last && span.last >= word.first
             }
-            // A single broad range or a few isolated markers cannot track an entire fragment.
-            if (timed.isNotEmpty() && (words.size <= 1 || timed.size > 1 && covered * 4 >= words.size * 3))
+            // A pronunciation estimate is safer than freezing before the unreported end of a sentence.
+            if (timed.isNotEmpty() && covers(words.first()) && covers(words.last()) &&
+                words.count(::covers) * 4 >= words.size * 3)
                 return SpeechTimeline(timed, false)
             if (words.isEmpty() || durationMs <= 0 && estimatedUnitMs <= 0f)
                 return SpeechTimeline(emptyList(), true)
@@ -31,9 +46,9 @@ internal class SpeechTimeline private constructor(private val cues: List<Pair<In
 
             var offset = speech.start
             var elapsed = 0.0
-            val weights = words.map { token ->
-                val start = maxOf(token.start, speech.start)
-                val end = minOf(token.end, speech.end)
+            val weights = words.map { word ->
+                val start = word.first
+                val end = word.last + 1
                 elapsed += pauseWeight(speech.text, offset - speech.start, start - speech.start)
                 val at = elapsed
                 val letters = (start until end).count { speech.text[it - speech.start].isLetterOrDigit() }
@@ -50,11 +65,10 @@ internal class SpeechTimeline private constructor(private val cues: List<Pair<In
          * Without word markers: the recording's silences mark the commas and full stops, so each phrase
          * gets its own stretch of audio and the error of the estimate stays inside one phrase.
          */
-        private fun aligned(speech: Spoken, words: List<RToken>, pauses: AudioPauses, durationMs: Int): SpeechTimeline? {
+        private fun aligned(speech: Spoken, spans: List<IntRange>, pauses: AudioPauses, durationMs: Int): SpeechTimeline? {
             val from = pauses.speechStartMs.coerceIn(0, durationMs)
             val to = pauses.speechEndMs.coerceIn(from, durationMs)
             if (to - from < 50) return null
-            val spans = words.map { maxOf(it.start, speech.start) until minOf(it.end, speech.end) }
             val letters = spans.map { span -> span.count { speech.text[it - speech.start].isLetterOrDigit() }.coerceAtLeast(1) }
             // Word i begins a new phrase when punctuation stands between it and the previous word.
             val breaks = (1 until spans.size).filter { i ->
