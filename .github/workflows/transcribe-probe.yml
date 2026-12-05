@@ -1,0 +1,27 @@
+name: Probe MAI-Transcribe (OpenRouter)
+# Checks what OpenRouter's speech-to-text returns for MAI-Transcribe 2.5 (timestamps by segment and word).
+# Needs the repository secret OPENROUTER_API_KEY; costs a fraction of a cent.
+on:
+  push:
+    branches: [media]
+    paths: ['tools/probe_transcribe.py', '.github/workflows/transcribe-probe.yml']
+  workflow_dispatch:
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Probe
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        run: |
+          if [ -z "$OPENROUTER_API_KEY" ]; then echo "::warning::OPENROUTER_API_KEY is not set"; exit 0; fi
+          pip install -q gTTS
+          python3 tools/probe_transcribe.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: transcribe-probe
+          path: probe_out/
+          if-no-files-found: ignore
