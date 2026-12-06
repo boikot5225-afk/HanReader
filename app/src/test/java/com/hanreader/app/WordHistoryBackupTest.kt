@@ -8,13 +8,13 @@ import java.io.ByteArrayOutputStream
 import java.nio.file.Files
 
 class WordHistoryBackupTest {
-    private val fragment = ReadingFragment("a".repeat(64), "book:1", 1, "Книга", "Глава", 0, 0, 0, "Hablo y hablamos.")
+    private val fragment = ReadingFragment("a".repeat(64), "book:1", 1, "Книга", "Глава", 0, 0, 0, "我们看书，他们也看书。")
     private fun word(f: ReadingFragment, start: Int, end: Int) = WordEncounter(
-        WordHistory.wordId(f.id, start, end, "hablar"), f.id, "es-ES", "hablar",
+        WordHistory.wordId(f.id, start, end, "看书"), f.id, "zh-CN", "看书",
         f.text.substring(start, end), start, end, 123, 4)
-    private val wiki = fragment.copy(id = "b".repeat(64), sourceKey = "wiki:es:42", bookId = null, title = "Статья")
+    private val wiki = fragment.copy(id = "b".repeat(64), sourceKey = "wiki:zh:42", bookId = null, title = "Статья")
     private val history = WordHistoryBackup(listOf(fragment, wiki),
-        listOf(word(fragment, 0, 5).copy(firstWithoutHint = 456L), word(wiki, 8, 16)), false)
+        listOf(word(fragment, 2, 4).copy(firstWithoutHint = 456L), word(wiki, 8, 10)), false)
     private val library = LibraryBackup(listOf(BookEntity(1, "Книга", "", "book.txt", 1)), emptyList(), emptyList(), emptyList())
     private fun backup() = Backup(100, emptyList(), emptyList(), emptyList(), library = library, wordHistory = history)
 

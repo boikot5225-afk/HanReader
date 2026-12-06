@@ -14,7 +14,7 @@ class AboutTest {
         }
         // Every bundled data set has a credit.
         val credited = CREDITS.map { it.file }.toSet()
-        listOf("CC-CEDICT_NOTICE.txt", "RU_WIKTIONARY_NOTICE.txt", "RU_AI_NOTICE.txt", "OPENCC_NOTICE.txt", "FONTS_NOTICE.txt", "en/NOTICE.txt")
+        listOf("CC-CEDICT_NOTICE.txt", "RU_WIKTIONARY_NOTICE.txt", "RU_AI_NOTICE.txt", "OPENCC_NOTICE.txt", "FONTS_NOTICE.txt", "MAKEMEAHANZI_NOTICE.txt")
             .forEach { assertTrue(it, it in credited) }
     }
 }
