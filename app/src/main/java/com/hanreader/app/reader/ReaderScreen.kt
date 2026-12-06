@@ -153,11 +153,11 @@ private fun <T> readerWork(initial: T, vararg keys: Any?, keepPrevious: Boolean 
     return result
 }
 
-/** Keep the published hints while a new result for the same chapter is being computed. */
-@Composable
 /** Paragraphs past the screen checked in advance by the automatic DeepSeek check. */
 private const val AI_AHEAD = 2
 
+/** Keep the published hints while a new result for the same chapter is being computed. */
+@Composable
 internal fun <T> chapterWork(scope: Any, initial: T, vararg keys: Any?, work: suspend () -> T): T =
     key(scope) { readerWork(initial, *keys, keepPrevious = true, work = work) }
 
