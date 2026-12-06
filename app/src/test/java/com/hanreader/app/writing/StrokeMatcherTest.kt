@@ -169,6 +169,20 @@ class StrokeMatcherTest {
     }
 
     @Test
+    fun acceptsADrawableTraceForAModelShorterThanATouchGesture() {
+        val model = listOf(StrokePoint(.232f, .189f), StrokePoint(.229f, .190f))
+        val swipe = listOf(StrokePoint(.244f, .185f), StrokePoint(.217f, .194f))
+        assertEquals(
+            StrokeIssue.Correct,
+            StrokeMatcher.evaluate(swipe, 0, listOf(model), listOf(0), listOf(0), tracing = true).issue,
+        )
+        assertEquals(
+            StrokeIssue.TooShort,
+            StrokeMatcher.evaluate(model, 0, listOf(model), listOf(0), listOf(0), tracing = true).issue,
+        )
+    }
+
+    @Test
     fun returnsFinitePenaltyForRejectedNormalStroke() {
         val evaluation = StrokeMatcher.evaluate(
             vertical,

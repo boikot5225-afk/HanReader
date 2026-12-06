@@ -53,9 +53,10 @@ class WritingPadUiTest {
     @Test fun recognizesCurvesRecordedDuringWritingReview() {
         ZipFile(File("src/main/assets/hanzi/hanzi-strokes.zip")).use { archive ->
             val attempts = listOf(
-                Triple('股', 4, listOf(281 to 440, 290 to 474, 294 to 508, 280 to 542, 244 to 588)),
-                Triple('牌', 0, listOf(136 to 433, 158 to 470, 170 to 510, 170 to 534, 167 to 556,
-                    161 to 581, 151 to 611, 107 to 667, 91 to 691)),
+                Triple('股', 4, listOf(280 to 444, 278 to 442, 285 to 452, 292 to 473, 292 to 509,
+                    281 to 542, 241 to 587)),
+                Triple('牌', 0, listOf(152 to 449, 148 to 448, 144 to 463, 149 to 499, 150 to 552,
+                    136 to 606, 111 to 644, 91 to 681)),
             )
             for ((character, index, input) in attempts) {
                 val medians = archive.mediansFor(character)

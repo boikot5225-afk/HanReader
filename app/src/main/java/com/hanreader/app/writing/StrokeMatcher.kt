@@ -221,7 +221,10 @@ object StrokeMatcher {
         val pathDistance = orderedPathDistance(userPath, modelPath)
         val traceTolerance = if (tracing) (diagonal * 0.26f).coerceIn(0.026f, 0.085f)
             else (diagonal * 0.12f).coerceIn(0.016f, 0.052f)
-        val followsModelPath = directionMatches && lengthRatio in 0.57f..1.7f && pathDistance <= traceTolerance
+        // Some model dots are shorter than the minimum detectable touch gesture.
+        val longestTrace = max(expectedLength * 1.7f, MIN_INPUT_LENGTH * 3f)
+        val followsModelPath = directionMatches && lengthRatio >= 0.57f &&
+            userLength <= longestTrace && pathDistance <= traceTolerance
 
         val shapeDistance = if (tracing || followsModelPath) 0f
             else orderedPathDistance(normalizedPath(userPath), normalizedPath(modelPath))
