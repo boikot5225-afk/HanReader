@@ -32,7 +32,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -47,13 +46,18 @@ object MediaTranscription {
     private val _state = MutableStateFlow<MediaImportState>(MediaImportState.Idle)
     val state: StateFlow<MediaImportState> = _state.asStateFlow()
 
-    @Volatile private var work: Job? = null
-    /** Set by «Отменить»: the stopped job is deleted instead of kept for «Продолжить». */
-    @Volatile private var discard = false
-    /** Why the system stopped the job, shown instead of the generic message. */
-    @Volatile private var stopReason: String? = null
+    /** One start of the job; its flags belong to it, so a late end of an old run changes nothing. */
+    private class Run(val job: Job) {
+        /** Set by «Отменить»: the stopped job is deleted instead of kept for «Продолжить». */
+        @Volatile var discard = false
+        /** Why the system stopped the job, shown instead of the generic message. */
+        @Volatile var stopReason: String? = null
+    }
 
-    val running: Boolean get() = work?.isActive == true
+    @Volatile private var run: Run? = null
+
+    /** Busy until the run has really ended (a cancelled one still cleans up). */
+    val running: Boolean get() = run?.job?.isCompleted == false
 
     fun job(context: Context) = MediaJob(File(context.applicationContext.noBackupFilesDir, "media-job"))
 
@@ -92,10 +96,11 @@ object MediaTranscription {
 
     /** «Отменить» / «Удалить»: stops and forgets the job and its recognised pieces. */
     fun cancel(context: Context) {
-        val w = work
-        if (w?.isActive == true) {
-            discard = true
-            w.cancel()
+        val r = run
+        if (r != null && !r.job.isCompleted) {
+            r.discard = true
+            r.job.cancel()
+            _state.value = MediaImportState.Working("Останавливаю…", null, (_state.value as? MediaImportState.Working)?.title.orEmpty())
         } else {
             job(context).delete()
             _state.value = MediaImportState.Idle
@@ -109,15 +114,24 @@ object MediaTranscription {
 
     /** The system ends the service: keep the pieces, say why, wait for «Продолжить». */
     internal fun interrupt(context: Context, reason: String) {
-        stopReason = reason
+        val r = run ?: return
+        if (r.job.isCompleted || r.discard) return
+        r.stopReason = reason
         job(context).markFailed(reason)
-        work?.cancel()
+        r.job.cancel()
+        _state.value = MediaImportState.Failed(reason, job(context).exists, (_state.value as? MediaImportState.Working)?.title.orEmpty())
     }
 
-    internal fun report(context: Context, message: String) {
+    /**
+     * The service could not run the job (Android refused a background start, the job is unreadable):
+     * no endless «Распознаю…». The job stays on disk unmarked, so the next opening of the app goes on.
+     */
+    internal fun notStarted(context: Context, message: String) {
+        if (running) return
         val j = job(context)
-        j.markFailed(message)
-        _state.value = MediaImportState.Failed(message, j.exists, j.spec()?.title.orEmpty())
+        val spec = j.spec()
+        if (spec == null) { j.delete(); _state.value = MediaImportState.Idle; return }
+        _state.value = MediaImportState.Failed(j.failure() ?: message, true, spec.title)
     }
 
     /** Starts the saved job in [scope] unless it is running already; false: nothing to run. */
@@ -128,8 +142,6 @@ object MediaTranscription {
         val spec = j.spec()
         // A job stopped by an error goes on only after «Продолжить» (which clears the error).
         if (spec == null || j.failure() != null) return false
-        discard = false
-        stopReason = null
         var shown = -1
         val report: (MediaImportState.Working) -> Unit = { w ->
             val percent = w.progress?.let { (it * 100).toInt() } ?: -1
@@ -138,12 +150,13 @@ object MediaTranscription {
                 _state.value = w.copy(title = spec.title)
             }
         }
-        work = scope.launch {
+        lateinit var self: Run
+        val job = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             val result = try {
                 perform(app, j, spec, report)
             } catch (e: CancellationException) {
-                if (discard) { j.delete(); MediaImportState.Idle }
-                else MediaImportState.Failed(stopReason ?: "Распознавание прервано. Готовые части сохранены.", j.layout() != null, spec.title)
+                if (self.discard) { j.delete(); MediaImportState.Idle }
+                else MediaImportState.Failed(self.stopReason ?: "Распознавание прервано. Готовые части сохранены.", j.exists, spec.title)
             } catch (e: AiFailure) {
                 ended(j, e.userMessage, spec.title)
             } catch (e: com.hanreader.app.epub.EpubException) {
@@ -151,9 +164,14 @@ object MediaTranscription {
             } catch (e: Exception) {
                 ended(j, "Не удалось распознать запись.", spec.title)
             }
-            _state.value = result
-            onFinish(result)
+            if (run === self) {
+                _state.value = result
+                onFinish(result)
+            }
         }
+        self = Run(job)
+        run = self
+        job.start()
         return true
     }
 
@@ -234,10 +252,12 @@ class MediaTranscribeService : Service() {
         } catch (e: Exception) {
             // Restarted by the system while the app is in the background, where Android 12+ forbids
             // a foreground start: the job stays on disk and goes on when the app is opened.
+            MediaTranscription.notStarted(this, "Распознавание прервано. Готовые части сохранены.")
             stopSelf()
             return START_NOT_STICKY
         }
         if (!MediaTranscription.launch(this, scope) { finish(it) }) {
+            MediaTranscription.notStarted(this, "Не удалось продолжить распознавание.")
             finish(null)
             return START_NOT_STICKY
         }
@@ -245,7 +265,7 @@ class MediaTranscribeService : Service() {
         if (!watching) {
             watching = true
             scope.launch {
-                MediaTranscription.state.conflate().collect { s ->
+                MediaTranscription.state.collect { s ->
                     if (s is MediaImportState.Working && MediaTranscription.running) {
                         runCatching { getSystemService(NotificationManager::class.java)?.notify(PROGRESS_ID, progressNotification(s)) }
                         delay(1_000)
@@ -260,6 +280,8 @@ class MediaTranscribeService : Service() {
     override fun onTimeout(startId: Int, fgsType: Int) {
         // Android 15 limits data transfers in the background to six hours a day.
         MediaTranscription.interrupt(this, "Android остановил долгую фоновую работу. Готовые части сохранены — нажми «Продолжить».")
+        // Android wants the service out of the foreground within seconds, not when the work has wound down.
+        finish(null)
     }
 
     override fun onDestroy() {
@@ -342,7 +364,7 @@ class MediaTranscribeService : Service() {
             try {
                 context.startForegroundService(Intent(context, MediaTranscribeService::class.java))
             } catch (e: Exception) {
-                MediaTranscription.report(context, "Android не дал запустить распознавание в фоне. Открой приложение и нажми «Продолжить».")
+                MediaTranscription.notStarted(context, "Android не дал запустить распознавание в фоне. Нажми «Продолжить».")
             }
         }
 

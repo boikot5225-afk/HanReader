@@ -3,12 +3,14 @@ package com.hanreader.app.media
 import android.content.Context
 import com.hanreader.app.ai.AiFailure
 import com.hanreader.app.ai.AiKeyVault
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.suspendCancellableCoroutine
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URL
+import java.util.concurrent.Executors
 import javax.net.ssl.HttpsURLConnection
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 /** Text of one piece of audio with its words placed in time (seconds from the start of the piece). */
 data class Recognized(val text: String, val words: List<TimedWord>, val seconds: Double?, val cost: Double?)
@@ -19,11 +21,23 @@ class TransientFailure(message: String) : AiFailure(message)
 /** Speech to text through OpenRouter: Microsoft MAI-Transcribe. Its own key, apart from DeepSeek's. */
 class OpenRouterTranscriber(private val endpoint: String = ENDPOINT) {
 
+    /** Cancelling drops the connection at once (a blocked socket read ignores thread interrupts). */
     suspend fun transcribe(key: String, audio: ByteArray, format: String, language: String?): Recognized =
-        runInterruptible(Dispatchers.IO) { request(key, audio, format, language) }
+        suspendCancellableCoroutine { cont ->
+            val connection = URL(endpoint).openConnection() as HttpsURLConnection
+            cont.invokeOnCancellation { runCatching { connection.disconnect() } }
+            executor.execute {
+                if (!cont.isActive) return@execute
+                try {
+                    val r = request(connection, key, audio, format, language)
+                    if (cont.isActive) cont.resume(r)
+                } catch (e: Throwable) {
+                    if (cont.isActive) cont.resumeWithException(e)
+                }
+            }
+        }
 
-    private fun request(key: String, audio: ByteArray, format: String, language: String?): Recognized {
-        val connection = URL(endpoint).openConnection() as HttpsURLConnection
+    private fun request(connection: HttpsURLConnection, key: String, audio: ByteArray, format: String, language: String?): Recognized {
         try {
             connection.requestMethod = "POST"
             connection.instanceFollowRedirects = false
@@ -73,6 +87,8 @@ class OpenRouterTranscriber(private val endpoint: String = ENDPOINT) {
     } catch (_: Exception) { null }
 
     companion object {
+        private val executor = Executors.newCachedThreadPool { r -> Thread(r, "transcribe-network").apply { isDaemon = true } }
+
         /** The human part of an OpenRouter error body, shortened for a dialog. */
         fun reasonOf(raw: String): String {
             val error = runCatching { JSONObject(raw).optJSONObject("error") }.getOrNull()

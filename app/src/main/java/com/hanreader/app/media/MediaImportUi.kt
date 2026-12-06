@@ -83,6 +83,7 @@ fun MediaImportSection(vm: ReaderViewModel, onOpen: (Long) -> Unit) {
             Text(s.message, color = MaterialTheme.colorScheme.error)
             Text("Уже распознанные части сохранены: «Продолжить» отправит только оставшиеся.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            ReplaceKey()
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 TextButton(onClick = { askCancel = true }) { Text("Удалить") }
                 TextButton(onClick = { MediaTranscription.resume(context) }) { Text("Продолжить") }
@@ -107,6 +108,30 @@ fun MediaImportSection(vm: ReaderViewModel, onOpen: (Long) -> Unit) {
         confirmButton = { TextButton(onClick = { askCancel = false; MediaTranscription.cancel(context) }) { Text("Остановить") } },
         dismissButton = { TextButton(onClick = { askCancel = false }) { Text("Не останавливать") } }
     )
+}
+
+/** A new OpenRouter key for a stopped job (a wrong key, an exhausted one), without losing its pieces. */
+@Composable
+private fun ReplaceKey() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var open by remember { mutableStateOf(false) }
+    var secret by remember { mutableStateOf("") }
+    var message by remember { mutableStateOf<String?>(null) }
+    if (!open) TextButton(onClick = { open = true; message = null }) { Text("Сменить ключ OpenRouter") }
+    else {
+        OutlinedTextField(secret, { secret = it }, label = { Text("Новый API-ключ OpenRouter") }, singleLine = true,
+            visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+        TextButton(enabled = secret.isNotBlank(), onClick = {
+            val value = secret.trim(); secret = ""
+            scope.launch {
+                val saved = runCatching { withContext(Dispatchers.IO) { OpenRouterTranscriber.vault(context).save(value) } }.isSuccess
+                message = if (saved) "Ключ заменён. Нажми «Продолжить»." else "Ключ не подошёл по формату."
+                if (saved) open = false
+            }
+        }) { Text("Сохранить ключ") }
+    }
+    message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
 }
 
 @Composable
