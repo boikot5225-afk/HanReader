@@ -98,15 +98,18 @@ class ReadAloud internal constructor(
     context: Context,
     private val trackAudio: Boolean = true,
     private val language: LanguageInfo = Languages.current
-) : TextToSpeech.OnInitListener {
+) {
+    private val app = context.applicationContext
     private val prefs = context.applicationContext.getSharedPreferences("read_aloud_${language.tag}", Context.MODE_PRIVATE)
     // The previous global values are a starting point for each language. Writes only affect its own file.
     private val legacyPrefs = context.applicationContext.getSharedPreferences("read_aloud", Context.MODE_PRIVATE)
     private val legacyMode = legacyPrefs.getString("mode", null)
     private val main = Handler(Looper.getMainLooper())
-    private var tts: TextToSpeech? = TextToSpeech(context.applicationContext, this)
+    private var engineGeneration = 0
+    private var tts: TextToSpeech? = openEngine()
     private var ready = false
     private var pendingSpeak = false
+    private var reconnectOnResume = false
     private val cacheDir = context.applicationContext.cacheDir
     private val audioCallbacks = Any()
     private val speechTimeout = Any()
@@ -206,6 +209,7 @@ class ReadAloud internal constructor(
     // Callbacks of a directly spoken utterance that was replaced (pause, skip) are ignored.
     private var generation = 0
     private var retriedDirectSpeech = false
+    private var recoveryChunkLimit: Int? = null
     private val markerCallbacks = Any()
     private var startedAt: Long? = null
     private var sampleRate = 0
@@ -216,13 +220,22 @@ class ReadAloud internal constructor(
 
     val chapterIndex: Int? get() = sentences.firstOrNull()?.chapter
 
-    override fun onInit(status: Int) {
-        main.post {
-            if (tts == null) return@post
-            ready = status == TextToSpeech.SUCCESS
-            if (!ready) { message = "Озвучка Android недоступна"; stop(); return@post }
-            tts?.setOnUtteranceProgressListener(listener)
-            if (pendingSpeak) { pendingSpeak = false; speakCurrent() }
+    private fun openEngine(): TextToSpeech {
+        val connection = ++engineGeneration
+        return TextToSpeech(app) { status ->
+            main.post {
+                if (tts == null || connection != engineGeneration) return@post
+                ready = status == TextToSpeech.SUCCESS
+                if (!ready) {
+                    if (active) pause()
+                    reconnectOnResume = true
+                    message = "Не удалось подключиться к озвучке Android. Нажми ▶, чтобы повторить."
+                    return@post
+                }
+                reconnectOnResume = false
+                tts?.setOnUtteranceProgressListener(listener)
+                if (pendingSpeak) { pendingSpeak = false; speakCurrent() }
+            }
         }
     }
 
@@ -272,7 +285,7 @@ class ReadAloud internal constructor(
     }
 
     fun resume() {
-        if (!active) return
+        if (!active || playing) return
         message = ""
         if (!takeFocus()) return
         playing = true
@@ -412,6 +425,7 @@ class ReadAloud internal constructor(
         practicePause = false
         sentenceFinished = false
         completedPasses = 0
+        recoveryChunkLimit = null
     }
 
     private fun advanceTo(next: Int) {
@@ -419,7 +433,10 @@ class ReadAloud internal constructor(
         practicePause = false
         sentenceFinished = false
         pendingIndex = null
-        if (next != index) completedPasses = 0
+        if (next != index) {
+            completedPasses = 0
+            recoveryChunkLimit = null
+        }
         index = next
         offset = null
         speakCurrent()
@@ -511,6 +528,12 @@ class ReadAloud internal constructor(
         }
         current = s
         publish()
+        if (reconnectOnResume) {
+            reconnectOnResume = false
+            ready = false
+            tts?.shutdown()
+            tts = openEngine()
+        }
         val engine = tts ?: return
         if (!ready) {
             pendingSpeak = true
@@ -541,20 +564,28 @@ class ReadAloud internal constructor(
         currentClip = null
         // With direct TTS, a page transition must work even if the voice sends no word callbacks.
         val pagePart = nextSpeechPageStart?.invoke(s)?.let { Sentences.untilPosition(s, it) } ?: s
-        val part = if (pagePart.text.length <= maxInput) pagePart else {
+        val chunkLimit = recoveryChunkLimit ?: maxInput
+        val part = if (pagePart.text.length <= chunkLimit) pagePart else {
             val text = pagePart.text
-            // An unpunctuated paragraph can be longer than one Android TTS request.
-            val space = (maxInput downTo maxInput / 2).firstOrNull { text[it].isWhitespace() }
-            val end = space ?: if (text[maxInput - 1].isHighSurrogate()) maxInput - 1 else maxInput
+            val lower = chunkLimit / 2
+            val clause = (chunkLimit downTo lower).firstOrNull { text[it].isWhitespace() || text[it - 1] in "，、：:—" }
+            val wordEnd = if (recoveryChunkLimit == null) null else tokensFor(pagePart).lastOrNull {
+                it.kind == TokenKind.HAN && it.end in (pagePart.start + lower)..(pagePart.start + chunkLimit)
+            }?.end?.minus(pagePart.start)
+            val end = clause ?: wordEnd ?: if (text[chunkLimit - 1].isHighSurrogate()) chunkLimit - 1 else chunkLimit
             Sentences.untilPosition(pagePart, pagePart.start + end)
         }
         current = part
+        if (part.text.codePoints().noneMatch { Character.isLetterOrDigit(it) }) {
+            finishDirectPart(part.end)
+            return
+        }
         directWords = speechWords(part, tokensFor(part))
         generation++
         val id = utteranceId
         if (engine.speak(part.text, TextToSpeech.QUEUE_FLUSH, null, id) == TextToSpeech.ERROR) {
-            message = "Ошибка озвучки"
-            pause()
+            if (language == Languages.CHINESE) retryUnresponsiveSpeech(id)
+            else { message = "Ошибка озвучки"; pause() }
         } else {
             watchSpeech(SPEECH_START_TIMEOUT_MS) { retryUnresponsiveSpeech(id) }
         }
@@ -572,13 +603,25 @@ class ReadAloud internal constructor(
             return
         }
         offset = restartOffset()
+        if (language == Languages.CHINESE) {
+            val remaining = current?.let { it.end - (offset ?: it.start) } ?: 0
+            recoveryChunkLimit = (remaining / 2).coerceIn(4, 18)
+        }
         tts?.stop()
         speakCurrent(retrying = true)
     }
 
     private fun pauseUnresponsiveSpeech() {
-        message = "Озвучка не отвечает. Нажми ▶, чтобы продолжить."
+        reconnectOnResume = language == Languages.CHINESE
+        message = "Озвучка не отвечает. ▶ — повторить, ⏭ — следующее предложение."
         pause()
+    }
+
+    private fun finishDirectPart(end: Int) {
+        if (sentences.getOrNull(index)?.end?.let { end < it } == true) {
+            offset = end
+            speakCurrent()
+        } else finishPass()
     }
 
     private fun setVoice(engine: TextToSpeech): Boolean {
@@ -840,14 +883,7 @@ class ReadAloud internal constructor(
                 }
                 main.removeCallbacksAndMessages(audioCallbacks)
                 main.removeCallbacksAndMessages(speechTimeout)
-                val end = current?.end
-                val sentence = sentences.getOrNull(index)
-                if (end != null && sentence != null && end < sentence.end) {
-                    offset = end
-                    speakCurrent()
-                    return@post
-                }
-                finishPass()
+                current?.end?.let(::finishDirectPart)
             }
         }
 
@@ -860,7 +896,8 @@ class ReadAloud internal constructor(
                     return@post
                 }
                 if (!playing || !isCurrent(utteranceId)) return@post
-                message = "Ошибка озвучки"; pause()
+                if (language == Languages.CHINESE) retryUnresponsiveSpeech(utteranceId)
+                else { message = "Ошибка озвучки"; pause() }
             }
         }
 

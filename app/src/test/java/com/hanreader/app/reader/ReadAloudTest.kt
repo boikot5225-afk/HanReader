@@ -282,14 +282,17 @@ class ReadAloudTest {
 
     @Test
     @Config(shadows = [ManualTtsShadow::class])
-    fun missingStartRetriesOnceThenPausesWithoutSkippingTheSentence() {
+    fun missingStartRetriesShorterThenReopensEngineOnPlay() {
         val (reader, tts) = newManualReader()
         val looper = shadowOf(Looper.getMainLooper())
         val sentence = Sentences.of(chapter)[1]
         reader.start(chapter, sentence.block, sentence.start)
         val stale = reader.utteranceId
         looper.idleFor(Duration.ofSeconds(13))
-        assertEquals(listOf(sentence.text, sentence.text), tts.spokenTextList)
+        val shortened = tts.lastSpokenText
+        assertTrue(shortened.length < sentence.text.length)
+        assertTrue(sentence.text.startsWith(shortened))
+        assertEquals(listOf(sentence.text, shortened), tts.spokenTextList)
         tts.utteranceProgressListener.onDone(stale)
         looper.idleFor(Duration.ofSeconds(13))
         assertEquals(1, reader.position)
@@ -298,7 +301,17 @@ class ReadAloudTest {
         assertTrue(reader.message.contains("не отвечает"))
 
         reader.resume()
-        assertEquals(sentence.text, tts.lastSpokenText)
+        val reopened = shadowOf(ShadowTextToSpeech.getLastTextToSpeechInstance())
+        assertTrue(reopened !== tts)
+        tts.onInitListener.onInit(TextToSpeech.SUCCESS)
+        looper.idle()
+        assertTrue(reopened.spokenTextList.isEmpty())
+        reopened.onInitListener.onInit(TextToSpeech.SUCCESS)
+        looper.idle()
+        assertEquals(shortened, reopened.lastSpokenText)
+        repeat(sentence.text.length) { if (reader.position == 1) finishCurrent(reader, reopened) }
+        assertEquals(sentence.text.filter(Char::isLetterOrDigit),
+            reopened.spokenTextList.dropLast(1).joinToString("").filter(Char::isLetterOrDigit))
         reader.close()
     }
 
@@ -317,9 +330,13 @@ class ReadAloudTest {
         looper.idle()
         assertEquals(sentence.start + 2, reader.confirmedOffset)
         looper.idleFor(Duration.ofSeconds(22))
-        assertEquals(listOf(sentence.text, sentence.text.drop(2)), tts.spokenTextList)
+        val remaining = sentence.text.drop(2)
+        val shortened = tts.lastSpokenText
+        assertTrue(shortened.length < remaining.length && remaining.startsWith(shortened))
 
-        finishCurrent(reader, tts)
+        repeat(remaining.length) { if (reader.position == 1) finishCurrent(reader, tts) }
+        assertEquals(remaining.filter(Char::isLetterOrDigit),
+            tts.spokenTextList.drop(1).dropLast(1).joinToString("").filter(Char::isLetterOrDigit))
         assertEquals(list[2].text, tts.lastSpokenText)
         reader.close()
     }
@@ -343,6 +360,38 @@ class ReadAloudTest {
         looper.idle()
         assertTrue(reader.playing)
         assertEquals(sentence.text, tts.lastSpokenText)
+        reader.close()
+    }
+
+    @Test
+    @Config(shadows = [ManualTtsShadow::class])
+    fun chineseSynthesisErrorCanFinishTheSentenceInPieces() {
+        val (reader, tts) = newManualReader()
+        val looper = shadowOf(Looper.getMainLooper())
+        val list = Sentences.of(chapter)
+        val sentence = list[1]
+        reader.start(chapter, sentence.block, sentence.start)
+        tts.utteranceProgressListener.onError(reader.utteranceId, TextToSpeech.ERROR_SYNTHESIS)
+        looper.idle()
+        assertTrue(tts.lastSpokenText.length < sentence.text.length)
+        repeat(sentence.text.length) { if (reader.position == 1) finishCurrent(reader, tts) }
+        assertEquals(list[2].text, tts.lastSpokenText)
+        assertEquals(sentence.text.filter(Char::isLetterOrDigit),
+            tts.spokenTextList.drop(1).dropLast(1).joinToString("").filter(Char::isLetterOrDigit))
+        reader.close()
+    }
+
+    @Test
+    @Config(shadows = [ManualTtsShadow::class])
+    fun pageBreakBeforeChinesePunctuationDoesNotAskTheEngineToReadPunctuationAlone() {
+        val (reader, tts) = newManualReader()
+        val list = Sentences.of(chapter)
+        val sentence = list[1]
+        reader.nextSpeechPageStart = { (sentence.end - 1).takeIf { end -> end in (it.start + 1) until it.end } }
+        reader.start(chapter, sentence.block, sentence.start)
+        assertEquals(sentence.text.dropLast(1), tts.lastSpokenText)
+        finishCurrent(reader, tts)
+        assertEquals(list[2].text, tts.lastSpokenText)
         reader.close()
     }
 
