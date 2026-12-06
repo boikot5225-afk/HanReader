@@ -32,11 +32,8 @@ data class StrokeEvaluation(
 }
 
 /**
- * Stroke recognition tuned to the same interaction rules as Skritter's writing canvas.
- *
- * The user's squig is simplified into corners, then compared by initial angle,
- * center position, corner count and relative length. A correct squig is not kept:
- * the UI replaces it with the canonical filled stroke and eases that stroke into place.
+ * Match the ordered path of the pen. Near the model, allow small changes to the
+ * curve. For writing from memory, also compare shape after translation and scaling.
  */
 object StrokeMatcher {
     private const val MAX_ANGLE_DEGREES = 60f
@@ -47,7 +44,8 @@ object StrokeMatcher {
     private const val LINE_MAX_LENGTH_RATIO = MAX_LENGTH_RATIO * 2f
     private const val MIN_INPUT_LENGTH = 0.012f
     private const val ORDER_LOOKAHEAD = 6
-    private const val MAX_SHAPE_DISTANCE = 0.26f
+    private const val MAX_SHAPE_DISTANCE = 0.22f
+    private const val PATH_STEPS = 24
     private const val INDEPENDENT_BOUNDS_MARGIN = 0.025f
 
     /** Original compatibility entry point used by existing callers and tests. */
@@ -70,6 +68,7 @@ object StrokeMatcher {
         medians: List<List<StrokePoint>>,
         allowedStrokeIndices: List<Int>,
         remainingStrokeIndices: List<Int>,
+        tracing: Boolean = false,
     ): StrokeEvaluation {
         if (medians.isEmpty() || expectedStrokeIndex !in medians.indices) {
             return StrokeEvaluation(
@@ -79,7 +78,8 @@ object StrokeMatcher {
         }
 
         val user = clean(userPoints)
-        if (user.size < 2 || pathLength(user) < MIN_INPUT_LENGTH) {
+        val inputLength = pathLength(user)
+        if (inputLength < MIN_INPUT_LENGTH) {
             return StrokeEvaluation(
                 issue = StrokeIssue.TooShort,
                 expectedStrokeIndex = expectedStrokeIndex,
@@ -90,9 +90,13 @@ object StrokeMatcher {
             .distinct()
             .filter { it in medians.indices }
             .ifEmpty { listOf(expectedStrokeIndex) }
+        val userPath = resampleBySpacing(user, inputLength / PATH_STEPS)
+        val userCorners = corners(user)
 
-        val accepted = allowed
-            .mapNotNull { index -> candidate(user, medians[index], index) }
+        val next = allowed.mapNotNull { index ->
+            candidate(userPath, userCorners, medians[index], index, tracing)
+        }
+        val accepted = next
             .filter { it.acceptable }
             .minByOrNull { it.penalty }
 
@@ -109,7 +113,7 @@ object StrokeMatcher {
             .distinct()
             .filter { it in medians.indices && it !in allowed }
             .take(ORDER_LOOKAHEAD)
-            .mapNotNull { index -> candidate(user, medians[index], index) }
+            .mapNotNull { index -> candidate(userPath, userCorners, medians[index], index, tracing) }
             .filter { it.acceptable }
             .minByOrNull { it.penalty }
 
@@ -122,7 +126,8 @@ object StrokeMatcher {
             )
         }
 
-        val expected = candidate(user, medians[expectedStrokeIndex], expectedStrokeIndex)
+        val expected = next.firstOrNull { it.index == expectedStrokeIndex }
+            ?: candidate(userPath, userCorners, medians[expectedStrokeIndex], expectedStrokeIndex, tracing)
             ?: return StrokeEvaluation(
                 issue = StrokeIssue.DataUnavailable,
                 expectedStrokeIndex = expectedStrokeIndex,
@@ -181,62 +186,60 @@ object StrokeMatcher {
         val penalty: Float,
         val angleDifference: Float,
         val centerDistance: Float,
-        val cornerDifference: Int,
         val lengthRatio: Float,
         val minimumLengthRatio: Float,
-        val maximumLengthRatio: Float,
-        val resultCornerCount: Int,
-        val expectedCornerCount: Int,
-        val shapeDistance: Float,
-        val straightness: Float,
-    ) {
-        val acceptable: Boolean
-            get() = angleDifference <= MAX_ANGLE_DEGREES &&
-                centerDistance <= MAX_CENTER_DISTANCE &&
-                (if (expectedCornerCount == 2) straightness >= 0.90f
-                else resultCornerCount in expectedCornerCount..expectedCornerCount + 1) &&
-                shapeDistance <= MAX_SHAPE_DISTANCE &&
-                lengthRatio in minimumLengthRatio..maximumLengthRatio
-    }
+        val acceptable: Boolean,
+    )
 
     private fun candidate(
-        user: List<StrokePoint>,
+        userPath: List<StrokePoint>,
+        userCorners: List<StrokePoint>,
         expected: List<StrokePoint>,
         index: Int,
+        tracing: Boolean,
     ): Candidate? {
-        val userCorners = corners(user)
-        val expectedCorners = corners(clean(expected))
+        val model = clean(expected)
+        val expectedCorners = corners(model)
         if (userCorners.size < 2 || expectedCorners.size < 2) return null
 
-        val userBounds = bounds(user) ?: return null
-        val expectedBounds = bounds(expected) ?: return null
+        val userBounds = bounds(userPath) ?: return null
+        val expectedBounds = bounds(model) ?: return null
         val userLength = pathLength(userCorners)
         val expectedLength = max(pathLength(expectedCorners), 0.001f)
         val line = expectedCorners.size == 2
         val minimumLengthRatio = if (line) LINE_MIN_LENGTH_RATIO else MIN_LENGTH_RATIO
         val maximumLengthRatio = if (line) LINE_MAX_LENGTH_RATIO else MAX_LENGTH_RATIO
-        val userDirection = if (line) listOf(user.first(), user.last()) else userCorners
+        val userDirection = if (line) listOf(userPath.first(), userPath.last()) else userCorners
         val angleDelta = abs(initialAngleDegrees(userDirection) - initialAngleDegrees(expectedCorners))
         val angleDifference = min(angleDelta, 360f - angleDelta)
         val centerDistance = distance(userBounds.center, expectedBounds.center)
-        val cornerDifference = abs(userCorners.size - expectedCorners.size)
         val lengthRatio = userLength / expectedLength
-        val shapeDistance = shapeDistance(userCorners, expectedCorners)
-        val penalty = angleDifference + centerDistance * 400f + cornerDifference * 100f + shapeDistance * 100f
+        val diagonal = boundingDiagonal(model)
+        val directionMatches = distance(userPath.first(), model.first()) + distance(userPath.last(), model.last()) <
+            distance(userPath.first(), model.last()) + distance(userPath.last(), model.first())
+        val modelPath = resampleBySpacing(model, pathLength(model) / PATH_STEPS)
+        val pathDistance = orderedPathDistance(userPath, modelPath)
+        val traceTolerance = if (tracing) (diagonal * 0.26f).coerceIn(0.026f, 0.085f)
+            else (diagonal * 0.12f).coerceIn(0.016f, 0.052f)
+        val followsModelPath = directionMatches && lengthRatio in 0.57f..1.7f && pathDistance <= traceTolerance
+
+        val shapeDistance = if (tracing || followsModelPath) 0f
+            else orderedPathDistance(normalizedPath(userPath), normalizedPath(modelPath))
+        val straightness = if (line) distance(userPath.first(), userPath.last()) / userLength else 1f
+        val matchesFromMemory = !tracing && angleDifference <= MAX_ANGLE_DEGREES &&
+            centerDistance <= MAX_CENTER_DISTANCE && straightness >= 0.90f &&
+            shapeDistance <= MAX_SHAPE_DISTANCE && lengthRatio in minimumLengthRatio..maximumLengthRatio
+        val penalty = if (followsModelPath) pathDistance * 100f
+            else 10f + angleDifference + centerDistance * 400f + shapeDistance * 100f
 
         return Candidate(
             index = index,
             penalty = penalty,
             angleDifference = angleDifference,
             centerDistance = centerDistance,
-            cornerDifference = cornerDifference,
             lengthRatio = lengthRatio,
             minimumLengthRatio = minimumLengthRatio,
-            maximumLengthRatio = maximumLengthRatio,
-            resultCornerCount = userCorners.size,
-            expectedCornerCount = expectedCorners.size,
-            shapeDistance = shapeDistance,
-            straightness = distance(user.first(), user.last()) / userLength,
+            acceptable = followsModelPath || matchesFromMemory,
         )
     }
 
@@ -317,16 +320,30 @@ object StrokeMatcher {
         return hypot(point.x - start.x - position * dx, point.y - start.y - position * dy)
     }
 
-    private fun shapeDistance(user: List<StrokePoint>, model: List<StrokePoint>): Float {
-        fun samples(points: List<StrokePoint>): List<StrokePoint> {
-            val center = bounds(points)!!.center
-            val scale = boundingDiagonal(points).coerceAtLeast(0.001f)
-            return resampleBySpacing(points, pathLength(points) / 12f).dropLast(1).take(12).map {
-                StrokePoint((it.x - center.x) / scale, (it.y - center.y) / scale)
-            }
+    private fun normalizedPath(points: List<StrokePoint>): List<StrokePoint> {
+        val center = bounds(points)!!.center
+        val scale = boundingDiagonal(points).coerceAtLeast(0.001f)
+        return points.map { point ->
+            StrokePoint((point.x - center.x) / scale, (point.y - center.y) / scale)
         }
-        val distances = samples(user).zip(samples(model), ::distance)
-        return (distances.sum() / distances.size).takeIf { it.isFinite() } ?: 1f
+    }
+
+    /** Discrete Fréchet distance. Every part of both paths must match in drawing order. */
+    private fun orderedPathDistance(user: List<StrokePoint>, model: List<StrokePoint>): Float {
+        var previous = FloatArray(model.size + 1) { Float.POSITIVE_INFINITY }
+        var current = previous.copyOf()
+        previous[0] = 0f
+        for (point in user) {
+            current[0] = Float.POSITIVE_INFINITY
+            for (column in model.indices) {
+                val bestPrefix = minOf(previous[column], previous[column + 1], current[column])
+                current[column + 1] = max(bestPrefix, distance(point, model[column]))
+            }
+            val row = previous
+            previous = current
+            current = row
+        }
+        return previous.last()
     }
 
     private fun resampleBySpacing(

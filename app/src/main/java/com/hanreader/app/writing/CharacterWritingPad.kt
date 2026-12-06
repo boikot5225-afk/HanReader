@@ -147,12 +147,12 @@ class WritingPadState internal constructor() {
         }
     }
 
-    internal fun finish() {
+    internal fun finish(showGuide: Boolean = false) {
         val expected = remainingStrokeIndices.firstOrNull()
         if (!canDraw || activeStroke.isEmpty() || expected == null) return
         val submitted = activeStroke
         activeStroke = emptyList()
-        val allowed = StrokeMatcher.possibleNextStrokeIndices(
+        val allowed = if (hintVisible) listOf(expected) else StrokeMatcher.possibleNextStrokeIndices(
             remainingStrokeIndices = remainingStrokeIndices,
             medians = medians,
         )
@@ -162,6 +162,7 @@ class WritingPadState internal constructor() {
             medians = medians,
             allowedStrokeIndices = allowed,
             remainingStrokeIndices = remainingStrokeIndices,
+            tracing = hintVisible || showGuide,
         )
         lastEvaluation = evaluation
 
@@ -315,7 +316,7 @@ fun CharacterWritingPad(
             .aspectRatio(1f)
             .clip(RoundedCornerShape(18.dp))
             .background(surfaceColor)
-            .captureWritingStrokes(state),
+            .captureWritingStrokes(state, showGuide),
     ) {
         drawWritingGrid(gridColor)
 
@@ -380,7 +381,10 @@ fun CharacterWritingPad(
 }
 
 /** Capture the stroke before the parent scrollable sees the movement. */
-internal fun Modifier.captureWritingStrokes(state: WritingPadState): Modifier = pointerInput(state) {
+internal fun Modifier.captureWritingStrokes(
+    state: WritingPadState,
+    showGuide: Boolean = false,
+): Modifier = pointerInput(state, showGuide) {
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = true, pass = PointerEventPass.Initial)
         if (!state.canDraw || size.width == 0 || size.height == 0) return@awaitEachGesture
@@ -397,7 +401,7 @@ internal fun Modifier.captureWritingStrokes(state: WritingPadState): Modifier = 
                 state.append(stroke.position.normalized(width, height))
                 stroke.consume()
                 if (!stroke.pressed) {
-                    state.finish()
+                    state.finish(showGuide)
                     break
                 }
             }
@@ -415,6 +419,11 @@ fun strokeFeedbackText(state: WritingPadState): String = when (state.dataStatus)
     StrokeDataStatus.Error -> "Не удалось открыть локальную базу черт."
     StrokeDataStatus.Ready -> when {
         state.isComplete -> "Готово"
+        state.hintVisible -> when (state.lastEvaluation?.issue) {
+            StrokeIssue.TooShort -> "Доведи черту до конца линии"
+            StrokeIssue.WrongOrder, StrokeIssue.WrongDirection, StrokeIssue.WrongPosition -> "Начни с точки"
+            else -> "Веди от точки по подсвеченной линии"
+        }
         state.lastEvaluation?.issue == StrokeIssue.Correct ->
             "Черта ${state.expectedStrokeIndex + 1} из ${state.totalStrokes}"
         state.lastEvaluation?.issue == StrokeIssue.TooShort -> "Слишком коротко"

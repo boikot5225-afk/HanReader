@@ -167,7 +167,8 @@ private fun WriteStrokes(char: String, guide: Boolean, modifier: Modifier, nextL
 /** Never «неверно»: a miss only points to what to try next. */
 internal fun gentleFeedback(state: WritingPadState, guide: Boolean): String = when {
     state.dataStatus != StrokeDataStatus.Ready -> strokeFeedbackText(state)
-    state.isComplete -> if (state.mistakeCount == 0) "Получилось" else "Получилось — подсказки тоже часть пути"
+    state.isComplete -> if (state.hintSerial == 0) "Получилось" else "Получилось с подсказкой"
+    state.hintVisible -> strokeFeedbackText(state)
     state.completedStrokeCount == 0 && state.lastEvaluation == null ->
         if (guide) "Веди по серому образцу · ${state.totalStrokes} черт" else "Напиши по памяти · ${state.totalStrokes} черт"
     state.lastEvaluation?.issue == StrokeIssue.Correct || state.lastEvaluation == null ->

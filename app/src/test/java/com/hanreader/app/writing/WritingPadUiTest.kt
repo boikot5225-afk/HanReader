@@ -39,22 +39,49 @@ class WritingPadUiTest {
     @Test fun bundledComplexStrokesStillMatchWithSmallHandwritingDeviations() {
         ZipFile(File("src/main/assets/hanzi/hanzi-strokes.zip")).use { archive ->
             for (char in "一月用股永飛学學手杖風心走我") {
-                val entry = archive.getEntry("characters/${char.code.toString(16).uppercase()}.json")
-                val json = JSONObject(archive.getInputStream(entry).bufferedReader().use { it.readText() })
-                val raw = json.getJSONArray("medians")
-                val medians = (0 until raw.length()).map { i ->
-                    val points = raw.getJSONArray(i)
-                    (0 until points.length()).map { j ->
-                        val point = points.getJSONArray(j)
-                        StrokePoint(point.getInt(0) / 1024f, (900 - point.getInt(1)) / 1024f)
-                    }
-                }
+                val medians = archive.mediansFor(char)
                 for ((i, model) in medians.withIndex()) {
                     val drawn = model.mapIndexed { j, point ->
                         point.copy(x = point.x + .010f, y = point.y + if (j % 2 == 0) .002f else -.002f)
                     }
                     assertEquals("$char ${i + 1}", StrokeIssue.Correct, StrokeMatcher.evaluate(drawn, i, medians).issue)
                 }
+            }
+        }
+    }
+
+    @Test fun recognizesCurvesRecordedDuringWritingReview() {
+        ZipFile(File("src/main/assets/hanzi/hanzi-strokes.zip")).use { archive ->
+            val attempts = listOf(
+                Triple('股', 4, listOf(281 to 440, 290 to 474, 294 to 508, 280 to 542, 244 to 588)),
+                Triple('牌', 0, listOf(136 to 433, 158 to 470, 170 to 510, 170 to 534, 167 to 556,
+                    161 to 581, 151 to 611, 107 to 667, 91 to 691)),
+            )
+            for ((character, index, input) in attempts) {
+                val medians = archive.mediansFor(character)
+                // Touch positions from the screen recording at half resolution.
+                val drawn = input.map { (x, y) -> StrokePoint((x - 80) / 380f, (y - 381) / 380f) }
+                for (tracing in listOf(false, true)) {
+                    fun check(points: List<StrokePoint>) = StrokeMatcher.evaluate(
+                        points, index, medians, listOf(index), medians.indices.drop(index), tracing,
+                    ).issue
+                    assertEquals("$character ${index + 1}, tracing=$tracing", StrokeIssue.Correct, check(drawn))
+                    assertTrue(check(drawn.reversed()) != StrokeIssue.Correct)
+                    assertTrue(check(drawn.take(2)) != StrokeIssue.Correct)
+                }
+            }
+        }
+    }
+
+    private fun ZipFile.mediansFor(character: Char): List<List<StrokePoint>> {
+        val entry = getEntry("characters/${character.code.toString(16).uppercase()}.json")
+        val json = JSONObject(getInputStream(entry).bufferedReader().use { it.readText() })
+        val raw = json.getJSONArray("medians")
+        return (0 until raw.length()).map { i ->
+            val points = raw.getJSONArray(i)
+            (0 until points.length()).map { j ->
+                val point = points.getJSONArray(j)
+                StrokePoint(point.getInt(0) / 1024f, (900 - point.getInt(1)) / 1024f)
             }
         }
     }
