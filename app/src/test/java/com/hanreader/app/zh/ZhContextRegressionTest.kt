@@ -66,6 +66,14 @@ class ZhContextRegressionTest {
         assertEquals("стараться зря", sense(effort))
         assertEquals("требовать усилий", sense(token("打开这扇门很费劲。", "费劲")))
     }
+    @Test fun cookingAnEggIsDistinctFromLyingDown() {
+        val egg = token("来，吃上食，给你卧了个鸡蛋。", "卧")
+        assertEquals("сварить яйцо без скорлупы", engine.glossShort(egg))
+        assertEquals("wò", egg.pinyin)
+        val lying = token("他卧在床上。", "卧")
+        assertNull(lying.contextMeaning)
+        assertTrue(sense(lying).contains("лежать"))
+    }
     @Test fun pixieAndElfRemainDistinct() {
         assertEquals("пикси",sense(token("洛哈特把小精灵带进教室。","小精灵")))
         assertEquals("эльф",sense(token("树林里的小精灵唱着歌。","小精灵")))

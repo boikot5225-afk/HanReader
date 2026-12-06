@@ -63,6 +63,9 @@ private class FileBookTerms(context: Context) : AiBookTermStore {
     }
 }
 
+private const val AUTO_MISSING = 4
+private const val AUTO_BATCHES = 3
+
 /** A paragraph of an automatic check: may it start (still on screen), may its answer be kept. */
 class AiVisibleCheck(val fragment: AiFragment, val canStart: suspend () -> Boolean, val stillValid: suspend () -> Boolean)
 
@@ -201,7 +204,7 @@ class AiRepository(
         if (pending.isEmpty() && existing.isNotEmpty() && !automatic) _message.value = "Показан сохранённый результат. Новый запрос не нужен."
         if (pending.isNotEmpty()) _message.value = null
         val out = existing.toMutableList()
-        for (batch in pending.chunked(AiContext.BATCH)) {
+        for (batch in batches(pending, automatic)) {
             currentCoroutineContext().ensureActive()
             if (!exists(fragment) || !canStart() || !stillValid()) break
             out += send(listOf(AiVisibleCheck(fragment.copy(terms = batch), canStart, stillValid)), c) ?: break
@@ -222,24 +225,49 @@ class AiRepository(
         val c = config()
         var allowedAny = false
         val parts = items.flatMap { item ->
-            if (!allowed(item.fragment, c, automatic)) return@flatMap emptyList()
+            if (!allowed(item.fragment, c, automatic) || !item.canStart()) return@flatMap emptyList()
             allowedAny = true
-            pending(item.fragment, c, automatic, allowMissing = true).second.chunked(AiContext.BATCH)
+            batches(pending(item.fragment, c, automatic, allowMissing = true).second, automatic)
                 .map { AiVisibleCheck(item.fragment.copy(terms = it), item.canStart, item.stillValid) }
         }
         if (parts.isNotEmpty()) _message.value = null
         else if (!automatic && allowedAny) _message.value = "Показан сохранённый результат. Новый запрос не нужен."
         val groups = ArrayList<MutableList<AiVisibleCheck>>()
         var size = 0
+        var missing = 0
         for (part in parts) {
-            if (groups.isEmpty() || size + part.fragment.terms.size > AiContext.BATCH) { groups += ArrayList<AiVisibleCheck>(); size = 0 }
+            val partMissing = if (automatic) part.fragment.terms.count { it.base.isBlank() } else 0
+            if (groups.isEmpty() || size + part.fragment.terms.size > AiContext.BATCH || missing + partMissing > AUTO_MISSING) {
+                groups += ArrayList<AiVisibleCheck>()
+                size = 0
+                missing = 0
+            }
             groups.last() += part; size += part.fragment.terms.size
+            missing += partMissing
         }
+        var sent = 0
         for (group in groups) {
             currentCoroutineContext().ensureActive()
             val ready = group.filter { exists(it.fragment) && it.canStart() && it.stillValid() }
             if (ready.isEmpty()) continue
+            if (automatic && sent >= AUTO_BATCHES) break
+            sent++
             send(ready, c) ?: break
+        }
+    }
+
+    private fun batches(terms: List<AiTerm>, automatic: Boolean): List<List<AiTerm>> {
+        if (!automatic) return terms.chunked(AiContext.BATCH)
+        val (missing, defined) = terms.partition { it.base.isBlank() }
+        val unknown = missing.iterator()
+        val known = defined.iterator()
+        return buildList {
+            while (unknown.hasNext() || known.hasNext()) {
+                val batch = ArrayList<AiTerm>(AiContext.BATCH)
+                repeat(AUTO_MISSING) { if (unknown.hasNext()) batch += unknown.next() }
+                while (batch.size < AiContext.BATCH && known.hasNext()) batch += known.next()
+                add(batch)
+            }
         }
     }
 
@@ -262,10 +290,7 @@ class AiRepository(
         }.toMap()
         val uncached = fragment.terms.filter { fragment.key(it, c.model) !in cached &&
             (!automatic || fragment.key(it, c.model) !in attempts) }
-        val pending = if (automatic && allowMissing) {
-            val missing = uncached.filter { it.base.isBlank() }.take(4)
-            uncached.filter { it.base.isNotBlank() }.take(AiContext.BATCH - missing.size) + missing
-        } else uncached.filter { !automatic || it.base.isNotBlank() }
+        val pending = if (automatic && !allowMissing) uncached.filter { it.base.isNotBlank() } else uncached
         return cached.values.toList() to pending
     }
 

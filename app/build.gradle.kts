@@ -16,8 +16,8 @@ android {
         buildConfigField("String", "APP_NAME", "\"$appName\"")
         minSdk = 26
         targetSdk = 36
-        versionCode = 116
-        versionName = "0.40.12"
+        versionCode = 117
+        versionName = "0.40.13"
         // The first language remains the default; English is the third reader module, Japanese the fourth.
         buildConfigField("String", "LANGUAGES", "\"es,zh,en,ja\"")
         // Instrumented tests (app/src/androidTest) on emulators in CI.

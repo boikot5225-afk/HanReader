@@ -88,7 +88,7 @@ fun AiSettingsDialog(onClose: () -> Unit) {
                 Spacer(Modifier.width(8.dp))
                 FilterChip(c.automatic, { ai.settings.update(c.copy(automatic = true)) }, label = { Text("Автоматически") })
             }
-            Text("В книгах проверяются видимые незнакомые слова, даже если переводы над строками выключены. В запрос может войти до четырёх слов без словарного значения. В Википедии проверяются видимые подсказки. Уверенные исправления применяются в этом месте, сомнительные можно принять вручную.", style = MaterialTheme.typography.bodySmall)
+            Text("При чтении проверяются незнакомые слова, а при воспроизведении — ещё и ближайшие реплики. При включённой подсветке новых значений проверяются и некоторые знакомые китайские иероглифы с несколькими значениями. Уверенные исправления появляются над текстом. Сомнительные остаются в карточке слова.", style = MaterialTheme.typography.bodySmall)
             if (appearance.gloss == com.hanreader.app.GlossMode.OFF) {
                 TextButton(onClick = { com.hanreader.app.AppearanceStore.update { it.copy(gloss = com.hanreader.app.GlossMode.UNKNOWN) } }) { Text("Показать переводы над незнакомыми словами") }
             }

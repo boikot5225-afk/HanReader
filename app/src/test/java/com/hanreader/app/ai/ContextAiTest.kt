@@ -272,6 +272,43 @@ class ContextAiTest {
         assertEquals(1, calls) // saved answers are not paid for twice
     }
 
+    @Test fun automaticCheckingContinuesPastTheFirstBatchOnTheSamePage() = runBlocking {
+        val text = List(AiContext.BATCH + 4) { "pista" }.joinToString(" ") + " en los periódicos."
+        val f = fragment(text)
+        val late = f.terms.last { it.original == "pista" }
+        val check = AiVisibleCheck(f, { true }) { true }
+        repo.checkVisibleGroup(listOf(check))
+        assertEquals(2, calls)
+        val saved = repo.observe(7).first()
+        assertEquals(f.terms.size, saved.size)
+        assertEquals("улика", saved.single { it.start == late.start }.translation)
+        repo.checkVisibleGroup(listOf(check))
+        assertEquals(2, calls)
+    }
+
+    @Test fun nextBatchIsNotBilledAfterMovingAway() = runBlocking {
+        val f = fragment(List(AiContext.BATCH + 4) { "pista" }.joinToString(" ") + ".")
+        var visible = true
+        reply = { payload -> visible = false; fakeReply(payload) }
+        repo.checkVisibleGroup(listOf(AiVisibleCheck(f, { visible }) { true }))
+        assertEquals(1, calls)
+        assertEquals(AiContext.BATCH, repo.observe(7).first().size)
+    }
+
+    @Test fun recordingFocusGetsPriorityEvenBeforeItsPageIsLaidOut() {
+        val focus = WikiVisibleSpan(3, 60, 82)
+        val next = WikiVisibleSpan(3, 82, 90)
+        val following = WikiVisibleSpan(4, 0, 20)
+        assertEquals(listOf(WikiVisibleSpan(3, 60, 90), following),
+            readerAiSpans(listOf(WikiVisibleSpan(3, 0, 24)), listOf(focus, next, following)))
+        assertEquals(listOf(WikiVisibleSpan(3, 50, 90)), readerAiSpans(listOf(WikiVisibleSpan(3, 50, 85)), listOf(focus, next)))
+        val f = fragment("Buscaba una pista en los periódicos.")
+        val last = f.terms.last()
+        val priority = AiContext.visibleTerms(f, f.text.indices, priority = setOf(f.terms.first().start),
+            focus = last.start until last.end) { true }
+        assertEquals(last, priority?.terms?.first())
+    }
+
     @Test fun dailyLimitSurvivesRestartAndResetsAtMidnight() = runBlocking {
         val store = object : AiUsageStore {
             var value = AiUsage()

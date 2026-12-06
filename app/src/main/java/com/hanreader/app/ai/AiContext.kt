@@ -178,10 +178,16 @@ object AiContext {
             if (chinese) words.associate { it.start to it.pinyin } else emptyMap())
     }
 
-    internal fun visibleTerms(fragment: AiFragment, visible: IntRange, priority: Set<Int> = emptySet(),
+    internal fun canShiftChineseSense(token: RToken, engine: ZhEngine): Boolean =
+        token.kind == TokenKind.HAN && token.text.singleOrNull()?.let { it.isHan() && it !in ALONE } == true &&
+            (engine.otherReadings(token.text, token.pinyin).isNotEmpty() || engine.russianSenses(token.text, token.pinyin).size > 1)
+
+    internal fun visibleTerms(fragment: AiFragment, visible: IntRange, priority: Set<Int> = emptySet(), focus: IntRange? = null,
                               eligible: (AiTerm) -> Boolean): AiFragment? {
         val terms = fragment.terms.filter { it.start <= visible.last && it.end > visible.first && eligible(it) }
-        return if (terms.isEmpty()) null else fragment.copy(terms = terms.sortedByDescending { it.start in priority || ' ' in it.lemma })
+        return if (terms.isEmpty()) null else fragment.copy(terms = terms.sortedWith(compareByDescending<AiTerm> {
+            focus != null && it.start <= focus.last && it.end > focus.first
+        }.thenByDescending { it.start in priority || ' ' in it.lemma }))
     }
 
     /** The usable rows of a response; throws when none of the words got a valid answer. */
