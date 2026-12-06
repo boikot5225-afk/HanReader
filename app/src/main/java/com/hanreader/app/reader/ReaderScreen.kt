@@ -557,8 +557,10 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
                 // Known single characters next to each other are often a name or a word the dictionary lacks (丽茹, 板筋).
                 val pieces = AiContext.splitPieces(block)
                 val learned = AiContext.bookTermSpans(block, bookAiTerms).map { it.first }
+                val localSenses = if (aiEngine is ZhEngine) block.tokens.filter { it.contextMeaning != null }.mapTo(HashSet()) { it.start }
+                    else emptySet()
                 return AiContext.visibleTerms(fragment, visible, priority = pieces) { term ->
-                    learned.none { it.first < term.end && it.last >= term.start } && (term.start in pieces ||
+                    term.start !in localSenses && learned.none { it.first < term.end && it.last >= term.start } && (term.start in pieces ||
                         (term.lemma !in saved && term.original !in names && term.lemma !in names &&
                             !matcher.isKnown(term.original) && !matcher.isKnown(term.lemma) &&
                             !aiEngine.isName(term.original)))

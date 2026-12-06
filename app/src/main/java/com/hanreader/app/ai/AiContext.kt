@@ -382,6 +382,11 @@ object AiContext {
         val variants = linkedSetOf(raw,
             raw.map { c -> HALF.indexOf(c).let { if (it >= 0) FULL[it] else c } }.joinToString(""),
             raw.map { c -> FULL.indexOf(c).let { if (it >= 0) HALF[it] else c } }.joinToString(""))
+        // The model sometimes pastes Chinese with spaces between characters. Only look for
+        // the compact quote verbatim in the source; repeated matches still require disambiguation.
+        if (fragment.language == "zh-CN" && raw.all { it.isHan() || it.isWhitespace() }) {
+            variants += raw.filterNot(Char::isWhitespace)
+        }
         val bounds = fragment.boundaries.sorted()
         val candidates = LinkedHashSet<IntRange>()
         for (needle in variants) {

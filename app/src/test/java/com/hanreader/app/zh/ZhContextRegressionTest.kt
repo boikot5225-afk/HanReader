@@ -52,6 +52,14 @@ class ZhContextRegressionTest {
         assertEquals("потратить", sense(token("他花了三天找工作。", "花")))
         assertEquals("цветок", sense(token("她把花放在桌子上。", "花")))
     }
+    @Test fun coveringAShiftInSpeechHasItsOwnMeaningAndReading() {
+        val shift = token("那车我再给你倒几天班吧啊然后你嘴严实点扣车这事千万别跟丽茹说。", "倒")
+        assertEquals("подменить на смене", sense(shift))
+        assertEquals("dǎo", shift.pinyin)
+        assertEquals("поработать посменно", sense(token("他得倒三个星期班。", "倒")))
+        assertNull(token("他倒了一杯水然后上班。", "倒").contextMeaning)
+        assertNull(token("他倒在地上。", "倒").contextMeaning)
+    }
     @Test fun pixieAndElfRemainDistinct() {
         assertEquals("пикси",sense(token("洛哈特把小精灵带进教室。","小精灵")))
         assertEquals("эльф",sense(token("树林里的小精灵唱着歌。","小精灵")))

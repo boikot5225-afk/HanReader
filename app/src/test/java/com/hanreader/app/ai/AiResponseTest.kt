@@ -220,6 +220,21 @@ class AiResponseTest {
     private fun pieces(text: String): ReaderBlock.Text = ReaderBlock.Text(text, false,
         text.mapIndexed { i, c -> RToken(c.toString(), "", if (c.isLetter()) TokenKind.HAN else TokenKind.PUNCT, i, i + 1, true) })
 
+    @Test fun chinesePhraseQuotedWithSpacesCanApplyWithoutConfirmation() {
+        val block = pieces("我再给你倒几天班吧。")
+        val target = block.text.indexOf("倒")
+        val chapter = ChapterContent(0, "Fixture", listOf(block), 0, block.text.length)
+        val f = AiContext.build(7, chapter, 0, "chapter.xhtml", MissingDictionary, emptyMap(), "ANY", range = target until target + 1)!!
+            .copy(language = "zh-CN")
+        val response = result(f, "подменить на смене").put("span", JSONObject().put("text", "倒 几天 班"))
+        val applied = parse(f, response).single()
+        assertEquals("accepted", applied.state)
+        assertEquals("倒几天班", applied.original)
+        assertEquals("proposed", parse(f, response.put("confidence", "medium")).single().state)
+        val protected = f.copy(protected = listOf(target + 3 until target + 4))
+        assertEquals(AiResponseProblem.PROTECTED, assertThrows(AiResponseFailure::class.java) { parse(protected, response) }.problem)
+    }
+
     @Test fun splitNameIsLearnedForTheBookAndShownWholeEverywhere() = runBlocking {
         val block = pieces("跟丽茹说。")
         val chapter = ChapterContent(0, "Fixture", listOf(block), 0, block.text.length)

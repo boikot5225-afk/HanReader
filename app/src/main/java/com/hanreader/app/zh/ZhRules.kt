@@ -21,6 +21,7 @@ import java.io.InputStream
  *  - prev=a,b / next=a,b   — prev / next is one of these words;
  *  - prev~a,b / next^a,b   — prev contains / next starts with one of these;
  *  - next~a,b             — next contains one of these;
+ *  - after:REGEX          — pattern at the start of the following Han tokens, up to 8 adjacent tokens;
  *  - near:a,b              — cue within 16 tokens either side, within the sentence;
  *  - long-prev             — prev has two characters or more;
  *  - earlier:a,b           — one of these words in the six before, same clause;
@@ -38,6 +39,7 @@ class ZhRules private constructor(
     private class Condition(val kind: String, val arg: String, val negated: Boolean) {
         val chars: String = arg
         val words: Set<String> = arg.split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        val pattern: Regex? = if (kind == "after:") Regex(arg) else null
     }
 
     /** Where a rule looks: [prev] / [next] words, and the tokens when the word is a token of its own. */
@@ -91,10 +93,18 @@ class ZhRules private constructor(
             "next^" -> next != null && c.words.any { next.startsWith(it) }
             "next~" -> next != null && c.words.any { next.contains(it) }
             "next-any:" -> p.tokens?.getOrNull(p.i + 1)?.text?.firstOrNull()?.let { it in c.chars } == true
+            "after:" -> p.tokens != null && c.pattern?.matchAt(after(p.tokens, p.i), 0) != null
             "earlier:" -> p.tokens != null && earlier(p.tokens, p.i, c.words)
             "later:" -> p.tokens != null && later(p.tokens, p.i, c.words)
             "near:" -> p.tokens != null && near(p.tokens, p.i, c.words)
             else -> false
+        }
+    }
+
+    private fun after(tokens: List<ZhToken>, i: Int): String = buildString {
+        for (j in i + 1 until minOf(i + 9, tokens.size)) {
+            if (tokens[j].kind != TokenKind.HAN || tokens[j - 1].end != tokens[j].start) break
+            append(tokens[j].text)
         }
     }
 
@@ -154,7 +164,7 @@ class ZhRules private constructor(
         @Volatile
         var current: ZhRules = EMPTY
 
-        private val KINDS = listOf("next-any:", "earlier:", "later:", "near:", "prev0:", "prev:", "next:", "prev=", "next=", "prev~", "next~", "next^")
+        private val KINDS = listOf("next-any:", "after:", "earlier:", "later:", "near:", "prev0:", "prev:", "next:", "prev=", "next=", "prev~", "next~", "next^")
 
         fun load(input: InputStream): ZhRules = input.bufferedReader().useLines { parse(it) }
 
