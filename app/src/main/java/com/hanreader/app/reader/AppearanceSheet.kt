@@ -183,6 +183,15 @@ fun AppearanceSheet(onDismiss: () -> Unit, levelText: String? = null, showChapte
                 }
             }
 
+            if (showChapterTools) {
+                SwitchRow("Подсвечивать новые значения знакомых слов", a.markContextSenses) { on ->
+                    AppearanceStore.update { it.copy(markContextSenses = on) }
+                }
+                if (a.markContextSenses) {
+                    Text("Синий пунктир — у знакомого слова здесь другое значение.",
+                        style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                }
+            }
             Text("Перевод над словами", style = MaterialTheme.typography.bodyLarge)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 GlossMode.entries.forEach { m ->

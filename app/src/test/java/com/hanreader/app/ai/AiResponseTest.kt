@@ -224,6 +224,9 @@ class AiResponseTest {
         val block = pieces("跟丽茹说。")
         val chapter = ChapterContent(0, "Fixture", listOf(block), 0, block.text.length)
         val f = AiContext.build(7, chapter, 0, "chapter.xhtml", MissingDictionary, emptyMap(), "ANY", range = 1 until 2)!!
+        val fullName = AiContext.build(7, chapter, 0, "chapter.xhtml", MissingDictionary, emptyMap(), "ANY", range = 1 until 3)!!
+        assertEquals("丽茹", fullName.terms.single().original)
+        assertNotEquals(f.key(f.terms.single(), config.model), fullName.key(fullName.terms.single(), config.model))
         val row = result(f, "Лижу").put("span", JSONObject().put("text", "丽茹")).put("unit", "name").put("confidence", "medium")
         val parsed = AiContext.read(packet(row), f, config.model)
         assertEquals("accepted", parsed.rows.single().state)
@@ -238,12 +241,48 @@ class AiResponseTest {
 
         val later = pieces("丽茹来了，丽说。")
         val glosses = HashMap<String, String>()
-        AiContext.overlayBook(glosses, later, 3, repo.bookTerms.value[7L]!!, indicators = false) { false }
+        val units = HashMap<String, String>()
+        AiContext.overlayBook(glosses, later, 3, repo.bookTerms.value[7L]!!, indicators = false, units = units) { false }
         assertEquals(mapOf("@3:0" to "Лижу", "@3:1" to ""), glosses)
+        val hints = ReaderGlosses(glosses, units)
+        val known = setOf("丽", "茹")
+        val matcher = KnownMatcher(known, MissingDictionary)
+        assertFalse(hints.hideKnown(3, later.tokens[0], matcher, known, emptyMap()))
+        assertTrue(hints.hideKnown(3, later.tokens[5], matcher, known, emptyMap()))
+        assertTrue(hints.hideKnown(3, later.tokens[0], matcher, known + "丽茹", emptyMap()))
         // The reader's own meaning wins.
         glosses.clear()
         AiContext.overlayBook(glosses, later, 3, repo.bookTerms.value[7L]!!, indicators = false) { it.start == 1 }
         assertTrue(glosses.isEmpty())
+    }
+
+    @Test fun splitNameIsPrioritizedAndOptionalPinyinDoesNotDiscardItsTranslation() {
+        val block = pieces("那车明天再说。跟丽茹说。")
+        val chapter = ChapterContent(0, "Fixture", listOf(block), 0, block.text.length)
+        val start = block.text.indexOf("丽茹")
+        val fragment = AiContext.build(7, chapter, 0, "chapter.xhtml", MissingDictionary, emptyMap(), "ANY",
+            includeMissing = true)!!.copy(language = Languages.CHINESE.tag)
+        val name = start until start + 2
+        val prioritized = AiContext.visibleTerms(fragment, block.text.indices,
+            priority = AiContext.splitPieces(block)) { it.start in name || it.start == 0 }!!
+        assertEquals(listOf("丽", "茹", "那"), prioritized.terms.map { it.original })
+
+        val selected = fragment.copy(terms = fragment.terms.filter { it.start in name })
+        fun reply(pinyin: String) = JSONObject().put("results", JSONArray().apply {
+            selected.terms.forEachIndexed { index, term ->
+                val row = result(selected.copy(terms = listOf(term)), "Лижу").put("unit", "name")
+                    .put("span", JSONObject().put("text", "丽茹")).put("confidence", "medium")
+                if (index == 0) row.put("suggested_pinyin", "lì rú")
+                else if (pinyin.isNotEmpty()) row.put("suggested_pinyin", pinyin)
+                put(row)
+            }
+        }).toString()
+        val parsed = AiContext.read(reply(""), selected, config.model)
+        assertEquals(2, parsed.rows.size)
+        assertEquals("lì rú", parsed.rows.first().pinyin)
+        assertEquals(mapOf("丽茹" to "Лижу"), parsed.bookTerms)
+        assertEquals(AiResponseProblem.CONFLICT,
+            assertThrows(AiResponseFailure::class.java) { AiContext.read(reply("lǐ rú"), selected, config.model) }.problem)
     }
 
     @Test fun neighbouringSingleCharactersAreSplitPiecesButParticlesAreNot() {

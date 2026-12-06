@@ -143,6 +143,21 @@ import kotlinx.coroutines.launch
  */
 internal data class Selection(val block: Int, val first: Int, val last: Int, val phrase: Boolean = false, val done: Boolean = true)
 
+internal data class ReaderGlosses(
+    val values: Map<String, String>?,
+    val units: Map<String, String> = emptyMap(),
+    val contextualSenses: Map<Int, Map<Int, String>> = emptyMap()
+) {
+    fun hideKnown(block: Int, token: RToken, matcher: KnownMatcher, known: Set<String>, manual: Map<String, String>,
+                  showContextualSenses: Boolean = true): Boolean {
+        val location = "$block:${token.start}"
+        if (location in manual) return false
+        if (showContextualSenses && contextualSenses[block]?.containsKey(token.start) == true) return false
+        val unit = units[location]
+        return if (unit == null) matcher.isDirectlyKnown(token) else unit in known
+    }
+}
+
 /** Keep dictionary work off Compose's main thread. Obsolete results are cancelled on key changes. */
 @Composable
 private fun <T> readerWork(initial: T, vararg keys: Any?, keepPrevious: Boolean = false, work: suspend () -> T): T {
@@ -404,9 +419,6 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     val localMeanings = remember(book.entity.id, chapter?.index, userMeanings) {
         chapter?.let { ContextMeanings.herein(userMeanings, book.entity.id, it.index) }.orEmpty()
     }
-    val hideKnownGloss: (Int, RToken) -> Boolean = remember(matcher, localMeanings) {
-        { block, token -> matcher.isDirectlyKnown(token) && "$block:${token.start}" !in localMeanings }
-    }
     val baseGlossFor: Map<String, String>? = chapterWork(glossScope, null, unknownSet, recommendedSet, hintFor, userMeanings, appearance.esVariant, known) {
         val eng = engine
         // A language with an alphabet: phrases carry one hint, words their reading in context.
@@ -451,22 +463,43 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
                 ContextMeanings.ofBook(userMeanings, book.entity.id), eng, words)
         }
     }
-    val readyGlosses: Map<String, String>? = chapterWork(glossScope, baseGlossFor, baseGlossFor, validAiRows, aiConfig.indicators, bookAiTerms) {
+    val ready = chapterWork(glossScope, ReaderGlosses(baseGlossFor), baseGlossFor, validAiRows, aiConfig.indicators,
+        bookAiTerms, userMeanings, appearance.markContextSenses, matcher, cardsByWord) {
         val base = baseGlossFor
         val eng = engine
-        if (base == null || chapter == null || (validAiRows.isEmpty() && bookAiTerms.isEmpty())) base
-        else HashMap(base).apply {
-            validAiRows.groupBy { it.block }.forEach { (bi, rows) ->
-                (chapter.blocks.getOrNull(bi) as? ReaderBlock.Text)?.let { AiContext.overlay(this, it, bi, rows, aiConfig.indicators) }
+        if (chapter == null || eng == null || (base == null && !appearance.markContextSenses)) ReaderGlosses(base)
+        else {
+            val glosses = HashMap(base.orEmpty())
+            val units = HashMap<String, String>()
+            val rowsByBlock = validAiRows.groupBy { it.block }
+            rowsByBlock.forEach { (bi, rows) ->
+                (chapter.blocks.getOrNull(bi) as? ReaderBlock.Text)?.let { AiContext.overlay(glosses, it, bi, rows, aiConfig.indicators, units) }
             }
-            if (bookAiTerms.isNotEmpty() && eng != null) chapter.blocks.forEachIndexed { bi, b ->
+            val senses = HashMap<Int, Map<Int, String>>()
+            if (bookAiTerms.isNotEmpty() || appearance.markContextSenses) chapter.blocks.forEachIndexed { bi, b ->
                 val block = b as? ReaderBlock.Text ?: return@forEachIndexed
                 if (block.heading) return@forEachIndexed
-                AiContext.overlayBook(this, block, bi, bookAiTerms, aiConfig.indicators) { token ->
+                val hasManualMeaning: (RToken) -> Boolean = { token ->
                     AiContext.manual(book.entity.id, chapter.index, bi, token, eng, userMeanings) != null
                 }
+                AiContext.overlayBook(glosses, block, bi, bookAiTerms, aiConfig.indicators, units, hasManualMeaning)
+                if (appearance.markContextSenses) {
+                    val contextual = ContextSenseHints.inBlock(block, bi, eng, matcher, cardsByWord,
+                        rowsByBlock[bi].orEmpty(), glosses, hasManualMeaning)
+                    if (contextual.isNotEmpty()) {
+                        senses[bi] = contextual
+                        if (base != null) contextual.forEach { (start, value) -> glosses.putIfAbsent("@$bi:$start", value) }
+                    }
+                }
             }
+            ReaderGlosses(glosses.takeIf { base != null }, units, senses)
         }
+    }
+    val readyGlosses = ready.values
+    val contextualSenses = if (appearance.markContextSenses) ready.contextualSenses else emptyMap()
+    val hideKnownGloss: (Int, RToken) -> Boolean = remember(matcher, known, localMeanings, ready.units,
+        ready.contextualSenses, appearance.markContextSenses) {
+        { block, token -> ready.hideKnown(block, token, matcher, known, localMeanings, appearance.markContextSenses) }
     }
     // Reserve the row throughout asynchronous updates (known words, manual meanings, AI).
     // null means that the user turned translations off, never that a calculation is pending.
@@ -520,11 +553,11 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
         // The visible paragraphs and the next ones go together (up to AiContext.BATCH words per request),
         // so the text arrives already corrected; the rest of the book is not prefetched.
         val fragments = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-            fun eligible(block: ReaderBlock.Text): (com.hanreader.app.ai.AiTerm) -> Boolean {
+            fun eligible(fragment: AiFragment, block: ReaderBlock.Text, visible: IntRange): AiFragment? {
                 // Known single characters next to each other are often a name or a word the dictionary lacks (丽茹, 板筋).
                 val pieces = AiContext.splitPieces(block)
                 val learned = AiContext.bookTermSpans(block, bookAiTerms).map { it.first }
-                return { term ->
+                return AiContext.visibleTerms(fragment, visible, priority = pieces) { term ->
                     learned.none { it.first < term.end && it.last >= term.start } && (term.start in pieces ||
                         (term.lemma !in saved && term.original !in names && term.lemma !in names &&
                             !matcher.isKnown(term.original) && !matcher.isKnown(term.lemma) &&
@@ -535,7 +568,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
                 val block = chapter.blocks.getOrNull(span.block) as? ReaderBlock.Text ?: return@mapNotNull null
                 AiContext.build(book.entity.id, chapter, span.block, aiResource, aiEngine, userMeanings,
                     appearance.esVariant.name, includeMissing = true)?.let { built ->
-                    AiContext.visibleTerms(built, span.start until span.end, eligible(block))
+                    eligible(built, block, span.start until span.end)
                 }?.let { fragment -> fragment to { !currentAiObscured && span in currentAiSpans } }
             }
             val last = encounterSpans.maxOfOrNull { it.block } ?: -1
@@ -545,7 +578,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
                     val block = chapter.blocks[bi] as ReaderBlock.Text
                     AiContext.build(book.entity.id, chapter, bi, aiResource, aiEngine, userMeanings,
                         appearance.esVariant.name, includeMissing = true)?.let { built ->
-                        AiContext.visibleTerms(built, 0 until block.shown.length, eligible(block))
+                        eligible(built, block, 0 until block.shown.length)
                     }?.let { fragment -> fragment to { !currentAiObscured && currentAiSpans.isNotEmpty() } }
                 }
             visible + ahead
@@ -643,6 +676,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
             unknownMarks = if (appearance.markUnknown) unknownSet else null,
             directlyKnown = matcher::isDirectlyKnown,
             hideKnownGloss = hideKnownGloss,
+            contextSenseStarts = contextualSenses[i]?.keys.orEmpty(),
             familiarity = familiarity.takeIf { appearance.colorUnknownByHistory },
             noMarks = remember(block, names, engine) { engine?.let { VocabularyStats.nameTokens(block, names, it) } ?: emptySet() },
             recommendedMarks = if (appearance.markRecommended) recommendedSet else null,
@@ -1037,8 +1071,9 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     if (sel != null && block != null && chapter != null && sel.phrase && sel.done && !asWord) {
         val start = block.tokens[sel.first].start
         val end = block.tokens[sel.last].end
+        val text = block.shown.substring(start, end)
         PhraseSheet(
-            text = block.shown.substring(start, end),
+            text = text,
             reading = block.tokens.subList(sel.first, sel.last + 1).filter { it.kind == TokenKind.HAN }.joinToString(" ") { it.pinyin },
             highlight = entityMatch?.entry ?: Highlights.at(highlights, chapter.index, sel.block, start, end),
             canWiden = Highlights.sentence(block, sel.first, sel.last) != sel.first..sel.last,
@@ -1055,8 +1090,30 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
             onWikipedia = openWikipedia,
             entityPanel = entityControls,
             aiExplain = if (supportedAi) { {
+                if (eng != null && !block.heading && aiRefinable(text)) {
+                    val location = AiWordLocation.book(book.entity.id, chapter.index, sel.block, start, end, aiConfig.model)
+                    val feedback by ai.repository.wordFeedback.collectAsState()
+                    val usage by ai.repository.usage.collectAsState()
+                    val row = validAiRows.firstOrNull {
+                        it.block == sel.block && it.start == start && it.end == end &&
+                            (it.state != "checked" || it.termStart == start && it.termEnd == end)
+                    }
+                    val enabled = aiConfig.enabled && aiConfig.consent && aiConfig.hasKey
+                    val checking = feedback.isChecking(location)
+                    val limited = usage.requests >= aiConfig.limit
+                    val manual = remember(block, sel, userMeanings, eng, book.entity.id, chapter.index) {
+                        block.tokens.subList(sel.first, sel.last + 1).any { token ->
+                            token.kind == TokenKind.HAN &&
+                                AiContext.manual(book.entity.id, chapter.index, sel.block, token, eng, userMeanings) != null
+                        }
+                    }
+                    AiWordControls(row, enabled, aiBusy || checking || !aiReady || manualAiJob != null, limited, manual,
+                        onCheck = { checkManualAi(sel) },
+                        onState = { check, state -> scope.launch { ai.repository.setState(check.cacheKey, state) } },
+                        status = aiWordStatus(row, enabled, checking, feedback.error(location), aiConfig.automatic, limited, manual))
+                }
                 com.hanreader.app.ai.AiExplainPanel(com.hanreader.app.lang.Languages.current.tag, appearance.esVariant.name,
-                    block.shown.substring(start, end), block.shown, contextAi = ai)
+                    text, block.shown, contextAi = ai)
             } } else null
         )
     }
@@ -1128,6 +1185,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
             entityPanel = entityControls,
             selection = sel,
             wordFamiliarity = if (sel.first == sel.last) familiarity[block.tokens[sel.first].text] else null,
+            markedContextSense = sel.first == sel.last && contextualSenses[sel.block]?.containsKey(start) == true,
             studyPanel = { cardWord, here, sentence ->
                 cardsByWord[cardWord]?.let { StudyWordPanel(it, here, sentence, vm::gradeInText, vm::peekedInText) }
             },
@@ -2029,6 +2087,7 @@ internal fun WordSheet(
     onWikipedia: (() -> Unit)? = null,
     entityPanel: (@Composable () -> Unit)? = null,
     wordFamiliarity: WordFamiliarity? = null,
+    markedContextSense: Boolean = false,
     /** The word's cards: stage, review, «Помню / Забыл», picture. Gets the card word, the meaning chosen here ("" for none) and the sentence. */
     studyPanel: (@Composable (String, String, String) -> Unit)? = null
 ) {
@@ -2185,6 +2244,10 @@ internal fun WordSheet(
             MeaningSummary(primaryMeaning, russian,
                 aiTranslation != null || selectedMeaning != null || es.firstOrNull()?.entry?.contextMeaning != null,
                 own?.first, userMeaning != null || aiTranslation != null || nameInRussian != null || russian.isNotEmpty())
+            if (knownNow && markedContextSense) {
+                Text("Здесь у слова другое значение", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             if (!knownNow && wordFamiliarity != null) {
                 Text("${wordFamiliarity.level.label} · Встреч: ${wordFamiliarity.encounters} · " +
                     "Без подсказки и словаря: ${wordFamiliarity.unassisted} · Обращений: ${wordFamiliarity.lookups}",

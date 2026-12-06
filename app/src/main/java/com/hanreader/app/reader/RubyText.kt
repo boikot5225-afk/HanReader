@@ -443,7 +443,8 @@ fun RubyParagraph(
     onLines: ((List<ReaderLineRange>) -> Unit)? = null,
     spokenWord: Boolean = true,
     directlyKnown: ((RToken) -> Boolean)? = null,
-    hideKnownGloss: ((Int, RToken) -> Boolean)? = null
+    hideKnownGloss: ((Int, RToken) -> Boolean)? = null,
+    contextSenseStarts: Set<Int> = emptySet()
 ) {
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val density = LocalDensity.current
@@ -620,6 +621,13 @@ fun RubyParagraph(
                         Offset(p.x + (inner + hanW) / 2f, yLine),
                         strokeWidth = if (hasHistoryLine) maxOf(3f, 2.dp.toPx()) else 3f
                     )
+                }
+                if (t.start in contextSenseStarts) {
+                    val yLine = p.lineTop + laid.hanTop + laid.hanHeight - 2f
+                    val dot = 2.dp.toPx()
+                    drawLine(colors.recommendedLine,
+                        Offset(p.x + (inner - hanW) / 2f, yLine), Offset(p.x + (inner + hanW) / 2f, yLine),
+                        strokeWidth = dot, pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(dot, 2 * dot)))
                 }
                 if (beingSpoken && spokenWord) {
                     val yLine = p.lineTop + laid.hanTop + laid.hanHeight - 2f

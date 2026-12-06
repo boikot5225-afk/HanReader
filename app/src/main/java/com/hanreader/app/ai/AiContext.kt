@@ -178,9 +178,10 @@ object AiContext {
             if (chinese) words.associate { it.start to it.pinyin } else emptyMap())
     }
 
-    internal fun visibleTerms(fragment: AiFragment, visible: IntRange, eligible: (AiTerm) -> Boolean): AiFragment? {
+    internal fun visibleTerms(fragment: AiFragment, visible: IntRange, priority: Set<Int> = emptySet(),
+                              eligible: (AiTerm) -> Boolean): AiFragment? {
         val terms = fragment.terms.filter { it.start <= visible.last && it.end > visible.first && eligible(it) }
-        return if (terms.isEmpty()) null else fragment.copy(terms = terms.sortedByDescending { ' ' in it.lemma })
+        return if (terms.isEmpty()) null else fragment.copy(terms = terms.sortedByDescending { it.start in priority || ' ' in it.lemma })
     }
 
     /** The usable rows of a response; throws when none of the words got a valid answer. */
@@ -214,11 +215,18 @@ object AiContext {
         val accepted = rows.filter { it.translation != null || it.pinyin != null }.sortedBy { it.start }
         for ((i, a) in accepted.withIndex()) for (b in accepted.drop(i + 1)) {
             if (b.start >= a.end) break
-            if (!(a.start == b.start && a.end == b.end && a.translation == b.translation && a.pinyin == b.pinyin)) {
+            val sameTranslation = a.translation == b.translation
+            val compatibleReadings = a.pinyin == b.pinyin || sameTranslation && a.translation != null &&
+                ((a.pinyin == null) != (b.pinyin == null))
+            if (!(a.start == b.start && a.end == b.end && sameTranslation && compatibleReadings)) {
                 conflicting += a; conflicting += b
             }
         }
-        if (conflicting.isNotEmpty()) { problems += AiResponseProblem.CONFLICT; rows.removeAll(conflicting) }
+        if (conflicting.isNotEmpty()) {
+            problems += AiResponseProblem.CONFLICT
+            val places = conflicting.mapTo(HashSet()) { it.start to it.end }
+            rows.removeAll { (it.start to it.end) in places && (it.translation != null || it.pinyin != null) }
+        }
         if (rows.isEmpty() && fragment.terms.isNotEmpty()) throw AiResponseFailure(problems.firstOrNull() ?: AiResponseProblem.TERMS)
         val kept = rows.mapTo(HashSet()) { it.termStart to it.termEnd }
         val bookTerms = if (fragment.articleKey != null) emptyMap() else rows
@@ -455,23 +463,26 @@ object AiContext {
 
     /** The book's names and words over every place they occur, except where the reader set a meaning. */
     fun overlayBook(glosses: MutableMap<String, String>, block: ReaderBlock.Text, blockIndex: Int,
-                    terms: Map<String, String>, indicators: Boolean, manual: (RToken) -> Boolean) {
+                    terms: Map<String, String>, indicators: Boolean, units: MutableMap<String, String>? = null,
+                    manual: (RToken) -> Boolean) {
         for ((range, original) in bookTermSpans(block, terms)) {
             val tokens = block.tokens.filter { it.kind == TokenKind.HAN && it.start >= range.first && it.end <= range.last + 1 }
             if (tokens.isEmpty() || tokens.any(manual)) continue
             val meaning = terms[original] ?: continue
             tokens.forEachIndexed { i, t -> glosses["@$blockIndex:${t.start}"] =
                 if (i == 0) meaning + if (indicators) " ·" else "" else "" }
+            if (tokens.size > 1) units?.put("$blockIndex:${tokens.first().start}", original)
         }
     }
 
     fun overlay(glosses: MutableMap<String, String>, block: ReaderBlock.Text, blockIndex: Int,
-                rows: List<AiCheck>, indicators: Boolean) {
+                rows: List<AiCheck>, indicators: Boolean, units: MutableMap<String, String>? = null) {
         rows.filter { it.state == "accepted" && it.translation != null }
             .distinctBy { it.start to it.end }.forEach { row ->
                 val tokens = block.tokens.filter { it.kind == TokenKind.HAN && it.start >= row.start && it.end <= row.end }
                 tokens.forEachIndexed { i, t -> glosses["@$blockIndex:${t.start}"] =
                     if (i == 0) row.translation!! + if (indicators) " ·" else "" else "" }
+                if (tokens.size > 1) units?.put("$blockIndex:${tokens.first().start}", row.original)
             }
     }
 }

@@ -250,6 +250,7 @@ data class Appearance(
     /** Underline words not known yet (red line). */
     val markUnknown: Boolean = false,
     val colorUnknownByHistory: Boolean = false,
+    val markContextSenses: Boolean = true,
     /** Underline words recommended for the reader's level (blue line). */
     val markRecommended: Boolean = false,
     /** How many recommended words a chapter shows at most. */
@@ -308,6 +309,7 @@ object AppearanceStore {
             brightness = p.getFloat("brightness", d.brightness).coerceAtMost(1f),
             markUnknown = p.getBoolean("markUnknown", d.markUnknown),
             colorUnknownByHistory = p.getBoolean("colorUnknownByHistory", d.colorUnknownByHistory),
+            markContextSenses = p.getBoolean("markContextSenses", d.markContextSenses),
             markRecommended = p.getBoolean("markRecommended", d.markRecommended),
             recommendedPerChapter = p.getInt("recommendedPerChapter", d.recommendedPerChapter).coerceIn(Appearance.RECOMMENDED),
             gloss = GlossMode.entries.firstOrNull { it.name == p.getString("gloss", null) } ?: d.gloss,
@@ -342,6 +344,7 @@ object AppearanceStore {
             putFloat("brightness", next.brightness)
             putBoolean("markUnknown", next.markUnknown)
             putBoolean("colorUnknownByHistory", next.colorUnknownByHistory)
+            putBoolean("markContextSenses", next.markContextSenses)
             putBoolean("markRecommended", next.markRecommended)
             putInt("recommendedPerChapter", next.recommendedPerChapter)
             putString("gloss", next.gloss.name)

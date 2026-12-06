@@ -48,6 +48,10 @@ class ZhContextRegressionTest {
         assertTrue(sense(token("那是一栋非常体面的宅邸。","体面")).contains("респектабельный"))
         assertEquals("достоинство",sense(token("他忘记了体面。","体面")))
     }
+    @Test fun spendingAndFlowerKeepTheirOwnMeanings() {
+        assertEquals("потратить", sense(token("他花了三天找工作。", "花")))
+        assertEquals("цветок", sense(token("她把花放在桌子上。", "花")))
+    }
     @Test fun pixieAndElfRemainDistinct() {
         assertEquals("пикси",sense(token("洛哈特把小精灵带进教室。","小精灵")))
         assertEquals("эльф",sense(token("树林里的小精灵唱着歌。","小精灵")))
