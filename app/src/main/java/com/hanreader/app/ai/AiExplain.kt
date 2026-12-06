@@ -6,7 +6,7 @@ import org.json.JSONObject
 import java.io.File
 
 /** One piece of the explained text: a quote from it, its reading (Chinese) and its meaning here. */
-data class AiExplainPart(val text: String, val reading: String?, val meaning: String)
+data class AiExplainPart(val text: String, val reading: String?, val meaning: String, val gloss: String? = null)
 
 /** «Объясни предложение»: a translation, the text taken apart and its grammar. */
 data class AiExplanation(val translation: String, val parts: List<AiExplainPart>, val grammar: String?)
@@ -54,7 +54,8 @@ object AiExplain {
             try {
                 val quote = string(o, "text", 200, true)!!
                 if (quote.normalized() !in plain) null
-                else AiExplainPart(quote, string(o, "reading", 200, false), string(o, "meaning", 300, true)!!)
+                else AiExplainPart(quote, string(o, "reading", 200, false), string(o, "meaning", 300, true)!!,
+                    gloss = (o.opt("gloss") as? String)?.trim()?.takeIf(::shortGloss))
             } catch (_: AiResponseFailure) { null }
         }
         return AiExplanation(translation, parts, grammar)
@@ -63,11 +64,33 @@ object AiExplain {
     /** The cached form: the same shape the model returns. */
     fun json(e: AiExplanation): JSONObject = JSONObject().put("translation", e.translation)
         .put("parts", JSONArray().apply { e.parts.forEach { p ->
-            put(JSONObject().put("text", p.text).put("meaning", p.meaning).apply { p.reading?.let { put("reading", it) } })
+            put(JSONObject().put("text", p.text).put("meaning", p.meaning).apply {
+                p.reading?.let { put("reading", it) }
+                p.gloss?.let { put("gloss", it) }
+            })
         } })
         .put("grammar", e.grammar ?: JSONObject.NULL)
 
     private fun String.normalized() = lowercase().replace(Regex("\\s+"), " ")
+
+    private val leadingQuote = Regex("^«([^»]+)»")
+
+    internal fun shortGloss(value: String): Boolean = value.length in 2..80 && value.any { it in 'а'..'я' || it in 'А'..'Я' || it == 'ё' || it == 'Ё' } &&
+        value.none { it.isISOControl() }
+
+    /** Older explanations sometimes begin with an exact short translation before the commentary. */
+    internal fun glossOf(part: AiExplainPart): String? = part.gloss
+        ?: leadingQuote.find(part.meaning)?.groupValues?.get(1)?.trim()?.takeIf(::shortGloss)
+
+    /** An explanation may quote a larger expression that covers the word the user opened. */
+    internal fun occurrence(quote: String, paragraph: String, focus: IntRange): IntRange? {
+        if (quote.isEmpty() || focus.isEmpty()) return null
+        val firstPossible = (focus.last + 1 - quote.length).coerceAtLeast(0)
+        val first = paragraph.indexOf(quote, firstPossible)
+        if (first !in firstPossible..focus.first) return null
+        if (paragraph.indexOf(quote, first + 1) in first + 1..focus.first) return null
+        return first until first + quote.length
+    }
 }
 
 /** Explanations already paid for; [clear] goes with the AI cache. */

@@ -60,6 +60,12 @@ class ZhContextRegressionTest {
         assertNull(token("他倒了一杯水然后上班。", "倒").contextMeaning)
         assertNull(token("他倒在地上。", "倒").contextMeaning)
     }
+    @Test fun tellingSomeoneNotToBotherUsesTheActiveSense() {
+        val effort = token("别费劲了，门瘪了，从里边推不开，我帮帮你啊。", "费劲")
+        assertEquals("стараться зря", engine.glossShort(effort))
+        assertEquals("стараться зря", sense(effort))
+        assertEquals("требовать усилий", sense(token("打开这扇门很费劲。", "费劲")))
+    }
     @Test fun pixieAndElfRemainDistinct() {
         assertEquals("пикси",sense(token("洛哈特把小精灵带进教室。","小精灵")))
         assertEquals("эльф",sense(token("树林里的小精灵唱着歌。","小精灵")))

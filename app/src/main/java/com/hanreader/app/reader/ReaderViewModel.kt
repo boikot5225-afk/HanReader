@@ -120,6 +120,9 @@ class ReaderViewModel @JvmOverloads constructor(app: Application,
         catch (_: Exception) { contextAi.repository.notice("Не удалось прочитать или сохранить данные проверки. Обычный словарь доступен.") }
     }
 
+    internal suspend fun useExplanationGloss(fragment: com.hanreader.app.ai.AiFragment, gloss: String, model: String): Boolean =
+        contextAi.repository.useExplanationGloss(fragment, gloss, model) { aiStillValid(fragment) }
+
     /** Automatic check of the paragraphs on screen in as few requests as possible. */
     suspend fun checkAiGroup(items: List<Pair<com.hanreader.app.ai.AiFragment, () -> Boolean>>) {
         try {

@@ -482,7 +482,9 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
                 val hasManualMeaning: (RToken) -> Boolean = { token ->
                     AiContext.manual(book.entity.id, chapter.index, bi, token, eng, userMeanings) != null
                 }
-                AiContext.overlayBook(glosses, block, bi, bookAiTerms, aiConfig.indicators, units, hasManualMeaning)
+                AiContext.overlayBook(glosses, block, bi, bookAiTerms, aiConfig.indicators, units) { token ->
+                    hasManualMeaning(token) || "@$bi:${token.start}" in glosses
+                }
                 if (appearance.markContextSenses) {
                     val contextual = ContextSenseHints.inBlock(block, bi, eng, matcher, cardsByWord,
                         rowsByBlock[bi].orEmpty(), glosses, hasManualMeaning)
@@ -1211,7 +1213,8 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
             onHighlightWholeBook = { h, on -> moveHighlight(vm, h, on, chapter, sel.block, block.tokens[sel.first].start, block.tokens[sel.last].end) },
             onNote = { h, note -> vm.updateHighlight(h.copy(note = note)) },
             onRemoveHighlight = { vm.removeHighlight(it.id) },
-            aiCheck = validAiRows.firstOrNull { it.block == sel.block && it.start <= start && it.end >= end && it.state != "checked" }
+            aiCheck = validAiRows.firstOrNull { it.block == sel.block && it.start <= start && it.end >= end && it.state == "accepted" }
+                ?: validAiRows.firstOrNull { it.block == sel.block && it.start <= start && it.end >= end && it.state != "checked" }
                 ?: validAiRows.firstOrNull { it.block == sel.block && it.termStart == start && it.termEnd >= end },
             aiAvailable = supportedAi,
             aiEnabled = aiConfig.enabled && aiConfig.consent && aiConfig.hasKey,
@@ -1225,7 +1228,16 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
             aiExplain = {
                 com.hanreader.app.ai.AiExplainPanel(com.hanreader.app.lang.Languages.current.tag, appearance.esVariant.name,
                     ChapterBuilder.sentence(block.shown, start, end), block.shown, focus = block.shown.substring(start, end),
-                    label = "Объяснить предложение", contextAi = ai)
+                    label = "Объяснить предложение", contextAi = ai, focusRange = start until end,
+                    useGloss = { range, gloss, model ->
+                        val fragment = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                            AiContext.build(book.entity.id, chapter, sel.block, aiResource, eng, userMeanings,
+                                appearance.esVariant.name, range = range)?.takeIf { candidate ->
+                                candidate.terms.singleOrNull()?.let { it.start == range.first && it.end == range.last + 1 } == true
+                            }
+                        }
+                        fragment != null && vm.useExplanationGloss(fragment, gloss, model)
+                    })
             },
             userMeanings = userMeanings,
             meaningKey = { scope, key ->

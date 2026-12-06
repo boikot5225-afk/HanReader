@@ -65,6 +65,8 @@ interface AiCheckDao {
     suspend fun context(book: Long?, context: String, article: String? = null): List<AiCheck>
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun put(rows: List<AiCheck>)
+    @Upsert
+    suspend fun putChosen(row: AiCheck)
     @Query("UPDATE ai_checks SET state = :state WHERE cacheKey = :key")
     suspend fun state(key: String, state: String)
     @Query("UPDATE ai_checks SET state = :state WHERE (bookId = :book OR articleKey = :article) AND contextHash = :context AND start = :start AND end = :end AND (translation IS NOT NULL OR pinyin IS NOT NULL)")

@@ -322,6 +322,62 @@ class ContextAiTest {
         assertEquals(3, calls)
     }
 
+    @Test fun aGlossFromTheExplanationCanReplaceACachedCheckWithoutBillingAgain() = runBlocking {
+        val text = "La pista del aeropuerto."
+        val start = text.indexOf("pista")
+        val focus = start until start + "pista".length
+        val f = AiContext.build(7, chapter(text), 0, "OEBPS/chapter.xhtml", Dictionary, emptyMap(), "ANY", range = focus)!!
+        assertEquals("checked", repo.check(f, false) { true }.single().state)
+
+        val payload = AiExplain.payload("es-ES", "ANY", text, text, focus = "pista")!!
+        reply = { AiReply(JSONObject().put("translation", "Взлётная полоса аэропорта.")
+            .put("parts", JSONArray().put(JSONObject().put("text", "pista")
+                .put("meaning", "В этом контексте речь о взлётной полосе.").put("gloss", "взлётная полоса"))).toString(), 20, true) }
+        val explained = repo.explain(payload).parts.single()
+        assertEquals(focus, AiExplain.occurrence(explained.text, text, focus))
+        val gloss = AiExplain.glossOf(explained)!!
+        assertEquals("взлётная полоса", gloss)
+        assertFalse(repo.useExplanationGloss(f.copy(protected = listOf(focus)), gloss, config.model) { true })
+        assertFalse(repo.useExplanationGloss(f, gloss, config.model) { false })
+        assertTrue(repo.useExplanationGloss(f, gloss, config.model) { true })
+
+        db.close(); db = openDb(); repo = repository()
+        val restored = repo.check(f, false) { true }.single()
+        assertEquals(gloss, restored.translation)
+        assertEquals("accepted", restored.state)
+        assertEquals(2, calls)
+        repo.setState(restored.cacheKey, "rejected")
+        assertEquals("rejected", db.aiCheckDao().get(restored.cacheKey)?.state)
+    }
+
+    @Test fun cachedChineseExplanationCanApplyThePhraseAtTheSelectedOccurrence() = runBlocking {
+        val text = "别费劲了。别费劲了，门瘪了。"
+        val focus = text.lastIndexOf("费劲").let { it until it + 2 }
+        val part = AiExplainPart("别费劲了", "bié fèi jìn le", "«Не напрягайся зря», «брось стараться» — здесь это бесполезно")
+        val cached = AiExplain.parse(AiExplain.json(AiExplanation("Не старайся зря.", listOf(part), null)).toString(), text)
+        val gloss = AiExplain.glossOf(cached.parts.single())!!
+        assertEquals("Не напрягайся зря", gloss)
+        val range = AiExplain.occurrence(part.text, text, focus)!!
+        assertEquals(text.lastIndexOf(part.text) until text.lastIndexOf(part.text) + part.text.length, range)
+        assertNull(AiExplain.occurrence("门瘪了", text, focus))
+        assertNull(AiExplain.occurrence("哈哈", "哈哈哈", 1..1))
+
+        val engine = com.hanreader.app.zh.ZhContextRegressionTest.engine
+        val prepared = engine.chapter(listOf(text), TextOptions())(text)
+        val block = ReaderBlock.Text(prepared.text, false, prepared.tokens, shown = prepared.shown)
+        val chapter = ChapterContent(0, "Test", listOf(block), 0, text.length)
+        val f = AiContext.build(7, chapter, 0, "chapter.xhtml", engine, emptyMap(), "ANY", range = range)!!
+        assertEquals(part.text, f.terms.single().original)
+        assertTrue(repo.useExplanationGloss(f, gloss, config.model) { true })
+        val full = AiContext.build(7, chapter, 0, "chapter.xhtml", engine, emptyMap(), "ANY", includeMissing = true)!!
+        val valid = AiContext.applicable(full, db.aiCheckDao().all(), config.model)
+        val overlays = mutableMapOf<String, String>()
+        AiContext.overlay(overlays, block, 0, valid, indicators = false)
+        assertEquals(gloss, overlays["@0:${range.first}"])
+        assertFalse("@0:0" in overlays)
+        assertEquals(0, calls)
+    }
+
     @Test fun sentenceIsSentOnlyForRepeatedWords() {
         fun term(f: AiFragment, word: String) = f.json().getJSONArray("terms").let { a ->
             (0 until a.length()).map { a.getJSONObject(it) }.first { it.getString("original") == word }

@@ -408,6 +408,27 @@ class AiRepository(
         explanation
     }
 
+    /** The reader explicitly chose a short meaning from an explanation already shown on screen. */
+    internal suspend fun useExplanationGloss(fragment: AiFragment, gloss: String, model: String,
+        stillValid: suspend () -> Boolean): Boolean = mutex.withLock {
+        val term = fragment.terms.singleOrNull() ?: return@withLock false
+        if (fragment.articleKey != null || !AiExplain.shortGloss(gloss) || config().model != model || !config().enabled ||
+            term.start !in fragment.boundaries || term.end !in fragment.boundaries ||
+            fragment.protected.any { it.first < term.end && it.last >= term.start }) return@withLock false
+        db.withTransaction {
+            if (!exists(fragment) || !stillValid()) return@withTransaction false
+            val pinyin = dao.context(fragment.book, fragment.contextHash).firstOrNull {
+                it.start == term.start && it.end == term.end && it.state == "accepted" && it.pinyin != null
+            }?.pinyin
+            val row = AiCheck(fragment.key(term, model), fragment.book, fragment.chapter, fragment.block, fragment.contextHash,
+                term.start, term.end, term.start, term.end, term.original, term.base, gloss, null, "low", "accepted", pinyin = pinyin)
+            dao.rejectOverlaps(fragment.book, fragment.contextHash, term.start, term.end)
+            dao.putChosen(row)
+            dao.acceptSpan(fragment.book, fragment.contextHash, term.start, term.end, gloss, pinyin = pinyin)
+            true
+        }
+    }
+
     /** One paid request: an English scene for a card picture (see [com.hanreader.app.images.CardImagePrompt]). */
     suspend fun imagePrompt(payload: JSONObject): String = mutex.withLock {
         val reply = request(payload, config())

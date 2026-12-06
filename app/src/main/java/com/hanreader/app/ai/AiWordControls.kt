@@ -68,23 +68,45 @@ internal fun AiWordControls(row: AiCheck?, enabled: Boolean, busy: Boolean, limi
  */
 @Composable
 internal fun AiExplainPanel(language: String, variant: String, text: String, paragraph: String,
-    focus: String? = null, label: String = "Объяснить с DeepSeek", contextAi: ContextAi? = null) {
+    focus: String? = null, label: String = "Объяснить с DeepSeek", contextAi: ContextAi? = null,
+    focusRange: IntRange? = null, useGloss: (suspend (IntRange, String, String) -> Boolean)? = null) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val ai = contextAi ?: remember(context) { ContextAi.get(context) }
     val c by ai.settings.config.collectAsState()
     val usage by ai.repository.usage.collectAsState()
     val scope = rememberCoroutineScope()
     val payload = remember(language, variant, text, paragraph, focus) { AiExplain.payload(language, variant, text, paragraph, focus) }
-    var result by remember(payload) { mutableStateOf<AiExplanation?>(null) }
-    var error by remember(payload) { mutableStateOf<String?>(null) }
-    var loading by remember(payload) { mutableStateOf(false) }
+    var result by remember(payload, c.model) { mutableStateOf<AiExplanation?>(null) }
+    var error by remember(payload, c.model) { mutableStateOf<String?>(null) }
+    var loading by remember(payload, c.model) { mutableStateOf(false) }
+    var applied by remember(payload, c.model, focusRange) { mutableStateOf<Pair<IntRange, String>?>(null) }
     var settings by remember { mutableStateOf(false) }
     val enabled = c.enabled && c.consent && c.hasKey
     LaunchedEffect(payload, c.model) { if (payload != null) result = ai.repository.savedExplanation(payload) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         val r = result
         when {
-            r != null -> AiExplanationView(r)
+            r != null -> {
+                AiExplanationView(r) { part ->
+                    val range = focusRange?.let { AiExplain.occurrence(part.text, paragraph, it) }
+                    val gloss = AiExplain.glossOf(part)
+                    if (enabled && useGloss != null && range != null && gloss != null) {
+                        TextButton(enabled = !loading && applied != (range to gloss), onClick = {
+                            loading = true
+                            error = null
+                            scope.launch {
+                                try {
+                                    if (useGloss(range, gloss, c.model)) applied = range to gloss
+                                    else error = "Не удалось привязать подсказку к этому месту."
+                                } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                                catch (_: Exception) { error = "Не удалось сохранить подсказку." }
+                                finally { loading = false }
+                            }
+                        }) { Text(if (applied == (range to gloss)) "Подсказка применена" else "Подставить «$gloss»") }
+                    }
+                }
+                error?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            }
             payload == null -> Text("Фрагмент слишком длинный для объяснения (более ${AiExplain.MAX_TEXT} символов).",
                 style = MaterialTheme.typography.bodySmall)
             !enabled -> TextButton(onClick = { settings = true }) { Text("Объяснение с ИИ: настроить DeepSeek") }
@@ -111,12 +133,13 @@ internal fun AiExplainPanel(language: String, variant: String, text: String, par
 }
 
 @Composable
-private fun AiExplanationView(e: AiExplanation) {
+private fun AiExplanationView(e: AiExplanation, action: @Composable (AiExplainPart) -> Unit) {
     Text(e.translation, style = MaterialTheme.typography.bodyLarge)
     for (p in e.parts) Column {
         Text(p.text + (p.reading?.let { "  $it" } ?: ""), style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.primary)
         Text(p.meaning, style = MaterialTheme.typography.bodyMedium)
+        action(p)
     }
     e.grammar?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     Text("Объяснение DeepSeek — может ошибаться.", style = MaterialTheme.typography.labelSmall,
