@@ -256,6 +256,123 @@ class ReadAloudTest {
 
     @Test
     @Config(shadows = [ManualTtsShadow::class])
+    fun missingInitializationPausesAndALateCallbackDoesNotRestartPlayback() {
+        ShadowTextToSpeech.addLanguageAvailability(Locale.SIMPLIFIED_CHINESE)
+        val reader = ReadAloud(app, trackAudio = false)
+        val tts = shadowOf(ShadowTextToSpeech.getLastTextToSpeechInstance())
+        val looper = shadowOf(Looper.getMainLooper())
+        val sentence = Sentences.of(chapter)[1]
+        reader.start(chapter, sentence.block, sentence.start)
+        looper.idleFor(Duration.ofSeconds(13))
+        assertTrue(reader.active)
+        assertFalse(reader.playing)
+        assertTrue(reader.message.contains("не отвечает"))
+
+        tts.onInitListener.onInit(TextToSpeech.SUCCESS)
+        looper.idle()
+        assertTrue(tts.spokenTextList.isEmpty())
+        reader.resume()
+        assertEquals(sentence.text, tts.lastSpokenText)
+        reader.close()
+    }
+
+    @Test
+    @Config(shadows = [ManualTtsShadow::class])
+    fun missingStartRetriesOnceThenPausesWithoutSkippingTheSentence() {
+        val (reader, tts) = newManualReader()
+        val looper = shadowOf(Looper.getMainLooper())
+        val sentence = Sentences.of(chapter)[1]
+        reader.start(chapter, sentence.block, sentence.start)
+        val stale = reader.utteranceId
+        looper.idleFor(Duration.ofSeconds(13))
+        assertEquals(listOf(sentence.text, sentence.text), tts.spokenTextList)
+        tts.utteranceProgressListener.onDone(stale)
+        looper.idleFor(Duration.ofSeconds(13))
+        assertEquals(1, reader.position)
+        assertEquals(2, tts.spokenTextList.size)
+        assertFalse(reader.playing)
+        assertTrue(reader.message.contains("не отвечает"))
+
+        reader.resume()
+        assertEquals(sentence.text, tts.lastSpokenText)
+        reader.close()
+    }
+
+    @Test
+    @Config(shadows = [ManualTtsShadow::class])
+    fun missingCompletionRestartsAtTheLastConfirmedWord() {
+        val (reader, tts) = newManualReader()
+        val looper = shadowOf(Looper.getMainLooper())
+        val list = Sentences.of(chapter)
+        val sentence = list[1]
+        reader.start(chapter, sentence.block, sentence.start)
+        val callback = tts.utteranceProgressListener
+        val id = reader.utteranceId
+        callback.onStart(id)
+        callback.onRangeStart(id, 2, 4, 0)
+        looper.idle()
+        assertEquals(sentence.start + 2, reader.confirmedOffset)
+        looper.idleFor(Duration.ofSeconds(22))
+        assertEquals(listOf(sentence.text, sentence.text.drop(2)), tts.spokenTextList)
+
+        finishCurrent(reader, tts)
+        assertEquals(list[2].text, tts.lastSpokenText)
+        reader.close()
+    }
+
+    @Test
+    @Config(shadows = [ManualTtsShadow::class])
+    fun unexpectedStopPausesButOldStopCannotInterruptNewSpeech() {
+        val (reader, tts) = newManualReader()
+        val looper = shadowOf(Looper.getMainLooper())
+        val sentence = Sentences.of(chapter)[1]
+        reader.start(chapter, sentence.block, sentence.start)
+        val callback = tts.utteranceProgressListener
+        val old = reader.utteranceId
+        callback.onStop(old, true)
+        looper.idle()
+        assertFalse(reader.playing)
+        assertTrue(reader.message.contains("прервана"))
+
+        reader.resume()
+        callback.onStop(old, true)
+        looper.idle()
+        assertTrue(reader.playing)
+        assertEquals(sentence.text, tts.lastSpokenText)
+        reader.close()
+    }
+
+    @Test
+    @Config(shadows = [ManualTtsShadow::class])
+    fun recordedSpeechFallingSilentAfterPlaybackStartsFallsBackToDirectSpeech() {
+        ShadowTextToSpeech.addLanguageAvailability(Locale.SIMPLIFIED_CHINESE)
+        val reader = ReadAloud(app)
+        val tts = shadowOf(ShadowTextToSpeech.getLastTextToSpeechInstance())
+        val looper = shadowOf(Looper.getMainLooper())
+        tts.onInitListener.onInit(TextToSpeech.SUCCESS)
+        looper.idle()
+        val sentence = Sentences.of(chapter)[1]
+        reader.start(chapter, sentence.block, sentence.start)
+        ShadowMediaPlayer.addMediaInfo(DataSource.toDataSource(tts.lastSynthesizeToFile.absolutePath),
+            ShadowMediaPlayer.MediaInfo(12_000, 0))
+        lateinit var player: ShadowMediaPlayer
+        ShadowMediaPlayer.setCreateListener { _, shadow -> player = shadow }
+        try {
+            finishCurrent(reader, tts)
+            looper.idleFor(Duration.ofMillis(200))
+            assertEquals(sentence, reader.audible)
+            player.doStop()
+            looper.idleFor(Duration.ofSeconds(6))
+            assertEquals(listOf(sentence.text), tts.spokenTextList)
+            assertEquals(1, reader.position)
+        } finally {
+            reader.close()
+            ShadowMediaPlayer.setCreateListener(null)
+        }
+    }
+
+    @Test
+    @Config(shadows = [ManualTtsShadow::class])
     fun directVoiceWithWholeSentenceMarkersContinuesOntoTheNextPageBeforeFinishingTheSentence() {
         val (reader, tts) = newManualReader()
         val sentence = Sentences.of(chapter)[1]

@@ -109,6 +109,7 @@ class ReadAloud internal constructor(
     private var pendingSpeak = false
     private val cacheDir = context.applicationContext.cacheDir
     private val audioCallbacks = Any()
+    private val speechTimeout = Any()
     private var audioPlayer: MediaPlayer? = null
     private var audioTimeline: SpeechTimeline? = null
     private var chapterBlocks: List<ReaderBlock> = emptyList()
@@ -203,6 +204,7 @@ class ReadAloud internal constructor(
     private val practiceCallbacks = Any()
     // Callbacks of a directly spoken utterance that was replaced (pause, skip) are ignored.
     private var generation = 0
+    private var retriedDirectSpeech = false
     private val markerCallbacks = Any()
     private var startedAt: Long? = null
     private var sampleRate = 0
@@ -215,6 +217,7 @@ class ReadAloud internal constructor(
 
     override fun onInit(status: Int) {
         main.post {
+            if (tts == null) return@post
             ready = status == TextToSpeech.SUCCESS
             if (!ready) { message = "Озвучка Android недоступна"; stop(); return@post }
             tts?.setOnUtteranceProgressListener(listener)
@@ -484,9 +487,10 @@ class ReadAloud internal constructor(
 
     private fun publish() = media.update()
 
-    private fun speakCurrent() {
+    private fun speakCurrent(retrying: Boolean = false) {
         releasePlayer()
         resetMarkerTiming()
+        retriedDirectSpeech = retrying
         audible = null
         word = null
         confirmedOffset = null
@@ -507,7 +511,13 @@ class ReadAloud internal constructor(
         current = s
         publish()
         val engine = tts ?: return
-        if (!ready) { pendingSpeak = true; return }
+        if (!ready) {
+            pendingSpeak = true
+            watchSpeech(SPEECH_START_TIMEOUT_MS) {
+                if (pendingSpeak) pauseUnresponsiveSpeech()
+            }
+            return
+        }
         if (!setVoice(engine)) return
         if (canTrackAudio) {
             val clip = clips.values.firstOrNull { it.index == index && it.speech == s && !it.failed }
@@ -521,7 +531,7 @@ class ReadAloud internal constructor(
                 if (clip.ready) playClip(clip)
                 else main.postAtTime({
                     if (playing && currentClip === clip && audioPlayer == null) trackedAudioFailed(clip.id)
-                }, audioCallbacks, SystemClock.uptimeMillis() + 15_000)
+                }, audioCallbacks, SystemClock.uptimeMillis() + RECORDING_TIMEOUT_MS)
                 return
             }
             canTrackAudio = false
@@ -532,10 +542,34 @@ class ReadAloud internal constructor(
         current = part
         directWords = speechWords(part, tokensFor(part))
         generation++
-        if (engine.speak(part.text, TextToSpeech.QUEUE_FLUSH, null, utteranceId) == TextToSpeech.ERROR) {
+        val id = utteranceId
+        if (engine.speak(part.text, TextToSpeech.QUEUE_FLUSH, null, id) == TextToSpeech.ERROR) {
             message = "Ошибка озвучки"
             pause()
+        } else {
+            watchSpeech(SPEECH_START_TIMEOUT_MS) { retryUnresponsiveSpeech(id) }
         }
+    }
+
+    private fun watchSpeech(delayMillis: Long, onTimeout: () -> Unit) {
+        main.removeCallbacksAndMessages(speechTimeout)
+        main.postAtTime({ onTimeout() }, speechTimeout, SystemClock.uptimeMillis() + delayMillis)
+    }
+
+    private fun retryUnresponsiveSpeech(id: String?) {
+        if (!playing || !isCurrent(id) || currentClip != null) return
+        if (retriedDirectSpeech) {
+            pauseUnresponsiveSpeech()
+            return
+        }
+        offset = restartOffset()
+        tts?.stop()
+        speakCurrent(retrying = true)
+    }
+
+    private fun pauseUnresponsiveSpeech() {
+        message = "Озвучка не отвечает. Нажми ▶, чтобы продолжить."
+        pause()
     }
 
     private fun setVoice(engine: TextToSpeech): Boolean {
@@ -584,7 +618,7 @@ class ReadAloud internal constructor(
     }
 
     private fun dropUnfinishedClips() {
-        for (clip in clips.values.toList()) if (!clip.ready && clip !== currentClip) forget(clip)
+        for (clip in clips.values.toList()) if (!clip.ready) forget(clip)
     }
 
     private fun discardClips() {
@@ -599,6 +633,7 @@ class ReadAloud internal constructor(
 
     private fun releasePlayer() {
         main.removeCallbacksAndMessages(audioCallbacks)
+        main.removeCallbacksAndMessages(speechTimeout)
         audioPlayer?.release()
         audioPlayer = null
         audioTimeline = null
@@ -638,6 +673,7 @@ class ReadAloud internal constructor(
             player.setDataSource(clip.file.absolutePath)
             player.setOnPreparedListener {
                 if (!playing || currentClip !== clip || it !== audioPlayer) return@setOnPreparedListener
+                main.removeCallbacksAndMessages(audioCallbacks)
                 try {
                     val timeline = SpeechTimeline.create(speech, tokensFor(speech), clip.sampleRate,
                         if (clip.usableMarkers) clip.markers else emptyList(), it.duration, pauses = WavPauses.read(clip.file))
@@ -660,16 +696,28 @@ class ReadAloud internal constructor(
             player.prepareAsync()
             main.postAtTime({
                 if (playing && currentClip === clip && audible == null) trackedAudioFailed(clip.id)
-            }, audioCallbacks, SystemClock.uptimeMillis() + 5_000)
+            }, audioCallbacks, SystemClock.uptimeMillis() + PLAYER_STALL_TIMEOUT_MS)
         } catch (_: Exception) {
             trackedAudioFailed(clip.id)
         }
         prefetch()
     }
 
-    private fun followPlayer(player: MediaPlayer, clip: Clip, timeline: SpeechTimeline) {
+    private fun followPlayer(
+        player: MediaPlayer,
+        clip: Clip,
+        timeline: SpeechTimeline,
+        lastPosition: Int = 0,
+        lastAdvance: Long = SystemClock.uptimeMillis(),
+    ) {
         if (!playing || currentClip !== clip || player !== audioPlayer) return
         val position = try { player.currentPosition } catch (_: IllegalStateException) {
+            trackedAudioFailed(clip.id)
+            return
+        }
+        val now = SystemClock.uptimeMillis()
+        val advancedAt = if (position > lastPosition) now else lastAdvance
+        if (now - advancedAt >= PLAYER_STALL_TIMEOUT_MS) {
             trackedAudioFailed(clip.id)
             return
         }
@@ -677,7 +725,9 @@ class ReadAloud internal constructor(
             audible = clip.speech
             showWord(timeline.wordAt(position))
         }
-        main.postAtTime({ followPlayer(player, clip, timeline) }, audioCallbacks, SystemClock.uptimeMillis() + 45)
+        main.postAtTime({
+            followPlayer(player, clip, timeline, maxOf(position, lastPosition), advancedAt)
+        }, audioCallbacks, now + 45)
     }
 
     private fun showWord(range: IntRange?, resync: Boolean = false) {
@@ -742,8 +792,11 @@ class ReadAloud internal constructor(
                 startedAt = at
                 audible = speech
                 estimatedTracking = true
-                val unitMs = when (language) { Languages.CHINESE -> 240f; Languages.JAPANESE -> 130f; else -> 85f }
-                val timeline = SpeechTimeline.create(speech, tokensFor(speech), 0, emptyList(), 0, unitMs / rate)
+                val unitMs = when (language) { Languages.CHINESE -> 240f; Languages.JAPANESE -> 130f; else -> 85f } / rate
+                // Allow slow voices and natural pauses without waiting forever for onDone.
+                val completionBudget = maxOf(20_000L, (speech.text.length * unitMs * 3).toLong() + 8_000L)
+                watchSpeech(completionBudget) { retryUnresponsiveSpeech(utteranceId) }
+                val timeline = SpeechTimeline.create(speech, tokensFor(speech), 0, emptyList(), 0, unitMs)
                 followDirectSpeech(utteranceId, at, timeline)
                 scheduleMarkers()
             }
@@ -759,6 +812,7 @@ class ReadAloud internal constructor(
                 }
                 if (!playing || !isCurrent(utteranceId)) return@post
                 main.removeCallbacksAndMessages(audioCallbacks)
+                main.removeCallbacksAndMessages(speechTimeout)
                 val end = current?.end
                 val sentence = sentences.getOrNull(index)
                 if (end != null && sentence != null && end < sentence.end) {
@@ -780,6 +834,21 @@ class ReadAloud internal constructor(
                 }
                 if (!playing || !isCurrent(utteranceId)) return@post
                 message = "Ошибка озвучки"; pause()
+            }
+        }
+
+        override fun onStop(utteranceId: String?, interrupted: Boolean) {
+            main.post {
+                val clip = clips[utteranceId]
+                if (clip != null) {
+                    if (!clip.ready) {
+                        if (clip === currentClip && playing) trackedAudioFailed(utteranceId) else forget(clip)
+                    }
+                    return@post
+                }
+                if (!playing || !isCurrent(utteranceId)) return@post
+                message = "Озвучка прервана. Нажми ▶, чтобы продолжить."
+                pause()
             }
         }
 
@@ -832,6 +901,9 @@ class ReadAloud internal constructor(
         internal val SLEEP = listOf(0, 10, 20, 30, 60, SLEEP_CHAPTER)
         /** How many sentences after the current one are recorded in advance. */
         private const val PREFETCH = 2
+        private const val RECORDING_TIMEOUT_MS = 15_000L
+        private const val SPEECH_START_TIMEOUT_MS = 12_000L
+        private const val PLAYER_STALL_TIMEOUT_MS = 5_000L
     }
 }
 
