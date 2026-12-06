@@ -29,7 +29,7 @@ class PreparedChapterCacheTest {
     }
 
     @Test fun cacheIsBoundedAndDoesNotReuseDifferentSegmentationInputs() {
-        Languages.current = Languages.ENGLISH
+        Languages.current = Languages.CHINESE
         val engine = runBlocking { com.hanreader.app.lang.LanguageEngines.core(app).await() }
         val source = TxtBook("Fixture".toByteArray(), "Fixture")
         val key = PreparedChapterKey(source, 0, engine, emptySet(), emptySet(), ScriptMode.AS_BOOK)
@@ -41,8 +41,8 @@ class PreparedChapterCacheTest {
         cache.put(key.copy(index = 2), chapter(2))
         assertNull(cache[key.copy(index = 1)])
         assertSame(first, cache[key])
-        assertNull(cache[key.copy(names = setOf("Alice"))])
-        assertNull(cache[key.copy(splits = setOf("newspapers"))])
+        assertNull(cache[key.copy(names = setOf("爱丽丝"))])
+        assertNull(cache[key.copy(splits = setOf("报纸"))])
         assertNull(cache[key.copy(script = ScriptMode.TRADITIONAL)])
         assertNull(cache[key.copy(source = TxtBook("Other".toByteArray(), "Other"))])
         cache.put(key.copy(index = 3), chapter(3, 80))
@@ -54,9 +54,9 @@ class PreparedChapterCacheTest {
     }
 
     @Test fun returningToAChapterDoesNotParseItAgainButSplittingOrReopeningInvalidatesIt() {
-        Languages.current = Languages.ENGLISH
+        Languages.current = Languages.CHINESE
         val reads = AtomicInteger()
-        val text = TxtBook("She looked for a clue in the newspapers.".toByteArray(), "Fixture")
+        val text = TxtBook("他在报纸里寻找线索。".toByteArray(), "Fixture")
         val source = object : BookSource by text {
             override val chapters = listOf(EpubChapter(0, "one", "One"), EpubChapter(1, "two", "Two"))
             override fun blocks(chapterIndex: Int): List<EpubBlock> { reads.incrementAndGet(); return text.blocks(0) }
@@ -77,7 +77,7 @@ class PreparedChapterCacheTest {
         await { vm.open.value?.let { !it.loading && it.chapter?.index == 0 } == true }
         assertSame(first, vm.open.value!!.chapter)
         assertEquals(2, reads.get())
-        runBlocking { LexiconDatabase.get(app).userSplitDao().put(UserSplit("newspapers")) }
+        runBlocking { LexiconDatabase.get(app).userSplitDao().put(UserSplit("报纸")) }
         vm.goToChapter(0)
         await { vm.open.value?.let { !it.loading && it.chapter !== first } == true }
         assertEquals(3, reads.get())

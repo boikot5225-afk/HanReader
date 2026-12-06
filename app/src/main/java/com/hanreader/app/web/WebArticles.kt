@@ -30,7 +30,7 @@ object WebArticles {
     const val MAX_CHARS = 600_000
     private const val MAX_BLOCKS = 4_000
     const val NO_TEXT = "На странице не нашлось текста статьи. Возможно, сайт показывает его только в браузере: " +
-        "выдели текст там и нажми «Поделиться» → Amauta Reader."
+        "выдели текст там и нажми «Поделиться» → HanReader."
 
     private val URL = Regex("""https?://[^\s<>"'«»“”‘’]+""", RegexOption.IGNORE_CASE)
 

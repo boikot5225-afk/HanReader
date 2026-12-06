@@ -57,7 +57,7 @@ class WikipediaRepository(context: Context,
             val connection = URL(url).openConnection() as HttpURLConnection
             connection.connectTimeout = 10_000; connection.readTimeout = 10_000
             connection.instanceFollowRedirects = false
-            connection.setRequestProperty("User-Agent", "AmautaReader/${com.hanreader.app.BuildConfig.VERSION_NAME} (https://github.com/boikot5225-afk/HanReader)")
+            connection.setRequestProperty("User-Agent", "HanReader/${com.hanreader.app.BuildConfig.VERSION_NAME} (https://github.com/boikot5225-afk/HanReader)")
             connection.setRequestProperty("Accept", "application/json")
             try {
                 if (connection.responseCode != 200) error("Wikipedia unavailable")

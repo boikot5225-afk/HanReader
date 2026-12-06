@@ -53,7 +53,7 @@ object WikiImages {
         require(trusted(url))
         val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = 10_000; c.readTimeout = 10_000; c.instanceFollowRedirects = false
-        c.setRequestProperty("User-Agent", "AmautaReader/${com.hanreader.app.BuildConfig.VERSION_NAME} (https://github.com/boikot5225-afk/HanReader)")
+        c.setRequestProperty("User-Agent", "HanReader/${com.hanreader.app.BuildConfig.VERSION_NAME} (https://github.com/boikot5225-afk/HanReader)")
         try {
             check(c.responseCode == 200)
             require(c.contentLengthLong <= MAX_BYTES)

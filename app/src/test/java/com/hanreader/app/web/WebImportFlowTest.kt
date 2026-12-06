@@ -35,17 +35,17 @@ class WebImportFlowTest {
     private val dao get() = LexiconDatabase.get(app).bookDao()
     private val loads = AtomicInteger()
     private val article = WebArticle(
-        url = "https://noticias.example.es/ciencia/rio", title = "El río vuelve a la ciudad", site = "Noticias de ejemplo",
-        author = "Ana Pérez", language = "es",
+        url = "https://noticias.example.es/ciencia/rio", title = "河流回到了城市", site = "示例新闻",
+        author = "王安", language = "zh",
         blocks = listOf(
-            WebBlock("Durante años el río estuvo escondido bajo una avenida llena de coches."),
-            WebBlock("Un nuevo parque", heading = 2),
-            WebBlock("Ahora los vecinos pasean junto al agua y los niños buscan peces cerca de los puentes."),
+            WebBlock("多年来，这条河一直藏在一条满是汽车的大街下面。"),
+            WebBlock("新的公园", heading = 2),
+            WebBlock("现在邻居们在水边散步，孩子们在桥边找小鱼。"),
         )
     )
 
     @Before fun setup() {
-        Languages.current = Languages.SPANISH
+        Languages.current = Languages.CHINESE
         runBlocking { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { LexiconDatabase.get(app).clearAllTables() } }
     }
     @After fun cleanup() { compose.activity.viewModelStore.clear(); Languages.current = previous }
@@ -67,7 +67,7 @@ class WebImportFlowTest {
     @Test fun sharedLinkBecomesABookAndTheSameLinkReopensIt() {
         var link: String? = null
         compose.setContent { LexiconTheme {
-            PasteTextDialog("Mira esto: https://noticias.example.es/ciencia/rio#comentarios",
+            PasteTextDialog("看看这个: https://noticias.example.es/ciencia/rio#comentarios",
                 busy = false, error = null, onDismiss = {}, onSave = { _, _ -> fail("not a text") }, onLink = { link = it })
         } }
         compose.onNodeWithText("Загрузить статью").performClick()
@@ -76,14 +76,14 @@ class WebImportFlowTest {
         val vm = vm { loads.incrementAndGet(); article }
         val id = import(vm, link!!).getOrThrow()
         val row = runBlocking { dao.get(id) }!!
-        assertEquals("El río vuelve a la ciudad", row.title)
-        assertEquals("Ana Pérez", row.author)
+        assertEquals("河流回到了城市", row.title)
+        assertEquals("王安", row.author)
         assertTrue(row.fileName.startsWith("web-") && row.fileName.endsWith(".epub"))
-        assertEquals(Languages.SPANISH.tag, BookLanguages.of(app, id))
+        assertEquals(Languages.CHINESE.tag, BookLanguages.of(app, id))
         BookFiles.open(File(File(app.filesDir, "books"), row.fileName)).use { book ->
             val texts = book.chapters.flatMap { book.blocks(it.index) }.filterIsInstance<EpubBlock.Text>()
-            assertTrue(texts.any { it.heading && it.text == "Un nuevo parque" })
-            assertTrue(texts.any { it.text.startsWith("Ahora los vecinos") })
+            assertTrue(texts.any { it.heading && it.text == "新的公园" })
+            assertTrue(texts.any { it.text.startsWith("现在邻居们") })
         }
 
         assertEquals(id, import(vm, link!!).getOrThrow())

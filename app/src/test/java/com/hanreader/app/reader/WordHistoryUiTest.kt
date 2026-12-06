@@ -12,7 +12,6 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.hanreader.app.*
 import com.hanreader.app.epub.TxtBook
-import com.hanreader.app.es.EsEngineTest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.*
@@ -27,7 +26,7 @@ import org.robolectric.Shadows.shadowOf
 class WordHistoryUiTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     private val app = ApplicationProvider.getApplicationContext<Application>()
-    private val engine by lazy { EsEngineTest.load() }
+    private val engine: com.hanreader.app.lang.LanguageModule = FormsTestModule
     private lateinit var db: LexiconDatabase
     private val source = EncounterSource("book:1", "Книга", 1)
     private val text = "Hablo y hablamos."

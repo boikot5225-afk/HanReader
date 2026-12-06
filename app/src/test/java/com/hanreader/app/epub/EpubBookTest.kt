@@ -57,13 +57,6 @@ class EpubBookTest {
                     val block = book.blocks(1).single() as EpubBlock.Text
                     assertEquals("今日 は 東京です。", block.text)
                     assertEquals(listOf(EpubRuby(0, 2, "こんにち"), EpubRuby(5, 6, "とう"), EpubRuby(6, 7, "きょう")), block.ruby)
-                    val chapter = com.hanreader.app.reader.ChapterBuilder.build(book, 1, com.hanreader.app.ja.JaEngineTest.engine)
-                    val tokens = (chapter.blocks.single() as com.hanreader.app.reader.ReaderBlock.Text).tokens
-                    assertEquals(block.text, tokens.joinToString("") { it.text })
-                    val today = tokens.first()
-                    assertEquals("こんにち", today.jaReading)
-                    assertTrue(today.authorRuby)
-                    assertEquals(listOf(com.hanreader.app.reader.Ruby(0, 2, "こんにち")), today.ruby)
                 }
             }
         } finally { file.delete() }

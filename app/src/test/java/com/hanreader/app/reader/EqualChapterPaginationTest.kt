@@ -70,7 +70,7 @@ class EqualChapterPaginationTest {
         source.close()
     }
     @Test fun volumeKeysTurnOnlyTheActiveReader() {
-        Languages.current = Languages.SPANISH
+        Languages.current = Languages.CHINESE
         val source = TxtBook("Una pista.".toByteArray(), "Fixture")
         val text = (1..600).joinToString(" ") { "palabra$it" }
         val p = plainWikiText(text)

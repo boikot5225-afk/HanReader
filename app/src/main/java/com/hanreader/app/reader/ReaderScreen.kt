@@ -268,13 +268,13 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     val aiReady by vm.aiReady.collectAsState()
     val aiEngine = engine
     val aiResource = book.epub.chapters.getOrNull(chapter?.index ?: -1)?.path.orEmpty()
-    val validAiRows by key(book.entity.id, chapter, engine, userMeanings, aiConfig.enabled, aiConfig.model, appearance.esVariant, aiResource) {
+    val validAiRows by key(book.entity.id, chapter, engine, userMeanings, aiConfig.enabled, aiConfig.model, aiResource) {
         produceState(emptyList<AiCheck>(), aiRows) {
             value = if (!supportedAi || !aiConfig.enabled || chapter == null || aiEngine == null) emptyList()
             else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
                 aiRows.filter { it.chapter == chapter.index }.groupBy { it.block }.flatMap { (bi, rows) ->
                     val fragment = AiContext.build(book.entity.id, chapter, bi, aiResource, aiEngine, userMeanings,
-                        appearance.esVariant.name, includeMissing = true)
+                        "ANY", includeMissing = true)
                     if (fragment == null) emptyList() else AiContext.applicable(fragment, rows, aiConfig.model).filter { row ->
                         fragment.protected.none { it.first < row.end && it.last >= row.start }
                     }
@@ -353,7 +353,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     val hideKnownGloss: (Int, RToken) -> Boolean = remember(matcher, localMeanings) {
         { block, token -> matcher.isDirectlyKnown(token) && "$block:${token.start}" !in localMeanings }
     }
-    val baseGlossFor: Map<String, String>? = chapterWork(glossScope, null, unknownSet, recommendedSet, hintFor, userMeanings, appearance.esVariant, known) {
+    val baseGlossFor: Map<String, String>? = chapterWork(glossScope, null, unknownSet, recommendedSet, hintFor, userMeanings, known) {
         val eng = engine
         // A language with an alphabet: phrases carry one hint, words their reading in context.
         val zhless = eng is com.hanreader.app.lang.AlphabeticModule
@@ -446,11 +446,11 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     val aiObscured = sheetOpen || chrome || bookNote != null || noteText != null
     val currentAiObscured by androidx.compose.runtime.rememberUpdatedState(aiObscured)
     DisposableEffect(book.entity.id, chapter, aiConfig.enabled, aiConfig.automatic, aiConfig.hasKey,
-        aiConfig.consent, aiConfig.model, appearance.esVariant, aiLifecycle) {
+        aiConfig.consent, aiConfig.model, aiLifecycle) {
         onDispose { automaticAiJob?.cancel(); automaticAiJob = null }
     }
     LaunchedEffect(book.entity.id, chapter, encounterSpans, matcher, saved, names, aiConfig,
-        userMeanings, appearance.esVariant, aiLifecycle, aiObscured, aiReady) {
+        userMeanings, aiLifecycle, aiObscured, aiReady) {
         if (!supportedAi || !aiConfig.enabled || !aiConfig.automatic || !aiConfig.hasKey || !aiReady ||
             chapter == null || aiEngine == null || aiObscured ||
             !aiLifecycle.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return@LaunchedEffect
@@ -459,7 +459,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
         val fragments = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
             encounterSpans.mapNotNull { span ->
                 AiContext.build(book.entity.id, chapter, span.block, aiResource, aiEngine, userMeanings,
-                    appearance.esVariant.name, includeMissing = true)?.let { built ->
+                    "ANY", includeMissing = true)?.let { built ->
                     AiContext.visibleTerms(built, span.start until span.end) { term ->
                         term.lemma !in saved && term.original !in names && term.lemma !in names &&
                             !matcher.isKnown(term.original) && !matcher.isKnown(term.lemma) &&
@@ -476,7 +476,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
         request.join()
     }
     var manualAiJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-    DisposableEffect(book.entity.id, chapter, aiConfig, userMeanings, appearance.esVariant, aiLifecycle) {
+    DisposableEffect(book.entity.id, chapter, aiConfig, userMeanings, aiLifecycle) {
         onDispose { manualAiJob?.cancel(); manualAiJob = null }
     }
     fun checkManualAi(target: Selection) {
@@ -488,7 +488,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
                 val end = paragraph.tokens.getOrNull(target.last)?.end ?: return@launch
                 val fragment = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
                     AiContext.build(book.entity.id, chapter, target.block, aiResource, aiEngine, userMeanings,
-                        appearance.esVariant.name, range = start until end)
+                        "ANY", range = start until end)
                 }
                 if (fragment != null) vm.checkAi(fragment, automatic = false)
                 else ai.repository.noticeWord(
@@ -943,7 +943,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
             onWikipedia = openWikipedia,
             entityPanel = entityControls,
             aiExplain = if (supportedAi) { {
-                com.hanreader.app.ai.AiExplainPanel(com.hanreader.app.lang.Languages.current.tag, appearance.esVariant.name,
+                com.hanreader.app.ai.AiExplainPanel(com.hanreader.app.lang.Languages.current.tag, "ANY",
                     block.shown.substring(start, end), block.shown, contextAi = ai)
             } } else null
         )
@@ -1051,7 +1051,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
             onAiCheck = { checkManualAi(sel) },
             onAiState = { row, state -> scope.launch { ai.repository.setState(row.cacheKey, state) } },
             aiExplain = {
-                com.hanreader.app.ai.AiExplainPanel(com.hanreader.app.lang.Languages.current.tag, appearance.esVariant.name,
+                com.hanreader.app.ai.AiExplainPanel(com.hanreader.app.lang.Languages.current.tag, "ANY",
                     ChapterBuilder.sentence(block.shown, start, end), block.shown, focus = block.shown.substring(start, end),
                     label = "Объяснить предложение", contextAi = ai)
             },
@@ -1768,8 +1768,7 @@ private fun PinyinMenu(mode: PinyinMode, onPick: (PinyinMode) -> Unit) {
     Box {
         TextButton(onClick = { open = true }) {
             Text(
-                // Japanese: furigana, «ふり».
-                (if (com.hanreader.app.lang.Languages.current == com.hanreader.app.lang.Languages.JAPANESE) "ふり" else "pīn") + when (mode) {
+                "pīn" + when (mode) {
                     PinyinMode.ALL, PinyinMode.OFF -> ""
                     PinyinMode.UNKNOWN -> "·?"
                     PinyinMode.RECOMMENDED -> "·★"
@@ -1993,6 +1992,7 @@ internal fun WordSheet(
     var correcting by remember(selection, word) { mutableStateOf(false) }
     var correctingHere by remember(selection, word) { mutableStateOf(false) }
     var details by remember(selection, word) { mutableStateOf(false) }
+    var writing by remember(selection, word) { mutableStateOf(false) }
     val growLeft = SelectionBounds.neighbour(tokens, selection.first, -1)
     val growRight = SelectionBounds.neighbour(tokens, selection.last, 1)
     val shrinkLeft = SelectionBounds.shrink(tokens, selection.first..selection.last, true)
@@ -2092,6 +2092,25 @@ internal fun WordSheet(
                 OutlinedButton(onClick = { speaker.speak(sentence, STUDY_LANGUAGE) }) {
                     Icon(LexiconIcons.Volume, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Фраза")
                 }
+                // Writing grows out of reading: the strokes of the word just met, never a test.
+                if (zh != null && word.any { it.isHan() }) {
+                    OutlinedButton(onClick = { writing = true }) {
+                        Icon(LexiconIcons.Pen, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Написать")
+                    }
+                }
+            }
+            if (writing && zh != null) {
+                val writingChars = remember(word, selection) {
+                    val inWord = tokens.subList(selection.first, selection.last + 1)
+                    val syllables = inWord.flatMap { t -> if (t.syllables.size == t.text.length) t.syllables else List(t.text.length) { "" } }
+                    word.mapIndexedNotNull { k, c ->
+                        if (!c.isHan()) null
+                        else syllables.getOrNull(k)?.takeIf { it.isNotEmpty() }.let { py ->
+                            com.hanreader.app.writing.WritingChar(c.toString(), py, zh.charGloss(c.toString(), py))
+                        }
+                    }.distinctBy { it.char }
+                }
+                com.hanreader.app.writing.WritingSheet(word, writingChars) { writing = false }
             }
             if (onReadFromHere != null) {
                 OutlinedButton(onClick = onReadFromHere, modifier = Modifier.fillMaxWidth()) {

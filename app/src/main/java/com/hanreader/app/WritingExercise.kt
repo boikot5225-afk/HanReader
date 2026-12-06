@@ -29,43 +29,11 @@ object WritingExercise {
         return out.toString()
     }
 
-    /**
-     * Character ranges of the headword inside an example, using the same rules as [cloze].
-     * Spanish cards keep the dictionary form (hablar) while the book has a form of it (habló):
-     * without an exact match, a word that starts with the stem is taken (habl-). Irregular forms
-     * (fue for ir) are not found, and the example stays hidden as before.
-     */
+    /** Character ranges of the headword inside an example, using the same rules as [cloze]. */
     fun occurrences(example: String, word: String, language: String): List<IntRange> {
         if (word.isBlank() || example.isBlank()) return emptyList()
-        val exact = headwordRegex(word, language).findAll(example).map { it.range }.toList()
-        if (language.startsWith("en")) {
-            val engine = com.hanreader.app.en.EnEngine.ready() ?: return exact
-            return (exact + engine.occurrences(example, word)).distinct().sortedBy { it.first }
-        }
-        if (exact.isNotEmpty() || !language.startsWith("es")) return exact
-        val stem = spanishStem(word) ?: return emptyList()
-        return Regex("[\\p{L}]+").findAll(example).filter { m ->
-            val w = unaccent(m.value.lowercase(Locale.ROOT))
-            w.startsWith(stem) && m.value.length <= word.length + 5
-        }.map { it.range }.toList()
+        return headwordRegex(word, language).findAll(example).map { it.range }.toList()
     }
-
-    /** habl for hablar, com for comer, cas for casa; null when too short to be safe. */
-    private fun spanishStem(word: String): String? {
-        val w = unaccent(word.trim().lowercase(Locale.ROOT))
-        if (w.contains(' ')) return null
-        val stem = when {
-            w.length >= 5 && (w.endsWith("ar") || w.endsWith("er") || w.endsWith("ir")) -> w.dropLast(2)
-            w.length >= 6 && (w.endsWith("arse") || w.endsWith("erse") || w.endsWith("irse")) -> w.dropLast(4)
-            w.length >= 4 && w.last() in "aeo" -> w.dropLast(1)
-            else -> w
-        }
-        return stem.takeIf { it.length >= 3 }
-    }
-
-    private fun unaccent(s: String): String = s.map { c ->
-        when (c) { 'á' -> 'a'; 'é' -> 'e'; 'í' -> 'i'; 'ó' -> 'o'; 'ú' -> 'u'; else -> c }
-    }.joinToString("")
 
     /**
      * Indices in the trimmed expected answer that the typed answer got wrong

@@ -37,14 +37,10 @@ class WritingExerciseTest {
         assertNull(WritingExercise.cloze("我的朋友很好。", "终于", "zh-CN"))
     }
 
-    @Test fun supportsFrenchPhraseAndJapaneseCharacters() {
+    @Test fun supportsPhrases() {
         assertEquals(
             "Je vais ____.",
             WritingExercise.cloze("Je vais prendre soin.", "prendre soin", "fr")
-        )
-        assertEquals(
-            "日本語を____。",
-            WritingExercise.cloze("日本語を勉強する。", "勉強する", "ja")
         )
     }
 
@@ -59,13 +55,5 @@ class WritingExerciseTest {
         assertEquals(setOf(3), WritingExercise.mismatches(" CAT ", "cats"))
         assertEquals(emptySet<Int>(), WritingExercise.mismatches("École", "école"))
         assertEquals(setOf(0, 1), WritingExercise.mismatches("", "ab"))
-    }
-
-    @Test
-    fun spanishFormOfTheDictionaryWordIsHidden() {
-        assertEquals("Ella ____ con su madre.", WritingExercise.cloze("Ella habló con su madre.", "hablar", "es-ES"))
-        assertEquals("Las ____ son blancas.", WritingExercise.cloze("Las casas son blancas.", "casa", "es-ES"))
-        // An irregular form is not guessed: the example stays hidden.
-        assertNull(WritingExercise.cloze("Ayer fue al mercado.", "ir", "es-ES"))
     }
 }

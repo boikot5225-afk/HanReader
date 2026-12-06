@@ -37,66 +37,21 @@ class ReadAloudTest {
     )
 
     @Test
-    fun switchingLanguagesRestoresEachPlayersSettings() {
-        ReadAloud(app, trackAudio = false, language = Languages.SPANISH).let { spanish ->
-            spanish.changeRate(1.2f)
-            spanish.changePractice(SpeechMode.SINGLE, repetitions = 5, pauseSeconds = 2, repeatPauseSeconds = 3)
-            spanish.toggleRepeat()
-            spanish.close()
-        }
-        ReadAloud(app, trackAudio = false, language = Languages.CHINESE).let { chinese ->
-            assertEquals(1.0f, chinese.rate, 0.001f)
-            assertFalse(chinese.repeat)
-            chinese.changeRate(0.8f)
-            chinese.changePractice(SpeechMode.CONTINUOUS, repetitions = 2, pauseSeconds = 5, repeatPauseSeconds = 0)
-            chinese.close()
-        }
-        ReadAloud(app, trackAudio = false, language = Languages.SPANISH).let { spanish ->
-            assertEquals(1.2f, spanish.rate, 0.001f)
-            assertEquals(SpeechMode.SINGLE, spanish.mode)
-            assertTrue(spanish.repeat)
-            assertEquals(5, spanish.repetitions)
-            assertEquals(2, spanish.pauseSeconds)
-            assertEquals(3, spanish.repeatPauseSeconds)
-            spanish.close()
-        }
-        ReadAloud(app, trackAudio = false, language = Languages.CHINESE).let { chinese ->
-            assertEquals(0.8f, chinese.rate, 0.001f)
-            assertEquals(SpeechMode.CONTINUOUS, chinese.mode)
-            assertFalse(chinese.repeat)
-            assertEquals(2, chinese.repetitions)
-            assertEquals(5, chinese.pauseSeconds)
-            assertEquals(0, chinese.repeatPauseSeconds)
-            chinese.close()
-        }
-        ReadAloud(app, trackAudio = false, language = Languages.ENGLISH).let { english ->
-            assertEquals(1.0f, english.rate, 0.001f)
-            assertEquals(SpeechMode.CONTINUOUS, english.mode)
-            assertFalse(english.repeat)
-            english.close()
-        }
-    }
-
-    @Test
-    fun oldSettingsAreTheBaselineWithoutLinkingTheLanguageProfiles() {
+    fun oldSettingsAreTheBaselineAndLaterChangesAreKept() {
         val legacy = app.getSharedPreferences("read_aloud", Context.MODE_PRIVATE)
         legacy.edit().putFloat("rate", 0.8f).putString("mode", "REPEAT").putInt("repetitions", 5)
             .putInt("sentence_pause", 2).putInt("pause_seconds", 3).commit()
 
         ReadAloud(app, trackAudio = false, language = Languages.CHINESE).let { chinese ->
+            assertEquals(0.8f, chinese.rate, 0.001f)
+            assertEquals(SpeechMode.CONTINUOUS, chinese.mode)
             assertTrue(chinese.repeat)
+            assertEquals(5, chinese.repetitions)
+            assertEquals(2, chinese.pauseSeconds)
+            assertEquals(3, chinese.repeatPauseSeconds)
             chinese.changeRate(0.6f)
             chinese.toggleRepeat()
             chinese.close()
-        }
-        ReadAloud(app, trackAudio = false, language = Languages.SPANISH).let { spanish ->
-            assertEquals(0.8f, spanish.rate, 0.001f)
-            assertEquals(SpeechMode.CONTINUOUS, spanish.mode)
-            assertTrue(spanish.repeat)
-            assertEquals(5, spanish.repetitions)
-            assertEquals(2, spanish.pauseSeconds)
-            assertEquals(3, spanish.repeatPauseSeconds)
-            spanish.close()
         }
         ReadAloud(app, trackAudio = false, language = Languages.CHINESE).let { chinese ->
             assertEquals(0.6f, chinese.rate, 0.001f)

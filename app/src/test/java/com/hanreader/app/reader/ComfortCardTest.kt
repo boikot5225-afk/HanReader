@@ -11,7 +11,6 @@ import androidx.test.core.app.ApplicationProvider
 import com.hanreader.app.Speaker
 import com.hanreader.app.ai.AiCheck
 import com.hanreader.app.ai.AI_UNCHANGED_MESSAGE
-import com.hanreader.app.es.EsEngineTest
 import com.hanreader.app.lang.Languages
 import com.hanreader.app.lang.LanguageModule
 import com.hanreader.app.lang.TextOptions
@@ -27,7 +26,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** Exercises the actual WordSheet, with original examples and the real language engines. */
+/** Exercises the actual WordSheet, with original examples and the real Chinese engine. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk=[34],qualifiers="w360dp-h800dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -106,17 +105,6 @@ class ComfortCardTest {
         assertEquals(1,ReadingChecks.load(app).flagged)
         assertEquals(1,ReadingChecks.load(app).corrected)
     }
-    @Test fun spanishSelectionExpandsThroughASpaceWithoutCountingAnotherLookup() {
-        Languages.current=Languages.SPANISH
-        show(EsEngineTest.load(),"Una casa grande.","casa")
-        compose.onNodeWithText("Границы выделения").performScrollTo().performClick()
-        compose.onNodeWithText("слово →").performScrollTo().performClick()
-        compose.onNodeWithText("casa grande",substring=false).assertExists()
-        compose.onNodeWithText("Убрать справа").performScrollTo().performClick()
-        assertEquals(1,ReadingChecks.load(app).opened)
-        assertEquals(2,ReadingChecks.load(app).boundaries)
-    }
-
     @Test fun translationAndAiStatusStayVisibleWhileDetailsOpenOnDemand() {
         Languages.current = Languages.CHINESE
         var wikiOpened = false

@@ -28,7 +28,7 @@ import org.robolectric.annotation.GraphicsMode
 class GlossStabilityTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     private val previous = Languages.current
-    @Before fun setup() { Languages.current = Languages.SPANISH }
+    @Before fun setup() { Languages.current = Languages.CHINESE }
     @After fun cleanup() { compose.activity.viewModelStore.clear(); Languages.current = previous }
 
     @Test fun recomputingKnownWordsKeepsOtherHintsVisibleUntilTheNewResult() {
@@ -67,7 +67,7 @@ class GlossStabilityTest {
         return ReaderBlock.Text(text, false, tokens)
     }
 
-    @Test fun changingHintsReusesWordPlacementForAllThreeLanguages() {
+    @Test fun changingHintsReusesWordPlacement() {
         var paragraph by mutableStateOf(block())
         var hints by mutableStateOf<Map<String, String>?>(emptyMap())
         var only by mutableStateOf<Set<Int>?>(null)
@@ -82,8 +82,6 @@ class GlossStabilityTest {
             SideEffect { current = laid }
         } }
         for ((language, words) in listOf(
-            Languages.SPANISH to listOf("Buscaba", "una", "pista", "en", "los", "periódicos"),
-            Languages.ENGLISH to listOf("She", "looked", "for", "a", "clue", "in", "newspapers"),
             Languages.CHINESE to listOf("他", "在", "报纸", "寻找", "线索")
         )) {
             val text = words.joinToString(" ")

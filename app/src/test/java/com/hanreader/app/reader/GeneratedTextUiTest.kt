@@ -50,14 +50,14 @@ class GeneratedTextUiTest {
         var sent: Pair<String, JSONObject>? = null
         val ai = ContextAi(app, settings, AiClient { _, model, payload ->
             sent = model to payload
-            AiReply("""{"title":"La llave","paragraphs":["Ana encontró una llave en la estación."],"synopsis":"Ana tiene la llave."}""", 65, true)
+            AiReply("""{"title":"钥匙","paragraphs":["安娜在车站找到了一把钥匙。"],"synopsis":"安娜有了钥匙。"}""", 65, true)
         })
         val opened = AtomicReference<Pair<Long, Int>?>()
         try {
-            Languages.current = Languages.SPANISH
+            Languages.current = Languages.CHINESE
             val vm = ReaderViewModel(app, ai)
             compose.setContent { LexiconTheme { GeneratedTextSheet(vm, { id, chapter -> opened.set(id to chapter) }, {}) } }
-            for (label in listOf("A2", "Хоррор", "Flash")) {
+            for (label in listOf("HSK 3.0 2", "Хоррор", "Flash")) {
                 val chip = compose.onNodeWithText(label).performScrollTo()
                 chip.performSemanticsAction(SemanticsActions.OnClick)
                 chip.assertIsSelected()
@@ -70,10 +70,10 @@ class GeneratedTextUiTest {
             val (model, request) = checkNotNull(sent)
             val (id, chapter) = checkNotNull(opened.get()) { "Generation state: ${vm.textGeneration.value}" }
             assertEquals(TextModel.FLASH.id, model)
-            assertEquals("A2", request.getString("level"))
+            assertEquals("HSK 3.0 2", request.getString("level"))
             assertEquals("Хоррор", request.getString("genre"))
             assertEquals(0, chapter)
-            assertEquals("La llave", runBlocking { LexiconDatabase.get(app).bookDao().get(id)?.title })
+            assertEquals("钥匙", runBlocking { LexiconDatabase.get(app).bookDao().get(id)?.title })
         } finally {
             opened.get()?.first?.let { id -> runBlocking {
                 val dao = LexiconDatabase.get(app).bookDao()

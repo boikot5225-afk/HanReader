@@ -30,11 +30,11 @@ class BookKnowledgeFlowTest {
     private lateinit var vm: ReaderViewModel
     private fun await(condition: () -> Boolean) { compose.waitUntil(30_000) { shadowOf(Looper.getMainLooper()).idle(); condition() } }
     @Before fun setup() {
-        Languages.current = Languages.SPANISH
+        Languages.current = Languages.CHINESE
         runBlocking { withContext(Dispatchers.IO) { db.clearAllTables() } }
         vm = ReaderViewModel(app); compose.activity.viewModelStore.put("reader", vm)
         var result: Result<Long>? = null
-        vm.importText("Fixture", "Cuando Osiel Cárdenas llegó a la casa, Cárdenas pidió ayuda. El hombre estaba en la casa.") { result = it }
+        vm.importText("Fixture", "王小明来到家里，小明请大家帮忙。那个人在家里。") { result = it }
         await { result != null }; vm.openBook(result!!.getOrThrow())
         await { vm.open.value?.let { !it.loading && it.chapter != null && it.entity.analyzedTokens > 0 } == true && vm.analysis.value.isEmpty() }
     }
@@ -42,7 +42,7 @@ class BookKnowledgeFlowTest {
     private fun rows() = runBlocking { db.highlightDao().all().filter { it.bookId == vm.open.value!!.entity.id } }
     private fun create(): Highlight {
         var result: Result<Unit>? = null
-        vm.linkEntity("Osiel Cárdenas", null, "Основная заметка") { result = it }
+        vm.linkEntity("王小明", null, "Основная заметка") { result = it }
         await { result != null }; result!!.getOrThrow()
         return rows().first { it.chapterIndex == -1 }
     }
@@ -50,8 +50,8 @@ class BookKnowledgeFlowTest {
         val o = vm.open.value!!; val c = o.chapter!!
         val bi = c.blocks.indexOfFirst { it is ReaderBlock.Text }
         val b = c.blocks[bi] as ReaderBlock.Text
-        val start = b.shown.lastIndexOf("Cárdenas")
-        return WikiNoteTarget(o.entity.id, c.index, c.title, bi, start, start + 8, "Cárdenas", b.shown, "Osiel Cárdenas")
+        val start = b.shown.lastIndexOf("小明")
+        return WikiNoteTarget(o.entity.id, c.index, c.title, bi, start, start + 2, "小明", b.shown, "王小明")
     }
 
     @Test fun quoteIsIdempotentPreservesManualNotesAndSurvivesAnotherViewModelAndDetach() {
@@ -78,7 +78,7 @@ class BookKnowledgeFlowTest {
 
     @Test fun oldWikiNoteCanBePromotedAndSharedWikiSaveAddsAPassageWithoutDeletingSources() {
         val t = target()
-        val article = WikiArticle("es", 42, "Osiel Cárdenas", "Определение", 321, 1234, false)
+        val article = WikiArticle("zh", 42, "王小明", "Определение", 321, 1234, false)
         runBlocking { vm.saveWikipediaNote(t, article, article.extract) }
         val local = rows().single()
         assertFalse(BookKnowledge.entries(t.book, rows()).single().shared)
@@ -121,7 +121,7 @@ class BookKnowledgeFlowTest {
         } }
         compose.onNodeWithText("Найти в записях").performTextReplacement("Ничего")
         compose.onNodeWithText("Ничего не найдено").assertExists()
-        compose.onNodeWithText("Найти в записях").performTextReplacement("Cárdenas")
+        compose.onNodeWithText("Найти в записях").performTextReplacement("小明")
         compose.onNodeWithText(owner.text).performClick()
         compose.onNodeWithText("Общая запись книги").assertExists()
         compose.onNodeWithText("Экспортировать запись").performScrollTo().performClick()

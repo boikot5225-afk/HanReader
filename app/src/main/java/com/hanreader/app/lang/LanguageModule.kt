@@ -204,53 +204,8 @@ object Languages {
         appearanceKnownWords = setOf("门口")
     )
 
-    val SPANISH = LanguageInfo(
-        tag = "es-ES",
-        title = "Испанский",
-        readingTitle = null,
-        levelsTitle = "A1–C2",
-        sentenceEnd = ".!?…;\n",
-        voiceMissing = "Нет испанского голоса. Установи его: Настройки Android → Синтез речи",
-        noWordsMessage = "В тексте нет испанских слов",
-        isWordChar = { it.isLetter() },
-        legacyCharset = "windows-1252",
-        hyphenate = com.hanreader.app.es.EsHyphenator::points,
-        ownsWord = { w -> w.isNotEmpty() && w.all { !it.isLetter() || Character.UnicodeScript.of(it.code) == Character.UnicodeScript.LATIN } && w.any { it.isLetter() } },
-        bookAdjective = "испанскую",
-        markers = setOf("de", "la", "que", "el", "en", "y", "los", "se", "del", "las", "un", "por", "con", "no", "una",
-            "su", "para", "es", "al", "lo", "como", "más", "pero", "sus", "le", "ya", "o", "fue", "este", "ha", "sí", "porque"),
-        appearanceSample = "Aquella noche no dejó de llover. La farola daba poca luz, y él esperaba en la puerta a alguien que no iba a venir.",
-        appearanceKnownWords = setOf("puerta")
-    )
-
-    val ENGLISH = LanguageInfo(
-        tag = "en-US", title = "Английский", readingTitle = null, levelsTitle = "A1–C2",
-        sentenceEnd = ".!?…;\n",
-        voiceMissing = "Нет английского голоса. Установи его: Настройки Android → Синтез речи",
-        noWordsMessage = "В тексте нет английских слов",
-        isWordChar = { it.isLetter() && Character.UnicodeScript.of(it.code) == Character.UnicodeScript.LATIN },
-        legacyCharset = "windows-1252", ownsWord = SPANISH.ownsWord, bookAdjective = "английскую",
-        markers = setOf("the", "and", "of", "to", "in", "is", "was", "it", "that", "he", "for", "with", "as", "on",
-            "his", "at", "by", "be", "this", "had", "not", "are", "but", "from", "they", "you", "she", "we", "have", "were"),
-        appearanceSample = "That night the rain did not stop. He stood by the door, waiting for someone who would never come.",
-        appearanceKnownWords = setOf("door")
-    )
-
-    val JAPANESE = LanguageInfo(
-        tag = "ja-JP", title = "Японский", readingTitle = "фуригана", levelsTitle = "JLPT",
-        sentenceEnd = "。！？!?…\n",
-        voiceMissing = "Нет японского голоса. Установи его: Настройки Android → Синтез речи",
-        noWordsMessage = "В тексте нет японских слов",
-        isWordChar = com.hanreader.app.ja.JaScript::isJapanese,
-        legacyCharset = "Shift_JIS",
-        ownsWord = { w -> w.any(com.hanreader.app.ja.JaScript::isJapanese) },
-        bookAdjective = "японскую",
-        appearanceSample = "その夜は雨がずっと降っていた。街灯は暗く、彼は来るはずのない人を戸口で待っていた。",
-        appearanceKnownWords = setOf("雨")
-    )
-
     /** Append languages: statistics keep their days by the index here. */
-    val ALL = listOf(CHINESE, SPANISH, ENGLISH, JAPANESE)
+    val ALL = listOf(CHINESE)
 
     /**
      * The languages this app reads, in the order of BuildConfig.LANGUAGES ("es,zh": Spanish and
@@ -263,9 +218,10 @@ object Languages {
 
     /**
      * The language of a stored word from before words carried one (marks, names, meanings, old
-     * backups): Chinese if it has a Chinese character, else Spanish, the only other language then.
+     * backups): Chinese if it has a Chinese character, else Spanish, the only other language then
+     * (kept as a tag, so such words never count as Chinese).
      */
-    fun legacyOf(word: String): String = if (word.any { it.isHan() }) CHINESE.tag else SPANISH.tag
+    fun legacyOf(word: String): String = if (word.any { it.isHan() }) CHINESE.tag else "es-ES"
 
     /** The language a book or setting falls back to: the app's first one. */
     val default: LanguageInfo get() = AVAILABLE.first()
@@ -280,7 +236,6 @@ object Languages {
     fun init(context: Context) {
         val tag = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null)
         current = AVAILABLE.firstOrNull { it.tag == tag } ?: default
-        if (current == ENGLISH) LanguageEngines.warmUp(context)
     }
 
     /** Saves [language] as the one to read; takes effect after a restart ([restart]). */
@@ -319,18 +274,6 @@ object LanguageEngines {
                 override fun warmUp(context: Context) = com.hanreader.app.reader.ZhEngine.warmUp(context)
                 override fun core(context: Context) = com.hanreader.app.reader.ZhEngine.core(context)
                 override fun release() = com.hanreader.app.reader.ZhEngine.release()
-            },
-            Languages.SPANISH to object : EngineLoader {
-                override fun warmUp(context: Context) = com.hanreader.app.es.EsEngine.warmUp(context)
-                override fun release() = com.hanreader.app.es.EsEngine.release()
-            },
-            Languages.ENGLISH to object : EngineLoader {
-                override fun warmUp(context: Context) = com.hanreader.app.en.EnEngine.warmUp(context)
-                override fun release() = com.hanreader.app.en.EnEngine.release()
-            },
-            Languages.JAPANESE to object : EngineLoader {
-                override fun warmUp(context: Context) = com.hanreader.app.ja.JaEngine.warmUp(context)
-                override fun release() = com.hanreader.app.ja.JaEngine.release()
             }
         )
     }

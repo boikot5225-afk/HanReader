@@ -34,14 +34,14 @@ class WikipediaAiTest {
     private val app = ApplicationProvider.getApplicationContext<Application>()
     private val previousLanguage = Languages.current
     private val previousAppearance = AppearanceStore.appearance.value
-    private val article = WikiArticle("es",42,"Una investigación","Introducción.",321,1234,false)
+    private val article = WikiArticle("zh",42,"Una investigación","Introducción.",321,1234,false)
     private val source = object : WikipediaSource {
         override suspend fun search(language: String, query: String) = emptyList<WikiHit>()
         override suspend fun article(language: String, id: Long) = article
         override suspend fun translation(article: WikiArticle, language: String): WikiArticle? = null
     }
     private val dictionary = object : LanguageModule {
-        override val info = Languages.SPANISH
+        override val info = Languages.CHINESE
         override fun chapter(paragraphs: List<String>, options: TextOptions): (String) -> PreparedText = { text ->
             PreparedText(text,text,Regex("\\p{L}+|\\s+|[^\\p{L}\\s]").findAll(text).map {
                 RToken(it.value,"",if(it.value.any(Char::isLetter)) TokenKind.HAN else if(it.value.isBlank()) TokenKind.SPACE else TokenKind.PUNCT,
@@ -75,7 +75,7 @@ class WikipediaAiTest {
     }
     private fun await(condition: () -> Boolean) { compose.waitUntil(30_000) { shadowOf(Looper.getMainLooper()).idle(); condition() } }
     @Before fun setup() {
-        Languages.current = Languages.SPANISH
+        Languages.current = Languages.CHINESE
         AppearanceStore.update { it.copy(mode = ReadingMode.SCROLL,gloss = GlossMode.UNKNOWN,markUnknown = true) }
         app.getSharedPreferences("wiki_reading_positions",0).edit().clear().commit()
         app.getSharedPreferences("context_ai",0).edit().clear().commit()

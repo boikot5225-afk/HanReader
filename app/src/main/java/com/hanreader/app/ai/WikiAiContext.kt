@@ -17,7 +17,7 @@ internal object WikiAiContext {
         }
         return try {
             AiContext.build(0, reading.textChapter, block, "wikipedia:$key:${appearance.script.name}", engine,
-                meanings.filterKeys { !ContextMeanings.isScoped(it) }, appearance.esVariant.name, glosses, range, includeMissing)
+                meanings.filterKeys { !ContextMeanings.isScoped(it) }, "ANY", glosses, range, includeMissing)
                 ?.copy(articleKey = key)
         } catch (e: kotlinx.coroutines.CancellationException) { throw e }
         catch (_: Exception) { null } // Unsupported source transformations must not crash ordinary reading.

@@ -1,4 +1,21 @@
-# Amauta Reader (HanReader) — передача дел следующей сессии
+# HanReader — передача дел следующей сессии
+
+## HanReader 0.41.0 — отдельное китайское приложение с письмом (`experiment/hanreader-zh`)
+
+- Основа — `japanese` (0.40.9). applicationId `com.hanreader.app`, имя HanReader,
+  versionCode 114 (ставится поверх старой beta 0.22.0), `LANGUAGES = "zh"`, иконка HanReader.
+- Удалены пакеты `es/`, `en/`, `ja/`, их ассеты, `data/`, демо-книги, тесты, Kuromoji и
+  испанские варианты оформления. Нейтральная инфраструктура (`LanguageModule`, `Alphabetic`,
+  поля `RToken` для ruby) оставлена; промпты DeepSeek не трогались, чтобы не сбить кеш.
+- `writing/` — движок письма из Chinese (StrokeMatcher, CharacterWritingPad,
+  HanziStrokeDataRepository, жесты) + новые StrokeOrderAnimation и WritingSheet.
+  Вход — кнопка «Написать» в карточке слова (ReaderScreen, WordSheet).
+- Проверка только через CI: локально Google Maven недоступен.
+- Следующее: «Иероглифы главы» в PrepareChapterSheet, письмо после главы, режим письма
+  в повторениях, учёт «знакомых иероглифов».
+
+---
+
 
 Состояние на 26 ноября 2026, исходники **0.32.0** (versionCode 85), ветка **`amauta`**.
 

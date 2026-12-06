@@ -36,14 +36,14 @@ class WikipediaNotesTest {
         var searches = 0; var saved = ""
         val source = object : WikipediaSource {
             override suspend fun search(language: String, query: String): List<WikiHit> {
-                searches++; assertEquals("Cognitive dissonance", query)
+                searches++; assertEquals("认知失调", query)
                 return listOf(WikiHit(42, article.title, "Психология"))
             }
             override suspend fun article(language: String, id: Long) = article
             override suspend fun translation(article: WikiArticle, language: String) = null
         }
-        val target = WikiNoteTarget(1, 0, "Chapter", 0, 0, 20, "Cognitive dissonance", "He studied cognitive dissonance.")
-        compose.setContent { LexiconTheme { WikipediaSheet(target, "en-US", source,
+        val target = WikiNoteTarget(1, 0, "Chapter", 0, 2, 6, "认知失调", "他研究认知失调。")
+        compose.setContent { LexiconTheme { WikipediaSheet(target, Languages.CHINESE.tag, source,
             onSave = { selected, definition -> saved = wikipediaNote(target, selected, definition) }, onDismiss = {}) } }
         compose.waitForIdle(); assertEquals(0, searches)
         compose.onNodeWithText("Найти", substring = false).performScrollTo().performClick()
@@ -66,7 +66,7 @@ class WikipediaNotesTest {
         assertTrue(runCatching { wikipediaNote(target, article.copy(ambiguous = true), "Definition") }.isFailure)
     }
     @Test fun existingNotesArePreservedAndWikiNotePersistsInBackupAndAfterReopening() {
-        Languages.current = Languages.ENGLISH
+        Languages.current = Languages.CHINESE
         val vm = ReaderViewModel(app)
         compose.activity.viewModelStore.put("reader", vm)
         var id: Long? = null
@@ -92,7 +92,7 @@ class WikipediaNotesTest {
         assertTrue(markdown.contains(article.revisionUrl)); assertTrue(markdown.contains(target.term))
         val book = vm.open.value!!.entity
         val backup = Backup(1, emptyList(), emptyList(), emptyList(), library = LibraryBackup(listOf(book),
-            emptyList(), rows, emptyList(), languages = mapOf(book.id to Languages.ENGLISH.tag)))
+            emptyList(), rows, emptyList(), languages = mapOf(book.id to Languages.CHINESE.tag)))
         assertEquals(rows.map { it.copy(id = 0) }, BackupFormat.decode(BackupFormat.encode(backup)).library!!.highlights)
         vm.closeBook(); vm.openBook(id!!)
         await { vm.open.value?.let { !it.loading && it.chapter != null } == true }
@@ -102,7 +102,7 @@ class WikipediaNotesTest {
     }
     @Test fun phraseSelectionOffersWikipediaAndNetworkErrorsNeverSaveANote() {
         var opened = false
-        compose.setContent { LexiconTheme { PhraseSheet("cognitive dissonance", "", null, false,
+        compose.setContent { LexiconTheme { PhraseSheet("认知失调", "", null, false,
             onSentence = {}, onColor = { _, _, _ -> }, onNote = { _, _ -> }, onRemove = {}, onDismiss = {},
             onWikipedia = { opened = true }) } }
         compose.onNodeWithText("Найти в Википедии").performClick()
@@ -116,7 +116,7 @@ class WikipediaNotesTest {
             override suspend fun translation(article: WikiArticle, language: String): WikiArticle? = null
         }
         compose.setContent { LexiconTheme { WikipediaSheet(WikiNoteTarget(1, 0, "Chapter", 0, 0, 4, "term", "secret book sentence"),
-            "es-ES", source, { _, _ -> saves++ }, {}) } }
+            Languages.CHINESE.tag, source, { _, _ -> saves++ }, {}) } }
         compose.onNodeWithText("Найти", substring = false).performScrollTo().performClick()
         await { calls == 1 }
         compose.onNodeWithText("Не удалось получить данные Википедии.", substring = true).assertExists()

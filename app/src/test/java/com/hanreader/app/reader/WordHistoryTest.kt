@@ -4,9 +4,7 @@ import android.app.Application
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.hanreader.app.*
-import com.hanreader.app.en.EnEngineTest
 import com.hanreader.app.epub.TxtBook
-import com.hanreader.app.es.EsEngineTest
 import com.hanreader.app.zh.ZhSegmenterTest
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
@@ -21,7 +19,7 @@ import androidx.compose.ui.geometry.Rect
 @Config(sdk = [34])
 class WordHistoryTest {
     private val app = ApplicationProvider.getApplicationContext<Application>()
-    private val engine by lazy { EsEngineTest.load() }
+    private val engine: com.hanreader.app.lang.LanguageModule = FormsTestModule
     private lateinit var db: LexiconDatabase
     private val source = EncounterSource("book:1", "Книга", 1)
     private fun chapter(text: String) = ChapterBuilder.build(TxtBook(text.toByteArray(), "Test"), 0, engine)
@@ -107,14 +105,14 @@ class WordHistoryTest {
     @Test fun differentSourcesAndChangedTextStaySeparate() = runBlocking {
         val dao = db.wordHistoryDao()
         dao.record(batch())
-        dao.record(batch(source = EncounterSource("wiki:es:42", "Статья")))
+        dao.record(batch(source = EncounterSource("wiki:zh:42", "Статья")))
         dao.record(batch("Hablo y hablamos mucho."))
         assertEquals(WordHistoryStats(6, 0, 2), dao.stats(engine.info.tag, "hablar").first())
         assertEquals(setOf("Книга", "Статья"), dao.contexts(engine.info.tag, "hablar").first().map { it.title }.toSet())
     }
     @Test fun deletionCascadesAndLateBookWriteDoesNotResurrectHistory() = runBlocking {
         val dao = db.wordHistoryDao()
-        dao.record(batch()); dao.record(batch(source = EncounterSource("wiki:es:42", "Статья")))
+        dao.record(batch()); dao.record(batch(source = EncounterSource("wiki:zh:42", "Статья")))
         db.bookDao().delete(1)
         assertEquals(2, dao.stats(engine.info.tag, "hablar").first().encounters)
         assertTrue(runCatching { dao.record(batch()) }.isFailure)
@@ -133,19 +131,13 @@ class WordHistoryTest {
         app.deleteDatabase(name)
         fun open() = Room.databaseBuilder(app, LexiconDatabase::class.java, name).build()
         val initial = open()
-        initial.wordHistoryDao().record(batch(source = EncounterSource("wiki:es:42", "Статья")), true)
+        initial.wordHistoryDao().record(batch(source = EncounterSource("wiki:zh:42", "Статья")), true)
         initial.close()
         val reopened = open()
         try { assertEquals(WordHistoryStats(2, 2, 1), reopened.wordHistoryDao().stats(engine.info.tag, "hablar").first()) }
         finally { reopened.close(); app.deleteDatabase(name) }
     }
-    @Test fun chineseAndEnglishUseTheirOwnLemmasAndLanguageNamespaces() {
-        val en = EnEngineTest.engine
-        val text = "A teacher and teachers."
-        val ch = ChapterBuilder.build(TxtBook(text.toByteArray(), "Test"), 0, en)
-        val result = WordHistory.batch(EncounterSource("wiki:en:1", "English"), ch, listOf(WikiVisibleSpan(0, 0, text.length)), en)
-        assertEquals(2, result.words.count { it.lemma == "teacher" })
-        assertTrue(result.words.all { it.language == en.info.tag })
+    @Test fun chineseUsesItsOwnLemmasAndLanguageNamespace() {
         val zh = ZhEngine(ZhSegmenterTest.dict, 0)
         val chinese = "他去图书馆。图书馆有书。"
         val zhChapter = ChapterBuilder.build(TxtBook(chinese.toByteArray(), "Test"), 0, zh)

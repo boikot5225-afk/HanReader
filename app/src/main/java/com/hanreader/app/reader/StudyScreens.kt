@@ -299,7 +299,7 @@ internal fun refineTargets(chosen: List<StudyCandidate>): List<Pair<StudyCandida
 /** One request's worth of fragments: one per paragraph, with every chosen place in it as a term. */
 internal fun refineFragments(book: Long, chapter: ChapterContent, resource: String, engine: com.hanreader.app.lang.LanguageModule,
     meanings: Map<String, String>, targets: List<Pair<StudyCandidate, List<MeaningGroup>>>): List<com.hanreader.app.ai.AiFragment> {
-    val variant = com.hanreader.app.AppearanceStore.appearance.value.esVariant.name
+    val variant = "ANY"
     return targets.flatMap { it.second }.groupBy { it.block }.mapNotNull { (bi, groups) ->
         val parts = groups.mapNotNull { g ->
             com.hanreader.app.ai.AiContext.build(book, chapter, bi, resource, engine, meanings, variant, range = g.start until g.end)

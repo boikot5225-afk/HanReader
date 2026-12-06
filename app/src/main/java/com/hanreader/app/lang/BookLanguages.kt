@@ -2,8 +2,6 @@ package com.hanreader.app.lang
 
 import android.content.Context
 import com.hanreader.app.epub.BookSource
-import com.hanreader.app.epub.EpubBlock
-import com.hanreader.app.zh.isHan
 
 /**
  * The language of each book, kept in the app's settings (book id -> tag), so the database schema
@@ -48,84 +46,25 @@ object BookLanguages {
     fun detect(book: BookSource): LanguageInfo =
         recognize(book).takeIf { it in Languages.AVAILABLE || it == Languages.current } ?: Languages.current
 
-    /**
-     * Japanese when a fair share of the letters are kana; Chinese when a good share of the letters in the first chapters are Chinese characters; else the
-     * language with an alphabet whose commonest words ([LanguageInfo.markers]) the text uses most.
-     */
-    fun recognize(book: BookSource): LanguageInfo {
-        var han = 0
-        var kana = 0
-        var letters = 0
-        val alphabetic = Languages.ALL.filter { it.markers.isNotEmpty() }
-        val hits = IntArray(alphabetic.size)
-        val word = StringBuilder()
-        fun endWord() {
-            if (word.isEmpty()) return
-            val w = word.toString().lowercase()
-            alphabetic.forEachIndexed { i, l -> if (w in l.markers) hits[i]++ }
-            word.setLength(0)
-        }
-        for (c in book.chapters.take(10)) {
-            for (b in book.blocks(c.index)) {
-                val t = (b as? EpubBlock.Text)?.text ?: continue
-                for (ch in t) {
-                    if (ch.isLetter()) {
-                        letters++
-                        if (ch.isHan()) { han++; endWord() }
-                        else if (com.hanreader.app.ja.JaScript.isKana(ch)) { kana++; endWord() }
-                        else word.append(ch)
-                    } else endWord()
-                }
-                endWord()
-                if (letters > 20_000) break
-            }
-            if (letters > 20_000) break
-        }
-        // Japanese writes its endings and particles in kana: a fair share of kana is never Chinese.
-        if (letters > 0 && kana * 5 >= letters) return Languages.JAPANESE
-        if (letters > 0 && han * 3 >= letters) return Languages.CHINESE
-        val best = hits.indices.maxByOrNull { hits[it] } ?: return Languages.SPANISH
-        return alphabetic[best]
-    }
+    /** HanReader reads Chinese only: every book is a Chinese one. */
+    @Suppress("UNUSED_PARAMETER")
+    fun recognize(book: BookSource): LanguageInfo = Languages.CHINESE
 }
 
 /**
- * Reading time, pages and reviews by day are kept per language in the same table (no schema
- * change): Chinese days under the date itself (20261109, as before), another language's days under
- * the date plus its offset (Spanish: 1 020 261 109). Statistics show the current language's days.
+ * Reading time, pages and reviews by day, under the date itself (20261109). Amauta Reader kept other
+ * languages' days under the date plus an offset; such rows are not HanReader's and are skipped.
  */
 object LanguageDays {
-    private const val JAPANESE_OFFSET = 100_000_000
-    private const val OLD_JAPANESE_OFFSET = -1_294_967_296 // 3_000_000_000 stored as an Int in 0.40.x
     private val dates = 19_000_101..29_991_231
 
-    private fun offset(language: LanguageInfo): Int = when (language) {
-        Languages.SPANISH -> 1_000_000_000
-        Languages.ENGLISH -> 2_000_000_000
-        Languages.JAPANESE -> JAPANESE_OFFSET
-        else -> 0
-    }
+    /** Backup validation: a plain date (days of other languages from Amauta backups are dropped). */
+    fun isValidKey(day: Int): Boolean = day in dates
 
-    /** Backup validation must allow the language offset, as well as old Chinese dates. */
-    fun isValidKey(day: Int): Boolean = (day - OLD_JAPANESE_OFFSET) in dates ||
-        Languages.ALL.any { day - offset(it) in dates }
+    /** The stored key of [day]. */
+    fun key(day: Int): Int = day
 
-    /** The stored key of [day] for the current language. */
-    fun key(day: Int): Int = day + offset(Languages.current)
-
-    /** The current language's rows, with plain dates. */
-    fun own(rows: List<com.hanreader.app.DailyActivity>): List<com.hanreader.app.DailyActivity> {
-        val language = Languages.current
-        val base = offset(language)
-        val matched = rows.mapNotNull { row ->
-            val day = if (language == Languages.JAPANESE && row.day < 0) row.day - OLD_JAPANESE_OFFSET else row.day - base
-            row.copy(day = day).takeIf { day in dates }
-        }
-        if (language != Languages.JAPANESE) return matched
-        return matched.groupBy { it.day }.values.map { day ->
-            val first = day.first()
-            first.copy(readMillis = day.sumOf { it.readMillis }, readChars = day.sumOf { it.readChars },
-                pages = day.sumOf { it.pages }, reviews = day.sumOf { it.reviews })
-        }.sortedBy { it.day }
-    }
+    /** The rows of Chinese reading, with plain dates. */
+    fun own(rows: List<com.hanreader.app.DailyActivity>): List<com.hanreader.app.DailyActivity> =
+        rows.filter { it.day in dates }
 }

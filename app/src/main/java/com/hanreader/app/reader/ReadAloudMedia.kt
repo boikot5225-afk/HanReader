@@ -41,7 +41,7 @@ internal class ReadAloudMedia(context: Context, private val reader: ReadAloud) {
         .setWillPauseWhenDucked(true)
         .setOnAudioFocusChangeListener({ change -> onFocusChange(change) }, main)
         .build()
-    private val session = MediaSession(app, "AmautaReadAloud").apply {
+    private val session = MediaSession(app, "HanReaderReadAloud").apply {
         setCallback(object : MediaSession.Callback() {
             override fun onPlay() = reader.resume()
             override fun onPause() = reader.pause()

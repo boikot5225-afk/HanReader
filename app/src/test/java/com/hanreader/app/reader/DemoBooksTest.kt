@@ -61,7 +61,7 @@ class DemoBooksTest {
     }
 
     @Test fun bundledEpubsHaveCompleteTextContentsAndTheCorrectLanguage() {
-        assertEquals(Languages.ALL.map { it.tag }.toSet(), DemoBooks.all.map { it.tag }.toSet())
+        assertEquals(listOf(Languages.CHINESE.tag), DemoBooks.all.map { it.tag })
         for (sample in DemoBooks.all) {
             val copy = File(app.cacheDir, sample.fileName)
             app.assets.open(sample.asset).use { input -> copy.outputStream().use { input.copyTo(it) } }
@@ -115,12 +115,10 @@ class DemoBooksTest {
         assertEquals(1, runBlocking { dao.all() }.size)
         assertNull(vm.open.value!!.error)
     }
-    @Test fun spanishDemoOpensOfflineFromTheLibraryWithDictionaryAndCards() = opensFromLibrary(Languages.SPANISH)
-    @Test fun englishDemoOpensOfflineFromTheLibraryWithDictionaryAndCards() = opensFromLibrary(Languages.ENGLISH)
     @Test fun chineseDemoOpensOfflineFromTheLibraryWithDictionaryAndCards() = opensFromLibrary(Languages.CHINESE)
 
     @Test fun repeatedAndConcurrentOpeningKeepsOneBookAndProgressAcrossViewModels() {
-        Languages.current = Languages.ENGLISH
+        Languages.current = Languages.CHINESE
         val first = vm()
         val parallel = vm("parallel")
         var a: Result<Long>? = null; var b: Result<Long>? = null
@@ -139,13 +137,13 @@ class DemoBooksTest {
         assertEquals(3, next.open.value!!.entity.charOffset)
         val book = runBlocking { dao.get(id)!! }
         val backup = Backup(1, emptyList(), emptyList(), emptyList(), library = LibraryBackup(
-            listOf(book), emptyList(), emptyList(), emptyList(), languages = mapOf(id to Languages.ENGLISH.tag)))
+            listOf(book), emptyList(), emptyList(), emptyList(), languages = mapOf(id to Languages.CHINESE.tag)))
         val restored = BackupFormat.decode(BackupFormat.encode(backup)).library!!.books.single()
         assertEquals(book, restored)
     }
 
     @Test fun removedFileIsRestoredWithTheSameIdAndDeletedBookCanBeAddedAgain() {
-        Languages.current = Languages.SPANISH
+        Languages.current = Languages.CHINESE
         val vm = vm()
         val id = add(vm)
         runBlocking { dao.savePosition(id, 1, 1, 2) }

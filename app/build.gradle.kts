@@ -8,18 +8,18 @@ android {
     namespace = "com.hanreader.app"
     compileSdk = 36
     defaultConfig {
-        // Keep the established package identity for Amauta installations and future store updates.
-        applicationId = "com.hanreader.app.es"
+        // HanReader: the Chinese-only reader, under the original HanReader package (installs over the old beta).
+        applicationId = "com.hanreader.app"
         // The name people see: under the icon, in «О приложении», in mails and messages.
-        val appName = "Amauta Reader"
+        val appName = "HanReader"
         manifestPlaceholders["appLabel"] = appName
         buildConfigField("String", "APP_NAME", "\"$appName\"")
         minSdk = 26
         targetSdk = 36
-        versionCode = 113
-        versionName = "0.40.9"
-        // The first language remains the default; English is the third reader module, Japanese the fourth.
-        buildConfigField("String", "LANGUAGES", "\"es,zh,en,ja\"")
+        versionCode = 114
+        versionName = "0.41.0"
+        // Chinese only.
+        buildConfigField("String", "LANGUAGES", "\"zh\"")
         // Instrumented tests (app/src/androidTest) on emulators in CI.
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -30,8 +30,6 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true; buildConfig = true }
-    // Kuromoji jars both carry these; the licences ship in assets/licenses instead.
-    packaging { resources.excludes += setOf("META-INF/CONTRIBUTORS.md", "META-INF/LICENSE.md", "META-INF/NOTICE.md") }
     // zh/lexicon.dat is gzip data: store it as is. (A ".gz" asset would be silently unpacked by the build.)
     androidResources {
         noCompress += "dat"
@@ -105,8 +103,6 @@ dependencies {
     implementation("androidx.room:room-ktx:2.8.5")
     ksp("androidx.room:room-compiler:2.8.5")
     implementation("org.jsoup:jsoup:1.18.1")
-    // Japanese word segmentation with IPADIC (pure Java, dictionary as classpath resources).
-    implementation("com.atilika.kuromoji:kuromoji-ipadic:0.9.0")
     testImplementation("junit:junit:4.13.2")
     // Robolectric: run screens and the database on the JVM, without a device.
     testImplementation("org.robolectric:robolectric:4.14.1")

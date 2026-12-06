@@ -30,7 +30,7 @@ class ReaderLoadingTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     private val app = ApplicationProvider.getApplicationContext<Application>()
     private val previous = Languages.current
-    @Before fun setup() { Languages.current = Languages.ENGLISH }
+    @Before fun setup() { Languages.current = Languages.CHINESE }
     @After fun cleanup() { compose.activity.viewModelStore.clear(); Languages.current = previous }
     private fun await(condition: () -> Boolean) {
         compose.waitUntil(10_000) { shadowOf(Looper.getMainLooper()).idle(); condition() }

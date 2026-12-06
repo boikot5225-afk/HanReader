@@ -30,17 +30,17 @@ class WikipediaReaderTest {
     private val app = ApplicationProvider.getApplicationContext<Application>()
     private val previous = Languages.current
     private val previousAppearance = AppearanceStore.appearance.value
-    private val article = WikiArticle("es", 42, "Una investigación", "Una introducción.", 321, 1234, false)
-    private val document = WikiDocument(article, listOf(WikiBlock("pista para resolver el caso."), WikiBlock("Historia", 2), WikiBlock("Texto completo después de la introducción.")))
+    private val article = WikiArticle("zh", 42, "一次调查", "一段介绍。", 321, 1234, false)
+    private val document = WikiDocument(article, listOf(WikiBlock("线索".repeat(12) + "。"), WikiBlock("历史", 2), WikiBlock("介绍之后的全文内容。")))
     private val dictionary = object : LanguageModule {
-        override val info = Languages.SPANISH
+        override val info = Languages.CHINESE
         override fun chapter(paragraphs: List<String>, options: TextOptions): (String) -> PreparedText = { text ->
-            PreparedText(text, text, Regex("\\p{L}+|\\s+|[^\\p{L}\\s]").findAll(text).map {
+            PreparedText(text, text, Regex("线索|\\p{L}|\\s+|[^\\p{L}\\s]").findAll(text).map {
                 RToken(it.value, "", if (it.value.any(Char::isLetter)) TokenKind.HAN else if (it.value.isBlank()) TokenKind.SPACE else TokenKind.PUNCT,
                     it.range.first, it.range.last + 1, true)
             }.toList())
         }
-        override fun glossShort(word: String, reading: String?) = if (word == "pista") "дорожка" else null
+        override fun glossShort(word: String, reading: String?) = if (word == "线索") "дорожка" else null
         override fun cardTranslation(word: String, reading: String?) = glossShort(word, reading)
     }
     private class FakeSource(val document: WikiDocument) : WikipediaSource {
@@ -56,7 +56,7 @@ class WikipediaReaderTest {
     }
     private fun await(condition: () -> Boolean) { compose.waitUntil(30_000) { shadowOf(Looper.getMainLooper()).idle(); condition() } }
     @Before fun setup() {
-        Languages.current = Languages.SPANISH
+        Languages.current = Languages.CHINESE
         AppearanceStore.update { it.copy(mode = ReadingMode.SCROLL, gloss = GlossMode.UNKNOWN, markUnknown = true) }
         app.getSharedPreferences("wiki_reading_positions", 0).edit().clear().commit()
         java.io.File(app.filesDir, "wikipedia-reading-v1").deleteRecursively()
@@ -66,15 +66,15 @@ class WikipediaReaderTest {
 
     @Test fun actualRubyReaderLooksUpAWordSavesASourceExcerptAndKeepsItsRangeAfterFontChange() {
         val source = FakeSource(document)
-        val target = WikiNoteTarget(7, 1, "Глава", 2, 0, 5, "pista", "Contexto de la novela.")
+        val target = WikiNoteTarget(7, 1, "Глава", 2, 0, 2, "线索", "小说里的上下文。")
         var savedNote = ""
-        compose.setContent { LexiconTheme { WikipediaReader(document, source, dictionary, setOf("pista"), {},
+        compose.setContent { LexiconTheme { WikipediaReader(document, source, dictionary, setOf("线索"), {},
             onSaveExcerpt = { a, text -> savedNote = wikipediaNote(target, a, text) },
-            meanings = mapOf("pista" to "улика", ContextMeanings.inBook(7, "pista") to "чужое значение")) } }
+            meanings = mapOf("线索" to "улика", ContextMeanings.inBook(7, "线索") to "чужое значение")) } }
         compose.onNodeWithText("Сохранить офлайн").performClick(); await { source.saved }
         compose.onNodeWithTag("wiki-article-list").performScrollToIndex(1)
         compose.onNodeWithTag("wiki-block-0").performTouchInput { click(Offset(width * .22f, height * .15f)) }
-        compose.onNodeWithText("pista", substring = false).assertExists()
+        compose.onNodeWithText("线索", substring = false).assertExists()
         compose.onNodeWithText("улика", substring = false).assertExists()
         compose.onNodeWithText("А+").performClick()
         compose.onNodeWithText("Весь абзац").performClick()
@@ -93,9 +93,9 @@ class WikipediaReaderTest {
 
     @Test fun fullArticleLoadsOnlyOnTapAndReturningKeepsTheEditedDefinition() {
         val source = FakeSource(document)
-        val target = WikiNoteTarget(1, 0, "Chapter", 0, 0, 5, "pista", "Una pista.")
+        val target = WikiNoteTarget(1, 0, "Chapter", 0, 0, 2, "线索", "一条线索。")
         var note = ""
-        compose.setContent { LexiconTheme { WikipediaSheet(target, "es-ES", source,
+        compose.setContent { LexiconTheme { WikipediaSheet(target, Languages.CHINESE.tag, source,
             onSave = { _, text -> note = text }, onDismiss = {}, engine = dictionary) } }
         compose.onNodeWithText("Найти", substring = false).performClick()
         compose.onNodeWithText(article.title).performClick()
@@ -126,14 +126,14 @@ class WikipediaReaderTest {
     @Test fun articlePositionAndFontSurviveReopeningAndSavingDoesNotMoveTheOriginalBook() {
         val vm = ReaderViewModel(app); compose.activity.viewModelStore.put("reader", vm)
         var imported: Result<Long>? = null
-        vm.importText("Исходная книга", "Una pista estaba en la casa. El hombre buscaba la verdad en la ciudad.") { imported = it }
+        vm.importText("Исходная книга", "线索在房子里。那个人在城市里寻找真相。") { imported = it }
         await { imported != null }; vm.openBook(imported!!.getOrThrow())
         await { vm.open.value?.let { !it.loading && it.chapter != null } == true }
         val original = vm.open.value!!; val chapter = original.chapter!!
-        val bi = chapter.blocks.indexOfFirst { it is ReaderBlock.Text && it.text.contains("pista") }
-        val block = chapter.blocks[bi] as ReaderBlock.Text; val start = block.shown.indexOf("pista")
-        val target = WikiNoteTarget(original.entity.id, chapter.index, chapter.title, bi, start, start + 5, "pista", block.shown)
-        val long = WikiDocument(article, List(25) { WikiBlock("Fragmento $it para resolver el caso y encontrar una pista.") })
+        val bi = chapter.blocks.indexOfFirst { it is ReaderBlock.Text && it.text.contains("线索") }
+        val block = chapter.blocks[bi] as ReaderBlock.Text; val start = block.shown.indexOf("线索")
+        val target = WikiNoteTarget(original.entity.id, chapter.index, chapter.title, bi, start, start + 2, "线索", block.shown)
+        val long = WikiDocument(article, List(25) { WikiBlock("片段$it：为了解决案子，要找到一条线索。") })
         val source = FakeSource(long)
         var showing by mutableStateOf(true)
         compose.setContent { LexiconTheme { if (showing) WikipediaReader(long, source, dictionary, emptySet(), { showing = false },
@@ -158,12 +158,12 @@ class WikipediaReaderTest {
         assertEquals(1, reading.layoutBlocks[0]); assertEquals(0, reading.source(1))
         val appearance = Appearance(gloss = GlossMode.UNKNOWN, markUnknown = true)
         val unknown = wikiLearning(reading, dictionary, emptySet(), emptyMap(), appearance, emptySet(), LevelMark(HskSystem.HSK3, 0))
-        assertTrue("pista" in unknown.unknown); assertEquals("дорожка", unknown.glosses["@0:0"])
-        val known = wikiLearning(reading, dictionary, setOf("pista"), emptyMap(), appearance, emptySet(), LevelMark(HskSystem.HSK3, 0))
-        assertFalse("pista" in known.unknown); assertNull(known.glosses["@0:0"])
-        val own = wikiLearning(reading, dictionary, emptySet(), mapOf("pista" to "улика"), appearance, emptySet(), LevelMark(HskSystem.HSK3, 0))
+        assertTrue("线索" in unknown.unknown); assertEquals("дорожка", unknown.glosses["@0:0"])
+        val known = wikiLearning(reading, dictionary, setOf("线索"), emptyMap(), appearance, emptySet(), LevelMark(HskSystem.HSK3, 0))
+        assertFalse("线索" in known.unknown); assertNull(known.glosses["@0:0"])
+        val own = wikiLearning(reading, dictionary, emptySet(), mapOf("线索" to "улика"), appearance, emptySet(), LevelMark(HskSystem.HSK3, 0))
         assertEquals("улика", own.glosses["@0:0"])
-        val off = wikiLearning(reading, dictionary, emptySet(), mapOf("pista" to "улика"), appearance.copy(gloss = GlossMode.OFF), emptySet(), LevelMark(HskSystem.HSK3, 0))
+        val off = wikiLearning(reading, dictionary, emptySet(), mapOf("线索" to "улика"), appearance.copy(gloss = GlossMode.OFF), emptySet(), LevelMark(HskSystem.HSK3, 0))
         assertTrue(off.glosses.isEmpty())
         assertEquals(reading.layoutBlocks[2], reading.book(2, 7).entity.blockIndex)
         assertEquals(7, reading.book(2, 7).entity.charOffset)
@@ -179,9 +179,9 @@ class WikipediaReaderTest {
         compose.onNodeWithTag("wiki-article-list").performScrollToIndex(1)
         compose.onNodeWithTag("wiki-block-0").performTouchInput { click(Offset(width * .22f, height * .15f)) }
         compose.onNodeWithText("Знаю", substring = false).performClick()
-        compose.runOnIdle { assertEquals("pista", mark); assertTrue("pista" in known) }
+        compose.runOnIdle { assertEquals("线索", mark); assertTrue("线索" in known) }
         compose.onNodeWithText("Не знаю", substring = false).performClick()
-        compose.runOnIdle { assertFalse("pista" in known) }
+        compose.runOnIdle { assertFalse("线索" in known) }
         compose.onNodeWithText("Закрыть", substring = false).performClick()
         compose.onNodeWithText("Оформление", substring = false).performClick()
         compose.onNodeWithText("Итог главы", substring = true).assertDoesNotExist()

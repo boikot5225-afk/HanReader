@@ -101,7 +101,7 @@ class ReaderViewModel @JvmOverloads constructor(app: Application,
             val meanings = db.userMeaningDao().all().filter { it.language.isEmpty() || it.language == lang }.associate { it.word to it.meaning }
             withContext(Dispatchers.Default) {
                 val fresh = com.hanreader.app.ai.AiContext.build(fragment.book, chapter, fragment.block,
-                    open.epub.chapters[chapter.index].path, engine, meanings, com.hanreader.app.AppearanceStore.appearance.value.esVariant.name,
+                    open.epub.chapters[chapter.index].path, engine, meanings, "ANY",
                     includeMissing = true)
                 fresh != null && fresh.contextHash == fragment.contextHash && fragment.terms.all { old ->
                     fresh.terms.any { it.start == old.start && it.base == old.base && it.lemma == old.lemma &&
@@ -1366,6 +1366,6 @@ class ReaderViewModel @JvmOverloads constructor(app: Application,
 private suspend fun downloadArticle(url: String): com.hanreader.app.web.WebArticle {
     val job = kotlin.coroutines.coroutineContext[kotlinx.coroutines.Job]
     val agent = "Mozilla/5.0 (Linux; Android ${android.os.Build.VERSION.RELEASE}; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) " +
-        "Chrome/131.0 Mobile Safari/537.36 AmautaReader/${com.hanreader.app.BuildConfig.VERSION_NAME}"
+        "Chrome/131.0 Mobile Safari/537.36 HanReader/${com.hanreader.app.BuildConfig.VERSION_NAME}"
     return com.hanreader.app.web.WebPages.article(url, agent) { job?.isActive != false }
 }

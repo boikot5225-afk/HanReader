@@ -33,10 +33,11 @@ class WikiAiTest {
     private var fail = false
     private var malformed = false
     private var confidence = "high"
-    private val article = WikiArticle("es", 42, "Ciencia", "Introducción.", 321, 1234, false)
+    private val article = WikiArticle("zh", 42, "Ciencia", "Introducción.", 321, 1234, false)
     private val appearance = Appearance(gloss = GlossMode.UNKNOWN)
+    /** A stand-in dictionary (Latin fixture words keep the checks readable) for a Chinese Wikipedia article. */
     private val engine = object : LanguageModule {
-        override val info = Languages.SPANISH
+        override val info = Languages.CHINESE
         override fun cardTranslation(word: String, reading: String?) = glossShort(word, reading)
         override fun chapter(paragraphs: List<String>, options: TextOptions): (String) -> PreparedText = { text ->
             PreparedText(text, text, Regex("\\p{L}+|\\s+|[^\\p{L}\\s]").findAll(text).map {

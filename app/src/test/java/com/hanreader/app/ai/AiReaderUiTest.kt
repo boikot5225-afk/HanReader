@@ -20,7 +20,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.*
 import org.junit.Assert.*
-import org.junit.rules.TestName
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
@@ -32,39 +31,21 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import javax.crypto.KeyGenerator
 
-/** Real EPUB -> each real language engine -> complete reader -> mocked network -> Room. */
+/** Real EPUB -> the real Chinese engine -> complete reader -> mocked network -> Room. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w360dp-h800dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class AiReaderUiTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
-    @get:Rule val testName = TestName()
     private val app = ApplicationProvider.getApplicationContext<Application>()
     private val previous = Languages.current
     private lateinit var vm: ReaderViewModel
     private lateinit var ai: ContextAi
     private val calls = AtomicInteger()
-    private val missingEntry get() = testName.methodName.startsWith("englishMissing")
-    private val language get() = when {
-        testName.methodName.startsWith("english") -> Languages.ENGLISH
-        testName.methodName.startsWith("chinese") -> Languages.CHINESE
-        else -> Languages.SPANISH
-    }
-    private val sourceText get() = when (language) {
-        Languages.ENGLISH -> if (missingEntry) "The globally-admired writer arrived." else "She sat on the bank by the river."
-        Languages.CHINESE -> "他在银行门口等朋友。"
-        else -> "Buscaba una pista en los periódicos."
-    }
-    private val target get() = when (language) {
-        Languages.ENGLISH -> if (missingEntry) "globally-admired" else "bank"
-        Languages.CHINESE -> "银行"
-        else -> "pista"
-    }
-    private val expected get() = when (language) {
-        Languages.ENGLISH -> if (missingEntry) "всемирно признанный" else "берег"
-        Languages.CHINESE -> "банк"
-        else -> "улика"
-    }
+    private val language = Languages.CHINESE
+    private val sourceText = "他在银行门口等朋友。"
+    private val target = "银行"
+    private val expected = "банк"
     private fun await(condition: () -> Boolean) {
         compose.waitUntil(30_000) { shadowOf(Looper.getMainLooper()).idle(); condition() }
     }
@@ -77,7 +58,7 @@ class AiReaderUiTest {
         val settings = AiSettings(app, AiKeyVault(app) { aes })
         settings.vault.save("mock-key-not-a-real-account")
         settings.refresh()
-        settings.update(settings.config.value.copy(enabled = true, consent = true, automatic = !missingEntry))
+        settings.update(settings.config.value.copy(enabled = true, consent = true, automatic = true))
         ai = ContextAi(app, settings, AiClient { _, _, payload ->
             calls.incrementAndGet()
             assertEquals(language.tag, payload.getString("language"))
@@ -115,44 +96,7 @@ class AiReaderUiTest {
         }
         return path
     }
-    @Test fun readingAutomaticallyChecksTheVisibleParagraphAndReopenWithLargerFontUsesCache() = readingAndReopeningUseCache()
-    @Test fun englishReadingAutomaticallyChecksAndReusesCache() = readingAndReopeningUseCache()
-    @Test fun chineseReadingAutomaticallyChecksAndReusesCache() = readingAndReopeningUseCache()
-
-    @Test fun englishMissingDictionaryEntryPassesReaderValidationAndSurvivesReopening() {
-        var imported: Result<Long>? = null
-        compose.runOnIdle { vm.importBook(Uri.fromFile(epub())) { imported = it } }
-        await { imported != null }
-        val id = imported!!.getOrThrow()
-        compose.runOnIdle { vm.openBook(id) }
-        await { vm.open.value?.loading == false && vm.aiReady.value }
-        fun fragment(): AiFragment {
-            val open = vm.open.value!!
-            val ch = open.chapter!!
-            val block = ch.blocks.single() as com.hanreader.app.reader.ReaderBlock.Text
-            val token = block.tokens.single { it.text == target }
-            return AiContext.build(id, ch, 0, open.epub.chapters[ch.index].path, vm.engine.value!!,
-                emptyMap(), "ANY", range = token.start until token.end)!!
-        }
-        val f = fragment()
-        assertEquals("", f.terms.single().base)
-        compose.runOnIdle { vm.viewModelScope.launch { vm.checkAi(f, false) } }
-        await { ai.repository.message.value != null }
-        val rows = runBlocking { ai.repository.observe(id).first() }
-        assertEquals(expected, rows.single().translation)
-        assertEquals(1, calls.get())
-        compose.runOnIdle { vm.closeBook() }
-        await { vm.open.value == null }
-        compose.runOnIdle { vm.openBook(id) }
-        await { vm.open.value?.loading == false && vm.aiReady.value }
-        val reopened = fragment()
-        compose.runOnIdle { vm.viewModelScope.launch { vm.checkAi(reopened, false) } }
-        compose.waitForIdle()
-        assertEquals(1, calls.get())
-        val whole = AiContext.build(id, vm.open.value!!.chapter!!, 0, reopened.resource, vm.engine.value!!,
-            emptyMap(), "ANY", includeMissing = true)!!
-        assertEquals(rows, AiContext.applicable(whole, rows, ai.settings.config.value.model))
-    }
+    @Test fun chineseReadingAutomaticallyChecksTheVisibleParagraphAndReopenWithLargerFontUsesCache() = readingAndReopeningUseCache()
 
     private fun readingAndReopeningUseCache() {
         var imported: Result<Long>? = null

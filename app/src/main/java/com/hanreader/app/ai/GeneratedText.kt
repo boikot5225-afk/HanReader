@@ -1,6 +1,5 @@
 package com.hanreader.app.ai
 
-import com.hanreader.app.ja.JaScript
 import com.hanreader.app.lang.Languages
 import com.hanreader.app.reader.HskSystem
 import com.hanreader.app.zh.isHan
@@ -41,36 +40,8 @@ internal object GeneratedText {
     const val TASK = "generate_reading"
     const val TOPIC_LIMIT = 400
 
-    private val japaneseWriting = mapOf(
-        "JLPT N5" to """
-            Пиши короткими предложениями с частыми словами и простой грамматикой, обычно в форме です・ます.
-            Используй базовые кандзи в привычных словах: 人、日、山、川、学校、先生、本、男の人、小さい、見ました、行きます.
-            Если привычное написание требует сложного кандзи, предпочти простое слово или естественное написание каной.
-        """.trimIndent(),
-        "JLPT N4" to """
-            Используй обычное написание знакомых слов: 駅、町、図書館、買い物、待ち合わせ.
-            Допустимы простые придаточные, разговорные формы, конструкции с て и короткие диалоги.
-            Подбирай частые кандзи и понятные составные слова.
-        """.trimIndent(),
-        "JLPT N3" to """
-            Пиши связными абзацами с привычными кандзи и распространёнными составными словами:
-            連絡、理由、準備、変化. Используй придаточные и естественные связки между предложениями.
-            Значение менее частых слов должно быть понятно из ситуации.
-        """.trimIndent(),
-        "JLPT N2" to """
-            Используй обычную японскую орфографию, более точную и абстрактную лексику:
-            状況、影響、解釈、判断. Варьируй длину предложений, подчинённые конструкции и регистр по жанру.
-        """.trimIndent(),
-        "JLPT N1" to """
-            Пиши естественным японским для взрослого читателя, с соответствующим жанру регистром и идиоматикой.
-            Используй литературную, официальную или специальную лексику, когда она нужна по смыслу.
-            Не усложняй письмо искусственно редкими вариантами кандзи.
-        """.trimIndent()
-    )
-
     fun levels(language: String, hsk: HskSystem): List<String> = when (language) {
         Languages.CHINESE.tag -> hsk.levels.map { "${hsk.title} ${hsk.levelTitle(it)}" }
-        Languages.JAPANESE.tag -> japaneseWriting.keys.toList()
         else -> listOf("A1", "A2", "B1", "B2", "C1", "C2")
     }
 
@@ -80,9 +51,6 @@ internal object GeneratedText {
             .put("genre", spec.genre.label).put("chapter_number", number)
             .put("length", if (cjk) "${spec.length.characters} знаков" else "${spec.length.words} слов")
             .apply {
-                if (spec.language == Languages.JAPANESE.tag) {
-                    japaneseWriting[spec.level]?.let { put("writing_guide", it) }
-                }
                 if (spec.topic.isNotBlank()) put("topic", spec.topic)
                 if (previous != null) {
                     put("synopsis_so_far", previous.synopsis)
@@ -101,21 +69,10 @@ internal object GeneratedText {
         }
         val text = chapter.paragraphs.joinToString(" ")
         val correctScript = when (spec.language) {
-            Languages.JAPANESE.tag -> text.any(JaScript::isKana)
             Languages.CHINESE.tag -> text.any { it.isHan() }
             else -> text.any { it.isLetter() && Character.UnicodeScript.of(it.code) == Character.UnicodeScript.LATIN }
         }
         if (!correctScript) throw AiFailure(invalidText)
-        if (spec.language == Languages.JAPANESE.tag) {
-            val kanji = text.filter { it.isHan() }
-            val scriptLength = kanji.length + text.count(JaScript::isKana)
-            // Catch exceptional kana-only output and isolated kanji in otherwise kana prose.
-            // JLPT level and natural spelling are guided by the prompt, not a target density.
-            if (kanji.length < (scriptLength + 39) / 40 ||
-                (scriptLength >= 60 && kanji.toSet().size < 2)) {
-                throw AiFailure("DeepSeek прислал японский текст почти целиком каной. Можно попробовать ещё раз.")
-            }
-        }
         return chapter
     }
 

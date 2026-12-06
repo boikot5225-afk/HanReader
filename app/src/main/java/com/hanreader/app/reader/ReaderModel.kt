@@ -642,9 +642,7 @@ object ChapterBuilder {
                     chars += b.text.length
                     val p = prepare(b.text)
                     val notes = b.notes.mapNotNull { n -> book.note(index, n.ref)?.let { ReaderNote(n.start, n.end, it) } }
-                    val tokens = if (engine is com.hanreader.app.ja.JaEngine && b.ruby.isNotEmpty())
-                        engine.withAuthorRuby(p.text, p.tokens, b.ruby) else p.tokens
-                    ReaderBlock.Text(p.text, b.heading, tokens, p.shown, notes, b.style)
+                    ReaderBlock.Text(p.text, b.heading, p.tokens, p.shown, notes, b.style)
                 }
             }
         }

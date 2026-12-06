@@ -28,7 +28,7 @@ class AiResponseTest {
     private var calls = 0
     private val config = AiConfig(enabled = true, automatic = true, consent = true, hasKey = true)
     private object MissingDictionary : LanguageModule {
-        override val info = Languages.SPANISH
+        override val info = Languages.CHINESE
         override fun chapter(paragraphs: List<String>, options: TextOptions): (String) -> PreparedText = { error("unused") }
         override fun glossShort(word: String, reading: String?): String? = null
         override fun cardTranslation(word: String, reading: String?): String? = null
@@ -126,7 +126,7 @@ class AiResponseTest {
     }
 
     @Test fun aDefinitionForAnUnknownHyphenatedWordCanBeReviewedDespiteAFalseCorrectionFlag() = runBlocking {
-        val f = fragment("She decided to self-publish her novel.", "self-publish").copy(language = Languages.ENGLISH.tag)
+        val f = fragment("She decided to self-publish her novel.", "self-publish")
         val row = result(f, "издавать самостоятельно")
             .put("needs_correction", false).put("confidence", " High ")
         val repo = repository { packet(row) }

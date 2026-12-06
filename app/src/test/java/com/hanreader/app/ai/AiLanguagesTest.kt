@@ -4,8 +4,6 @@ import android.app.Application
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.hanreader.app.*
-import com.hanreader.app.en.EnEngineTest
-import com.hanreader.app.ja.JaEngineTest
 import com.hanreader.app.lang.*
 import com.hanreader.app.reader.*
 import com.hanreader.app.zh.*
@@ -24,7 +22,6 @@ import java.io.File
 class AiLanguagesTest {
     private val app = ApplicationProvider.getApplicationContext<Application>()
     private lateinit var db: LexiconDatabase
-    private val en get() = EnEngineTest.engine
     private val zh by lazy { ZhEngine(ZhSegmenterTest.dict, 0, russian = mapOf("银行" to "банк", "门口" to "вход", "回来" to "возвращаться"),
         script = ZhScript.parse(File("src/main/assets/zh/script.tsv").inputStream())) }
     @Before fun setup() = runBlocking {
@@ -53,25 +50,6 @@ class AiLanguagesTest {
             results.put(r)
         }
         return JSONObject().put("results", results).toString()
-    }
-
-    @Test fun englishUsesItsLanguageLemmasAndContextAndReusesSavedChecks() = runBlocking {
-        val f = fragment("She went to the bank by the river.", en, "SPAIN")
-        assertEquals("en-US", f.json().getString("language"))
-        assertEquals("ru", f.json().getString("target_language"))
-        assertEquals("go", f.terms.first { it.original == "went" }.lemma)
-        assertEquals("ANY", f.variant)
-        assertEquals(f.contextHash, fragment(f.text, en, "LATAM").contextHash)
-        var calls = 0
-        val repo = AiRepository(db, AiClient { _, _, payload ->
-            calls++; assertEquals("en-US", payload.getString("language"))
-            AiReply(response(f, "bank", "берег"), 40, true)
-        }, { AiConfig(enabled = true, automatic = true, consent = true, hasKey = true) }, { "mock-key" })
-        val rows = repo.check(f, true) { true }
-        assertEquals("берег", rows.first { it.original == "bank" }.translation)
-        repo.check(f, false) { true }; assertEquals(1, calls)
-        val finance = fragment("She went to the bank to get money.", en)
-        assertNotEquals(f.contextHash, finance.contextHash)
     }
 
     @Test fun chinesePreservesTraditionalSourceAndPinyinAndDoesNotMistakeReadingsForPhrases() {
@@ -153,87 +131,6 @@ class AiLanguagesTest {
         assertEquals("bù", tokens.single { it.text == "不" }.pinyin)
     }
 
-    @Test fun japaneseContextReadingSurvivesCacheAndBackupWithoutChangingTheOtherOccurrence() = runBlocking {
-        val ja = JaEngineTest.engine
-        val original = chapter("この店は人気がある。深夜の廊下には人気がなかった。", ja)
-        val block = original.blocks.single() as ReaderBlock.Text
-        val words = block.tokens.filter { it.text == "人気" }
-        val target = words.last()
-        val f = AiContext.build(1, original, 0, "chapter.xhtml", ja, emptyMap(), "ANY", range = target.start until target.end)!!
-        val term = f.terms.single()
-        val model = "deepseek-flash"
-        assertEquals("にんき", term.surfaceReading)
-        val payload = f.json().getJSONArray("terms").getJSONObject(0)
-        assertTrue(payload.getBoolean("check_furigana"))
-        assertEquals("にんき", payload.getString("surface_reading"))
-        val legacy = AiContext.validate(response(f, "人気", "присутствие людей"), f, model).single()
-            .copy(cacheKey = f.key(term, model, legacy = true))
-        db.aiCheckDao().put(listOf(legacy))
-        var calls = 0
-        val answer = JSONObject(response(f, "", "")).apply {
-            getJSONArray("results").getJSONObject(0).put("suggested_furigana", "ひとけ")
-        }
-        val invalid = JSONObject(answer.toString()).apply {
-            getJSONArray("results").getJSONObject(0).put("suggested_furigana", "hitoke")
-        }
-        assertThrows(AiResponseFailure::class.java) { AiContext.validate(invalid.toString(), f, model) }
-        val config = AiConfig(enabled = true, automatic = true, consent = true, hasKey = true, model = model)
-        val repo = AiRepository(db, AiClient { _, _, _ ->
-            calls++
-            AiReply(answer.toString(), 10, true)
-        }, { config }, { "test-key" })
-        assertEquals(legacy, repo.check(f, true) { true }.single())
-        assertEquals(0, calls)
-        val row = repo.check(f, false) { true }.single()
-        assertEquals("accepted", row.state)
-        assertEquals("ひとけ", row.pinyin)
-        assertEquals(legacy.translation, row.translation)
-        assertEquals(1, calls)
-        assertEquals(row, repo.check(f, true) { true }.single())
-        assertEquals(1, calls)
-
-        val stored = db.aiCheckDao().all()
-        val applied = AiPinyin.chapter(original, AiContext.applicable(f, stored, model)).blocks.single() as ReaderBlock.Text
-        assertEquals(listOf("にんき", "ひとけ"), applied.tokens.filter { it.text == "人気" }.map { it.jaReading })
-        assertEquals(listOf(Ruby(0, 2, "ひとけ")), applied.tokens.single { it.start == target.start }.ruby)
-        assertEquals(block.text, applied.text)
-        val backup = Backup(1, emptyList(), emptyList(), emptyList(),
-            library = LibraryBackup(db.bookDao().all(), emptyList(), emptyList(), emptyList()), aiChecks = stored)
-        assertEquals(stored, BackupFormat.decode(BackupFormat.encode(backup)).aiChecks)
-
-        val withAuthor = block.copy(tokens = block.tokens.map { if (it == target) it.copy(authorRuby = true) else it })
-        val authorChapter = original.copy(blocks = listOf(withAuthor))
-        val authorFragment = AiContext.build(1, authorChapter, 0, "chapter.xhtml", ja, emptyMap(), "ANY",
-            range = target.start until target.end)!!
-        assertFalse(authorFragment.terms.single().checkFurigana)
-        assertEquals(withAuthor, AiPinyin.chapter(authorChapter, listOf(row)).blocks.single())
-        assertNull(AiContext.validate(answer.toString(), authorFragment, model).single().pinyin)
-        repo.setState(row.cacheKey, "rejected")
-        assertEquals(original, AiPinyin.chapter(original, db.aiCheckDao().all()))
-    }
-
-    @Test fun visibleBookChecksCanIncludeUnknownWordsAndExcludeOffscreenTerms() = runBlocking {
-        val text = "The globally-admired writer arrived."
-        val ch = chapter(text, en)
-        val block = ch.blocks.single() as ReaderBlock.Text
-        val token = block.tokens.single { it.text == "globally-admired" }
-        val built = AiContext.build(1, ch, 0, "chapter.xhtml", en, emptyMap(), "ANY", includeMissing = true)!!
-        val f = AiContext.visibleTerms(built, token.start until token.end) { true }!!
-        assertEquals(listOf("globally-admired"), f.terms.map { it.original })
-        var calls = 0
-        val config = AiConfig(enabled = true, automatic = true, consent = true, hasKey = true)
-        val repo = AiRepository(db, AiClient { _, _, payload ->
-            calls++
-            assertEquals(1, payload.getJSONArray("terms").length())
-            AiReply(response(f, "globally-admired", "всемирно признанный"), 10, true)
-        }, { config }, { "test-key" })
-        assertTrue(repo.checkVisible(f, canStart = { false }, allowMissing = true) { true }.isEmpty())
-        assertEquals("всемирно признанный",
-            repo.checkVisible(f, canStart = { true }, allowMissing = true) { true }.single().translation)
-        repo.checkVisible(f, canStart = { true }, allowMissing = true) { true }
-        assertEquals(1, calls)
-    }
-
     @Test fun chineseConstructionWithoutSpacesGetsOneHintAndCannotOverwriteManualPhrase() {
         val f = fragment("他终于回来了。", zh)
         val rows = AiContext.validate(response(f, "回来", "вернулся", "回来了"), f, "deepseek-flash")
@@ -245,18 +142,6 @@ class AiLanguagesTest {
         val manual = fragment(f.text, zh, manual = mapOf("回来了" to "ручное выражение"))
         assertFalse(manual.terms.any { it.original in setOf("回来", "了") })
         assertTrue(AiContext.applicable(manual, rows, "deepseek-flash").isEmpty())
-    }
-
-    @Test fun englishSeparatedPhrasalVerbIsValidatedAsOneContextualUnit() {
-        val f = fragment("She turned it off.", en)
-        // The English module now recognises the separated expression before the AI check.
-        assertEquals("turn off", f.terms.first { it.original == "turned" }.lemma)
-        val rows = AiContext.validate(response(f, "turned", "выключила", "turned it off"), f, "model")
-        val b = chapter(f.text, en).blocks[0] as ReaderBlock.Text
-        val glosses = hashMapOf<String, String>()
-        AiContext.overlay(glosses, b, 0, rows, false)
-        assertEquals("выключила", glossOf(glosses, b.tokens.first { it.text == "turned" }, 0))
-        assertNull(glossOf(glosses, b.tokens.first { it.text == "off" }, 0))
     }
 
     @Test fun manuallySelectedChineseRangeKeepsItsReadingAndReappliesAfterReopening() {
@@ -272,62 +157,15 @@ class AiLanguagesTest {
         assertEquals(rows, AiContext.applicable(full, rows, "model"))
     }
 
-    @Test fun languageAndChineseReadingArePartOfCacheIdentityButSpanishLegacyKeysStayValid() {
-        val f = fragment("She saw a bank.", en)
-        assertNotEquals(f.contextHash, f.copy(language = "zh-CN").contextHash)
+    @Test fun languageAndChineseReadingArePartOfCacheIdentity() {
         val chinese = fragment("銀行", zh)
+        assertNotEquals(chinese.contextHash, chinese.copy(language = "es-ES").contextHash)
         val t = chinese.terms.single()
         assertNotEquals(chinese.key(t, "model"), chinese.key(t.copy(reading = "wrong"), "model"))
-        val spanish = f.copy(language = "es-ES")
-        val oldHash = AiContext.hash(JSONArray(listOf(spanish.book, spanish.resource, spanish.chapter, spanish.block,
-            spanish.text, spanish.previous, spanish.next, spanish.variant, spanish.manualHash, "es-context-1")).toString())
-        assertEquals(oldHash, spanish.contextHash)
-        val term = spanish.terms.first()
-        assertEquals(AiContext.hash(JSONArray(listOf(oldHash, "model", term.start, term.end,
-            term.original, term.lemma, term.base)).toString()), spanish.key(term, "model"))
     }
 
-    @Test fun unknownHyphenatedWordCanBeRequestedManuallyAndReusedWithoutAutomaticRequests() = runBlocking {
-        val text = "The globally-admired writer arrived."
-        val ch = chapter(text, en)
-        val block = ch.blocks[0] as ReaderBlock.Text
-        val token = block.tokens.single { it.text == "globally-admired" }
-        assertNull(en.glossShort(token))
-        val f = AiContext.build(1, ch, 0, "chapter.xhtml", en, emptyMap(), "ANY",
-            range = token.start until token.end)!!
-        assertEquals("globally-admired", f.terms.single().original)
-        assertEquals("", f.terms.single().base)
-        assertTrue(f.json().getJSONArray("terms").getJSONObject(0).getBoolean("translation_missing"))
-        var calls = 0
-        val config = AiConfig(enabled = true, automatic = true, consent = true, hasKey = true)
-        fun repository() = AiRepository(db, AiClient { _, _, _ ->
-            calls++; AiReply(response(f, "globally-admired", "всемирно признанный"), 10, true)
-        }, { config }, { "mock-key" })
-        var repo = repository()
-        // Defence in depth: even a manually constructed missing term cannot trigger automatic billing.
-        assertTrue(repo.check(f, true) { true }.isEmpty())
-        assertEquals(0, calls)
-        val rows = repo.check(f, false) { true }
-        assertEquals("всемирно признанный", rows.single().translation)
-        repo = repository()
-        assertEquals(rows, repo.check(f, false) { true }); assertEquals(1, calls)
-        val whole = AiContext.build(1, ch, 0, "chapter.xhtml", en, emptyMap(), "ANY", includeMissing = true)!!
-        assertEquals(rows, AiContext.applicable(whole, rows, config.model))
-        val glosses = hashMapOf<String, String>()
-        AiContext.overlay(glosses, block, 0, rows, false)
-        assertEquals("всемирно признанный", glossOf(glosses, token, 0))
-        val backup = Backup(1, emptyList(), emptyList(), emptyList(), library = LibraryBackup(
-            db.bookDao().all(), emptyList(), emptyList(), emptyList()), aiChecks = rows)
-        assertEquals(rows, BackupFormat.decode(BackupFormat.encode(backup)).aiChecks)
-        assertNull(AiContext.build(1, ch, 0, "chapter.xhtml", en,
-            mapOf("globally-admired" to "моё значение"), "ANY", range = token.start until token.end))
-    }
-
-    @Test fun manualValuesProtectBothEnglishAndChineseAndChineseTokenCannotBeSplit() {
-        for ((engine, text, key) in listOf(Triple(en, "bank", "bank"), Triple(zh, "銀行", "银行"))) {
-            val ch = chapter(text, engine)
-            assertNull(AiContext.build(1, ch, 0, "chapter.xhtml", engine, mapOf(key to "ручное"), "ANY"))
-        }
+    @Test fun manualValuesProtectChineseAndChineseTokenCannotBeSplit() {
+        assertNull(AiContext.build(1, chapter("銀行", zh), 0, "chapter.xhtml", zh, mapOf("银行" to "ручное"), "ANY"))
         val f = fragment("銀行", zh)
         val root = JSONObject(response(f, "銀行", "банк"))
         root.getJSONArray("results").getJSONObject(0).put("span", JSONObject().put("start", 0).put("end", 1).put("text", "銀"))

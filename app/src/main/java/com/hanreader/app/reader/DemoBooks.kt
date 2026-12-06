@@ -9,10 +9,7 @@ data class DemoBook(val tag: String, val title: String, val russianTitle: String
 object DemoBooks {
     internal val importMutex = kotlinx.coroutines.sync.Mutex()
     val all = listOf(
-        DemoBook("es-ES", "La llave del jardín", "Ключ от сада"),
-        DemoBook("en-US", "A light at the station", "Огонёк на станции"),
-        DemoBook("zh-CN", "雨后的信", "Письмо после дождя"),
-        DemoBook("ja-JP", "駅のねこ", "Кошка на станции")
+        DemoBook("zh-CN", "雨后的信", "Письмо после дождя")
     )
     fun forLanguage(tag: String): DemoBook? = all.firstOrNull { it.tag == tag }
 }

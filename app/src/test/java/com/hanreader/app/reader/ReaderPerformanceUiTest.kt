@@ -76,7 +76,5 @@ class ReaderPerformanceUiTest {
         assertEquals(0, vm.contextAi.repository.usage.value.requests)
         file.delete()
     }
-    @Test fun spanishLargeBook() = exercise(Languages.SPANISH, "Buscaba una pista en los periódicos. La noche era tranquila y volvió a casa.")
-    @Test fun englishLargeBook() = exercise(Languages.ENGLISH, "She looked for a clue in the newspapers. The night was quiet and she went home.")
     @Test fun chineseLargeBook() = exercise(Languages.CHINESE, "他在报纸里寻找线索。夜里很安静，他慢慢走回家。")
 }

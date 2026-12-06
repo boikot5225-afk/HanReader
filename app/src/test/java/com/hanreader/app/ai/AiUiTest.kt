@@ -29,33 +29,27 @@ class AiUiTest {
     private var saved: Pair<String, String>? = null
     private var savedReading: String? = null
     private var undone = false
+    /** A stand-in dictionary for the card's AI section (Latin fixture words keep the checks readable). */
     private object Dictionary : LanguageModule {
-        override val info = Languages.SPANISH
+        override val info = Languages.CHINESE
         override fun chapter(paragraphs: List<String>, options: TextOptions): (String) -> PreparedText = { error("unused") }
         override fun glossShort(word: String, reading: String?) = "дорожка"
         override fun cardTranslation(word: String, reading: String?) = "дорожка"
     }
-    @Before fun setup() { Languages.current = Languages.SPANISH; speaker = Speaker(app) }
+    @Before fun setup() { Languages.current = Languages.CHINESE; speaker = Speaker(app) }
     @After fun cleanup() { speaker.close(); Languages.current = previous }
-    private fun show(expression: Boolean = false, manual: Boolean = false, chinese: Boolean = false, english: Boolean = false, missing: Boolean = false) {
-        val text = when { missing -> "The globally-admired writer arrived."; chinese -> "他终于回来了。"; english -> "She sat on the bank by the river."
-            expression -> "Se van identificando."; else -> "Buscaba una pista en los periódicos." }
-        val engine = when {
-            chinese -> ZhEngine(com.hanreader.app.zh.ZhSegmenterTest.dict, 0)
-            english -> com.hanreader.app.en.EnEngineTest.engine
-            else -> Dictionary
-        }
-        if (chinese) Languages.current = Languages.CHINESE
-        if (english) Languages.current = Languages.ENGLISH
-        val tokens = if (chinese || english) engine.chapter(listOf(text), TextOptions())(text).tokens
+    private fun show(expression: Boolean = false, manual: Boolean = false, chinese: Boolean = false) {
+        val text = when { chinese -> "他终于回来了。"; expression -> "Se van identificando."; else -> "Buscaba una pista en los periódicos." }
+        val engine = if (chinese) ZhEngine(com.hanreader.app.zh.ZhSegmenterTest.dict, 0) else Dictionary
+        val tokens = if (chinese) engine.chapter(listOf(text), TextOptions())(text).tokens
         else Regex("\\p{L}+|\\s+|[^\\p{L}\\s]").findAll(text).map { RToken(it.value, "",
             if (it.value.first().isLetter()) TokenKind.HAN else TokenKind.PUNCT, it.range.first, it.range.last + 1, true) }.toList()
-        val target = when { missing -> "globally-admired"; chinese -> "回来"; english -> "bank"; expression -> "van"; else -> "pista" }
+        val target = when { chinese -> "回来"; expression -> "van"; else -> "pista" }
         val index = tokens.indexOfFirst { it.text == target }
         assertTrue(index >= 0)
         val start = if (expression) 0 else tokens[index].start
         val end = if (expression || chinese) text.length - 1 else tokens[index].end
-        val translation = when { missing -> "всемирно признанный"; chinese -> "вернулся"; english -> "берег"; expression -> "постепенно отождествляются"; else -> "улика" }
+        val translation = when { chinese -> "вернулся"; expression -> "постепенно отождествляются"; else -> "улика" }
         val row = AiCheck("ui", 1, 0, 0, "hash", tokens[index].start, tokens[index].end, start, end,
             text.substring(start, end), engine.glossShort(tokens[index]).orEmpty(), translation, "По контексту.", "high", "accepted")
         compose.setContent {
@@ -98,21 +92,6 @@ class AiUiTest {
         compose.onNodeWithText("Используется твоё значение. ИИ его не заменяет.").performScrollTo().assertExists()
         compose.onNodeWithText("Сохранить в карточки").performScrollTo().performClick()
         compose.runOnIdle { assertEquals("pista" to "мой перевод", saved) }
-    }
-
-    @Test fun englishWordSavesTheContextualMeaningWithItsPronunciation() {
-        show(english = true)
-        compose.onNodeWithText("Сохранить в карточки").performScrollTo().performClick()
-        compose.runOnIdle { assertEquals("bank" to "берег", saved); assertTrue(!savedReading.isNullOrBlank()) }
-    }
-
-    @Test fun missingDictionaryWordShowsContextualMeaningAndSavesItToCards() {
-        show(english = true, missing = true)
-        openAiDetails()
-        compose.onNodeWithText("Исходное значение: в словаре отсутствует").performScrollTo().assertExists()
-        compose.onNodeWithText("По контексту").performScrollTo().assertExists()
-        compose.onNodeWithText("Сохранить в карточки").performScrollTo().performClick()
-        compose.runOnIdle { assertEquals("globally-admired" to "всемирно признанный", saved) }
     }
 
     private fun openAiDetails() {

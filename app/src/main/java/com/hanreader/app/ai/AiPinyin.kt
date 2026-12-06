@@ -1,6 +1,5 @@
 package com.hanreader.app.ai
 
-import com.hanreader.app.ja.JaText
 import com.hanreader.app.reader.ChapterContent
 import com.hanreader.app.reader.ReaderBlock
 import com.hanreader.app.reader.RToken
@@ -25,11 +24,7 @@ internal object AiPinyin {
     /** [token] with the reading of [row] when the row covers it; a construction gives each word its syllables. */
     fun apply(token: RToken, row: AiCheck?): RToken {
         if (row?.state != "accepted" || row.start > token.start || row.end < token.end) return token
-        if (token.ruby != null) {
-            if (token.authorRuby || row.start != token.start || row.end != token.end || row.original != token.text) return token
-            val reading = row.pinyin?.let { JaText.checkedReading(token.text, it) } ?: return token
-            return token.copy(jaReading = reading, ruby = JaText.furigana(token.text, reading, strict = true).map { Ruby(it.from, it.to, it.text) })
-        }
+        if (token.ruby != null) return token
         if (!token.text.all { it.isHan() }) return token
         val all = row.pinyin?.let { parse(it, row.original) } ?: return token
         val from = token.start - row.start
@@ -40,7 +35,7 @@ internal object AiPinyin {
     }
 
     fun isValidStoredReading(original: String, value: String): Boolean =
-        parse(value, original) != null || JaText.checkedReading(original, value) == value
+        parse(value, original) != null
 
     fun chapter(chapter: ChapterContent, rows: List<AiCheck>, sourceBlock: (Int) -> Int = { it }): ChapterContent {
         val corrected = rows.filter { it.state == "accepted" && it.pinyin != null }.groupBy { it.block }

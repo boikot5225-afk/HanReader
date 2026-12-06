@@ -417,7 +417,6 @@ private fun KnownWordsPanel(count: Int, mark: LevelMark, onChoose: () -> Unit, w
                     if (mark.level == 0) "Отметь свой уровень — " + (com.hanreader.app.lang.Languages.current.readingTitle?.let { "$it останется" } ?: "подсказки останутся") + " только над новыми словами"
                     else "Отмечено до " + (when (com.hanreader.app.lang.Languages.current) {
                         com.hanreader.app.lang.Languages.CHINESE -> "${mark.system.title} ${mark.system.levelTitle(mark.level)}"
-                        com.hanreader.app.lang.Languages.JAPANESE -> "JLPT N${6 - mark.level}"
                         else -> listOf("A1", "A2", "B1", "B2", "C1", "C2").getOrElse(mark.level - 1) { "?" }
                     }) + " и слова «Знаю»",
                     style = MaterialTheme.typography.bodySmall,

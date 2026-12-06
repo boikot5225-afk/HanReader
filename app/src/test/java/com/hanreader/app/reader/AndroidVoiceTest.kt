@@ -47,7 +47,7 @@ class AndroidVoiceTest {
         }
     }
 
-    @Test fun wordSpeechUsesAndroidForEveryLanguageDespiteLegacyServerPreference() {
+    @Test fun wordSpeechUsesAndroidDespiteLegacyServerPreference() {
         app.getSharedPreferences("neural_voice", 0).edit().putBoolean("enabled", true)
             .putString("url", "https://old-voice.invalid").commit()
         val speaker = Speaker(app)
@@ -55,7 +55,7 @@ class AndroidVoiceTest {
             val tts = shadowOf(ShadowTextToSpeech.getLastTextToSpeechInstance())
             tts.onInitListener.onInit(TextToSpeech.SUCCESS)
             shadowOf(Looper.getMainLooper()).idle()
-            for ((language, text) in listOf(Languages.SPANISH to "pista", Languages.ENGLISH to "book", Languages.CHINESE to "你好")) {
+            for ((language, text) in listOf(Languages.CHINESE to "你好", Languages.CHINESE to "谢谢")) {
                 ShadowTextToSpeech.addLanguageAvailability(language.locale)
                 speaker.speak(text, language.tag)
                 assertEquals(text, tts.lastSpokenText)

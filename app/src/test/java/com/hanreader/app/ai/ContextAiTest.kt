@@ -31,8 +31,9 @@ class ContextAiTest {
     private var reply: (JSONObject) -> AiReply = { fakeReply(it) }
     private lateinit var repo: AiRepository
     private val client = AiClient { _, _, payload -> calls++; gate?.await(); reply(payload) }
+    /** A stand-in dictionary: the AI checks are the same for every word list (Latin words keep the fixtures readable). */
     private object Dictionary : LanguageModule {
-        override val info = Languages.SPANISH
+        override val info = Languages.CHINESE
         override fun chapter(paragraphs: List<String>, options: TextOptions): (String) -> PreparedText = { error("not needed") }
         override fun glossShort(word: String, reading: String?): String? = mapOf("pista" to "дорожка",
             "periódicos" to "газеты", "abusado" to "сообразительный", "se" to "себя", "van" to "идут",
@@ -114,10 +115,9 @@ class ContextAiTest {
         assertEquals(1, calls)
     }
 
-    @Test fun regionalAndUncertainResultsKeepTheirScope() = runBlocking {
-        val mexico = fragment("Abusado, güey, que me los pisa.", variant = "LATAM")
-        assertEquals("осторожнее", repo.check(mexico, false) { true }.single().translation)
-        assertNotEquals(mexico.contextHash, mexico.copy(variant = "SPAIN").contextHash)
+    @Test fun correctedAndUncertainResultsKeepTheirScope() = runBlocking {
+        val corrected = fragment("Abusado, güey, que me los pisa.")
+        assertEquals("осторожнее", repo.check(corrected, false) { true }.single().translation)
         val uncertain = repo.check(fragment("Una hermana."), false) { true }.single()
         assertEquals("checked", uncertain.state); assertNull(uncertain.translation)
         assertNotNull(uncertain.explanation)
@@ -156,7 +156,7 @@ class ContextAiTest {
         val out = java.io.ByteArrayOutputStream()
         BackupArchive.write(out, Backup(42, emptyList(), emptyList(), emptyList(),
             library = LibraryBackup(listOf(book), emptyList(), emptyList(), emptyList(),
-                languages = mapOf(book.id to "es-ES")), aiChecks = db.aiCheckDao().all()), source)
+                languages = mapOf(book.id to Languages.CHINESE.tag)), aiChecks = db.aiCheckDao().all()), source)
         val backup = BackupArchive.read(out.toByteArray().inputStream(), File(app.cacheDir, "ai-backup-restore"))
         assertEquals(rows.associateBy { it.cacheKey }, backup.aiChecks!!.associateBy { it.cacheKey })
         assertEquals("test book bytes", backup.bookFiles.getValue(book.fileName).readText())
@@ -293,7 +293,7 @@ class ContextAiTest {
 
     @Test fun explanationIsPaidOnceAndInventedQuotesAreDropped() = runBlocking {
         val text = "Buscaba una pista en los periódicos."
-        val payload = AiExplain.payload("es-ES", "ANY", text, "Era tarde. $text", focus = "pista")!!
+        val payload = AiExplain.payload(Languages.CHINESE.tag, "ANY", text, "Era tarde. $text", focus = "pista")!!
         var sent: JSONObject? = null
         reply = { p ->
             sent = p
@@ -309,11 +309,11 @@ class ContextAiTest {
         assertEquals(1, calls); assertEquals(30, repo.usage.value.tokens)
         repo.clear(false)
         assertNull(repo.savedExplanation(payload))
-        assertNull(AiExplain.payload("es-ES", "ANY", "a".repeat(AiExplain.MAX_TEXT + 1), ""))
+        assertNull(AiExplain.payload(Languages.CHINESE.tag, "ANY", "a".repeat(AiExplain.MAX_TEXT + 1), ""))
     }
 
     @Test fun malformedExplanationIsNotSaved() = runBlocking {
-        val payload = AiExplain.payload("es-ES", "ANY", "La pista del aeropuerto.", "La pista del aeropuerto.")!!
+        val payload = AiExplain.payload(Languages.CHINESE.tag, "ANY", "La pista del aeropuerto.", "La pista del aeropuerto.")!!
         for (bad in listOf("{\"parts\":[]}", "{\"translation\":\"x\"} tail", "{\"translation\":5}")) {
             reply = { AiReply(bad, 10, true) }
             try { repo.explain(payload); fail("accepted $bad") } catch (e: AiFailure) { assertTrue(e.userMessage.startsWith("DeepSeek не дал понятного объяснения")) }

@@ -37,7 +37,7 @@ class EpubSpacingUiTest {
     @Test fun uploadedBookOpensWithItsSceneGapsInPagesAndScrolling() {
         val path = System.getenv("HANREADER_TEST_EPUB")
         assumeTrue(path != null && File(path).isFile)
-        Languages.current = Languages.SPANISH
+        Languages.current = Languages.CHINESE
         AppearanceStore.load(app)
         AppearanceStore.update { it.copy(mode = ReadingMode.PAGES, gloss = GlossMode.OFF) }
         val source = File(path!!)

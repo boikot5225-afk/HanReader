@@ -1,20 +1,11 @@
 package com.hanreader.app.lang
 
-import com.hanreader.app.es.EsEngineTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
-/** Meanings chosen by the words around (assets/es/context.tsv). Sentences are own examples. */
+/** Meanings chosen by the words around: the rule file format (assets/<language>/context.tsv). */
 class ContextRulesTest {
-    private val engine = EsEngineTest.load()
-
-    private fun hint(text: String, word: String): String? {
-        val t = engine.chapter(listOf(text), TextOptions())(text).tokens
-        val tok = t.first { it.text == word }
-        return engine.glossShort(tok.text, tok.pinyin.ifEmpty { null })
-    }
-
     @Test
     fun conditionsOfTheRuleFile() {
         val r = ContextRules.parse(sequenceOf(
@@ -33,30 +24,6 @@ class ContextRulesTest {
         assertNull(r.meaning(listOf("w"), s("v", "w", "de", verbs = setOf(0)), 1))
     }
 
-    @Test
-    fun spanishMeaningsByTheSentence() {
-        assertEquals("шпала", hint("Los durmientes de la vía estaban podridos.", "durmientes"))
-        assertEquals("спящий", hint("Los durmientes roncaban en la sala.", "durmientes").orEmpty().substringBefore(','))
-        assertEquals("плачевно, жалко", hint("El coche se mueve lamentablemente.", "lamentablemente"))
-        assertEquals("к сожалению", hint("Lamentablemente, no vino nadie.", "Lamentablemente").orEmpty().substringBefore(','))
-        assertEquals("закалять (дух)", hint("Vaya templando su ánimo.", "templando"))
-        assertEquals("уловка, средство", hint("Tuvo que echar mano de ciertos expedientes.", "expedientes"))
-        assertEquals("общаться, обращаться (с кем-то)", hint("No trate a los vecinos.", "trate"))
-        // The card puts the chosen meaning first.
-        val text = "Los durmientes de la vía estaban podridos."
-        val tok = engine.chapter(listOf(text), TextOptions())(text).tokens.first { it.text == "durmientes" }
-        assertEquals("шпала", engine.cardTranslation(tok.text, tok.pinyin)!!.substringBefore(';'))
-    }
-
-    @Test
-    fun moreSpanishByTheSentence() {
-        assertEquals("разобранный", hint("El motor fue desarmado pieza por pieza.", "desarmado"))
-        assertEquals("безоружный", hint("El ladrón estaba desarmado.", "desarmado"))
-        // The whole phrase darse de golpes, over its first word.
-        assertEquals("драться", hint("Se dieron de golpes en la calle.", "dieron"))
-        assertEquals("быть (там), чтобы", hint("Ellos estarán para ayudarle.", "estarán"))
-        assertEquals("достаточно, хватает", hint("Basta mirar con atención.", "Basta"))
-    }
     @Test fun callersCanRequirePunctuationFreeAdjacencyWithoutChangingDefaults() {
         val rules=ContextRules.parse(sequenceOf("x\tnext:y\tследующий","y\tprev:x\tпредыдущий"))
         val words=listOf("x","y")

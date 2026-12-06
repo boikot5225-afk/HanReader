@@ -38,7 +38,7 @@ internal fun rememberWikipediaAi(ai: ContextAi, reading: WikiReading?, engine: L
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { repo.notice("Не удалось подготовить кеш ИИ. Словарь доступен без проверки.") }
     }
-    val validationKey = remember(reading?.document?.key, reading?.textChapter?.blocks, rows, engine, meanings, appearance.script, appearance.esVariant, config.model, enabled) { Any() }
+    val validationKey = remember(reading?.document?.key, reading?.textChapter?.blocks, rows, engine, meanings, appearance.script, config.model, enabled) { Any() }
     val validated by produceState<Pair<Any, List<AiCheck>>?>(null, validationKey) {
         value = validationKey to if (!enabled || reading == null || engine == null) emptyList() else withContext(Dispatchers.Default) {
             WikiAiContext.applicable(reading, engine, meanings, appearance, rows, config.model)
@@ -54,14 +54,14 @@ internal fun rememberWikipediaAi(ai: ContextAi, reading: WikiReading?, engine: L
     fun stillValid(original: WikiReading, manual: Map<String, String>, a: Appearance, fragment: AiFragment): Boolean =
         currentLifecycle.isAtLeast(Lifecycle.State.RESUMED) && currentReading?.document?.key == original.document.key &&
             currentReading?.textChapter?.blocks?.getOrNull(fragment.block) == original.textChapter.blocks.getOrNull(fragment.block) &&
-            currentMeanings == manual && currentAppearance.script == a.script && currentAppearance.esVariant == a.esVariant
+            currentMeanings == manual && currentAppearance.script == a.script
 
     var automaticJob by remember { mutableStateOf<Job?>(null) }
     var manualJob by remember { mutableStateOf<Job?>(null) }
-    DisposableEffect(sourceKey, reading?.textChapter?.blocks, repo, config, meanings, appearance.script, appearance.esVariant, lifecycle) {
+    DisposableEffect(sourceKey, reading?.textChapter?.blocks, repo, config, meanings, appearance.script, lifecycle) {
         onDispose { automaticJob?.cancel(); manualJob?.cancel(); automaticJob = null; manualJob = null }
     }
-    LaunchedEffect(sourceKey, reading, engine, visible, blocked, baseGlosses, config, meanings, appearance.script, appearance.esVariant, appearance.gloss, attached, lifecycle) {
+    LaunchedEffect(sourceKey, reading, engine, visible, blocked, baseGlosses, config, meanings, appearance.script, appearance.gloss, attached, lifecycle) {
         if (!enabled || !attached || !config.automatic || blocked || appearance.gloss == GlossMode.OFF ||
             reading == null || engine == null || !lifecycle.isAtLeast(Lifecycle.State.RESUMED)) return@LaunchedEffect
         delay(1200)
