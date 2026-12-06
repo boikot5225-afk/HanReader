@@ -215,4 +215,41 @@ class AiResponseTest {
         // The answer is saved: no third request.
         repo.check(f, false) { true }; assertEquals(2, calls)
     }
+
+    /** Every Han character a word of its own, as the dictionary leaves an unknown name. */
+    private fun pieces(text: String): ReaderBlock.Text = ReaderBlock.Text(text, false,
+        text.mapIndexed { i, c -> RToken(c.toString(), "", if (c.isLetter()) TokenKind.HAN else TokenKind.PUNCT, i, i + 1, true) })
+
+    @Test fun splitNameIsLearnedForTheBookAndShownWholeEverywhere() = runBlocking {
+        val block = pieces("跟丽茹说。")
+        val chapter = ChapterContent(0, "Fixture", listOf(block), 0, block.text.length)
+        val f = AiContext.build(7, chapter, 0, "chapter.xhtml", MissingDictionary, emptyMap(), "ANY", range = 1 until 2)!!
+        val row = result(f, "Лижу").put("span", JSONObject().put("text", "丽茹")).put("unit", "name").put("confidence", "medium")
+        val parsed = AiContext.read(packet(row), f, config.model)
+        assertEquals("accepted", parsed.rows.single().state)
+        assertEquals(mapOf("丽茹" to "Лижу"), parsed.bookTerms)
+        // Without unit a medium answer stays a proposal and is not applied to the book.
+        val plain = AiContext.read(packet(result(f, "Лижу").put("span", JSONObject().put("text", "丽茹")).put("confidence", "medium")), f, config.model)
+        assertEquals("proposed", plain.rows.single().state); assertTrue(plain.bookTerms.isEmpty())
+
+        val repo = repository { packet(row) }
+        repo.check(f, false) { true }
+        assertEquals(mapOf("丽茹" to "Лижу"), repo.bookTerms.value[7L])
+
+        val later = pieces("丽茹来了，丽说。")
+        val glosses = HashMap<String, String>()
+        AiContext.overlayBook(glosses, later, 3, repo.bookTerms.value[7L]!!, indicators = false) { false }
+        assertEquals(mapOf("@3:0" to "Лижу", "@3:1" to ""), glosses)
+        // The reader's own meaning wins.
+        glosses.clear()
+        AiContext.overlayBook(glosses, later, 3, repo.bookTerms.value[7L]!!, indicators = false) { it.start == 1 }
+        assertTrue(glosses.isEmpty())
+    }
+
+    @Test fun neighbouringSingleCharactersAreSplitPiecesButParticlesAreNot() {
+        // 我 and 的 stand alone; 板 and 筋 together are a word the dictionary did not find.
+        val found = AiContext.splitPieces(pieces("我吃板筋的"))
+        assertTrue(found.containsAll(listOf(2, 3))); assertFalse(0 in found); assertFalse(4 in found)
+        assertTrue(AiContext.splitPieces(pieces("我的")).isEmpty())
+    }
 }

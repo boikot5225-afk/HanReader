@@ -155,6 +155,9 @@ private fun <T> readerWork(initial: T, vararg keys: Any?, keepPrevious: Boolean 
 
 /** Keep the published hints while a new result for the same chapter is being computed. */
 @Composable
+/** Paragraphs past the screen checked in advance by the automatic DeepSeek check. */
+private const val AI_AHEAD = 2
+
 internal fun <T> chapterWork(scope: Any, initial: T, vararg keys: Any?, work: suspend () -> T): T =
     key(scope) { readerWork(initial, *keys, keepPrevious = true, work = work) }
 
@@ -313,6 +316,9 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     val aiRows by aiFlow.collectAsState(initial = emptyList())
     val aiBusy by ai.repository.busy.collectAsState()
     val supportedAi = AiContext.supports(com.hanreader.app.lang.Languages.current.tag)
+    val allBookAiTerms by ai.repository.bookTerms.collectAsState()
+    // Names and split words DeepSeek identified anywhere in this book: shown in every chapter, never asked again.
+    val bookAiTerms = if (supportedAi && aiConfig.enabled) allBookAiTerms[book.entity.id].orEmpty() else emptyMap()
     val aiReady by vm.aiReady.collectAsState()
     val aiEngine = engine
     val aiResource = book.epub.chapters.getOrNull(chapter?.index ?: -1)?.path.orEmpty()
@@ -445,12 +451,20 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
                 ContextMeanings.ofBook(userMeanings, book.entity.id), eng, words)
         }
     }
-    val readyGlosses: Map<String, String>? = chapterWork(glossScope, baseGlossFor, baseGlossFor, validAiRows, aiConfig.indicators) {
+    val readyGlosses: Map<String, String>? = chapterWork(glossScope, baseGlossFor, baseGlossFor, validAiRows, aiConfig.indicators, bookAiTerms) {
         val base = baseGlossFor
-        if (base == null || chapter == null || validAiRows.isEmpty()) base
+        val eng = engine
+        if (base == null || chapter == null || (validAiRows.isEmpty() && bookAiTerms.isEmpty())) base
         else HashMap(base).apply {
             validAiRows.groupBy { it.block }.forEach { (bi, rows) ->
                 (chapter.blocks.getOrNull(bi) as? ReaderBlock.Text)?.let { AiContext.overlay(this, it, bi, rows, aiConfig.indicators) }
+            }
+            if (bookAiTerms.isNotEmpty() && eng != null) chapter.blocks.forEachIndexed { bi, b ->
+                val block = b as? ReaderBlock.Text ?: return@forEachIndexed
+                if (block.heading) return@forEachIndexed
+                AiContext.overlayBook(this, block, bi, bookAiTerms, aiConfig.indicators) { token ->
+                    AiContext.manual(book.entity.id, chapter.index, bi, token, eng, userMeanings) != null
+                }
             }
         }
     }
@@ -498,23 +512,43 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
         onDispose { automaticAiJob?.cancel(); automaticAiJob = null }
     }
     LaunchedEffect(book.entity.id, chapter, encounterSpans, matcher, saved, names, aiConfig,
-        userMeanings, appearance.esVariant, aiLifecycle, aiObscured, aiReady) {
+        userMeanings, appearance.esVariant, aiLifecycle, aiObscured, aiReady, bookAiTerms) {
         if (!supportedAi || !aiConfig.enabled || !aiConfig.automatic || !aiConfig.hasKey || !aiReady ||
             chapter == null || aiEngine == null || aiObscured ||
             !aiLifecycle.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return@LaunchedEffect
         kotlinx.coroutines.delay(1200)
-        // The visible paragraphs go together (up to AiContext.BATCH words per request), without prefetching the book.
+        // The visible paragraphs and the next ones go together (up to AiContext.BATCH words per request),
+        // so the text arrives already corrected; the rest of the book is not prefetched.
         val fragments = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-            encounterSpans.mapNotNull { span ->
+            fun eligible(block: ReaderBlock.Text): (com.hanreader.app.ai.AiTerm) -> Boolean {
+                // Known single characters next to each other are often a name or a word the dictionary lacks (丽茹, 板筋).
+                val pieces = AiContext.splitPieces(block)
+                val learned = AiContext.bookTermSpans(block, bookAiTerms).map { it.first }
+                return { term ->
+                    learned.none { it.first < term.end && it.last >= term.start } && (term.start in pieces ||
+                        (term.lemma !in saved && term.original !in names && term.lemma !in names &&
+                            !matcher.isKnown(term.original) && !matcher.isKnown(term.lemma) &&
+                            !aiEngine.isName(term.original)))
+                }
+            }
+            val visible = encounterSpans.mapNotNull { span ->
+                val block = chapter.blocks.getOrNull(span.block) as? ReaderBlock.Text ?: return@mapNotNull null
                 AiContext.build(book.entity.id, chapter, span.block, aiResource, aiEngine, userMeanings,
                     appearance.esVariant.name, includeMissing = true)?.let { built ->
-                    AiContext.visibleTerms(built, span.start until span.end) { term ->
-                        term.lemma !in saved && term.original !in names && term.lemma !in names &&
-                            !matcher.isKnown(term.original) && !matcher.isKnown(term.lemma) &&
-                            !aiEngine.isName(term.original)
-                    }
+                    AiContext.visibleTerms(built, span.start until span.end, eligible(block))
                 }?.let { fragment -> fragment to { !currentAiObscured && span in currentAiSpans } }
             }
+            val last = encounterSpans.maxOfOrNull { it.block } ?: -1
+            val ahead = if (last < 0) emptyList() else (last + 1 until chapter.blocks.size)
+                .filter { (chapter.blocks[it] as? ReaderBlock.Text)?.let { b -> !b.heading && b.shown.isNotBlank() } == true }
+                .take(AI_AHEAD).mapNotNull { bi ->
+                    val block = chapter.blocks[bi] as ReaderBlock.Text
+                    AiContext.build(book.entity.id, chapter, bi, aiResource, aiEngine, userMeanings,
+                        appearance.esVariant.name, includeMissing = true)?.let { built ->
+                        AiContext.visibleTerms(built, 0 until block.shown.length, eligible(block))
+                    }?.let { fragment -> fragment to { !currentAiObscured && currentAiSpans.isNotEmpty() } }
+                }
+            visible + ahead
         }
         if (fragments.isEmpty()) return@LaunchedEffect
         // Scrolling cancels this waiter, not a paid request already running in the same chapter.

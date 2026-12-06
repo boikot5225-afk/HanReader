@@ -31,6 +31,38 @@ private class PrefsUsage(context: Context) : AiUsageStore {
     }
 }
 
+private const val MAX_BOOK_TERMS = 3000
+
+/** Names and words DeepSeek found per book (book id -> original -> meaning), kept between launches. */
+interface AiBookTermStore { fun load(): Map<Long, Map<String, String>>; fun save(terms: Map<Long, Map<String, String>>) }
+
+private class MemoryBookTerms : AiBookTermStore {
+    private var value = emptyMap<Long, Map<String, String>>()
+    override fun load() = value
+    override fun save(terms: Map<Long, Map<String, String>>) { value = terms }
+}
+
+private class FileBookTerms(context: Context) : AiBookTermStore {
+    private val file = android.util.AtomicFile(java.io.File(context.filesDir, "ai_book_terms.json"))
+    override fun load(): Map<Long, Map<String, String>> = try {
+        if (!file.baseFile.exists()) emptyMap() else {
+            val root = JSONObject(String(file.readFully(), Charsets.UTF_8))
+            root.keys().asSequence().mapNotNull { id ->
+                val book = id.toLongOrNull() ?: return@mapNotNull null
+                val terms = root.getJSONObject(id)
+                book to terms.keys().asSequence().associateWith { terms.getString(it) }
+            }.toMap()
+        }
+    } catch (_: Exception) { emptyMap() }
+    override fun save(terms: Map<Long, Map<String, String>>) {
+        val root = JSONObject()
+        for ((book, map) in terms) root.put(book.toString(), JSONObject(map))
+        val stream = file.startWrite()
+        try { stream.write(root.toString().toByteArray(Charsets.UTF_8)); file.finishWrite(stream) }
+        catch (e: Exception) { file.failWrite(stream); throw e }
+    }
+}
+
 /** A paragraph of an automatic check: may it start (still on screen), may its answer be kept. */
 class AiVisibleCheck(val fragment: AiFragment, val canStart: suspend () -> Boolean, val stillValid: suspend () -> Boolean)
 
@@ -69,8 +101,26 @@ class AiRepository(
     private val usageStore: AiUsageStore = MemoryUsage(),
     private val today: () -> Long = { java.time.LocalDate.now().toEpochDay() },
     private val explanations: AiExplainCache = MemoryExplainCache(),
-    val journal: AiJournal = MemoryJournal()
+    val journal: AiJournal = MemoryJournal(),
+    private val bookTermStore: AiBookTermStore = MemoryBookTerms()
 ) {
+    private val _bookTerms = MutableStateFlow(bookTermStore.load())
+    /** Per book: names and split words DeepSeek identified once, shown everywhere in the book for free. */
+    val bookTerms = _bookTerms.asStateFlow()
+    private fun learn(book: Long, terms: Map<String, String>) {
+        if (terms.isEmpty()) return
+        val current = _bookTerms.value[book].orEmpty()
+        if (terms.all { current[it.key] == it.value }) return
+        if (current.size >= MAX_BOOK_TERMS) return
+        _bookTerms.value = _bookTerms.value + (book to current + terms)
+        try { bookTermStore.save(_bookTerms.value) } catch (_: Exception) { }
+    }
+    private fun forget(book: Long?, original: String) {
+        val current = _bookTerms.value[book ?: return] ?: return
+        if (original !in current) return
+        _bookTerms.value = _bookTerms.value + (book to current - original)
+        try { bookTermStore.save(_bookTerms.value) } catch (_: Exception) { }
+    }
     private val mutex = Mutex()
     private val attempts = HashSet<String>()
     private val _usage = MutableStateFlow(usageStore.load().let { if (it.day == today()) it else AiUsage(day = today()) })
@@ -249,6 +299,7 @@ class AiRepository(
             currentCoroutineContext().ensureActive()
             if (config() != c || !part.stillValid()) continue
             out += save(part.fragment, parsed.rows, part.stillValid) ?: continue
+            if (part.fragment.articleKey == null) learn(part.fragment.book, parsed.bookTerms)
         }
         if (problems.isNotEmpty()) journal.record(c.model, problems, payload.toString(), reply.content)
         return Round(out, problems, again)
@@ -380,13 +431,18 @@ class AiRepository(
             if (state == "accepted" && (it.translation != null || it.pinyin != null)) {
                 dao.rejectOverlaps(it.bookId, it.contextHash, it.start, it.end, it.articleKey)
                 dao.acceptSpan(it.bookId, it.contextHash, it.start, it.end, it.translation, it.articleKey, it.pinyin)
-            } else dao.stateSpan(it.bookId, it.contextHash, it.start, it.end, state, it.articleKey)
+            } else {
+                dao.stateSpan(it.bookId, it.contextHash, it.start, it.end, state, it.articleKey)
+                // A rejected name stops being applied to the rest of the book.
+                if (state == "rejected") forget(it.bookId, it.original)
+            }
         } } }
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { _message.value = "Не удалось сохранить изменение ИИ." }
     }
     suspend fun clear(all: Boolean) = mutex.withLock {
         if (all) dao.clearAll() else dao.clearCache()
+        if (all) { _bookTerms.value = emptyMap(); try { bookTermStore.save(emptyMap()) } catch (_: Exception) { } }
         withContext(Dispatchers.IO) { explanations.clear() }
         attempts.clear()
         _wordFeedback.value = AiWordFeedback()
@@ -397,7 +453,7 @@ class AiRepository(
 class ContextAi internal constructor(context: Context, val settings: AiSettings = AiSettings(context), client: AiClient = DeepSeekClient()) {
     val repository = AiRepository(LexiconDatabase.get(context), client,
         { settings.config.value }, { settings.vault.read() }, PrefsUsage(context),
-        explanations = FileExplainCache(context), journal = FileJournal(context))
+        explanations = FileExplainCache(context), journal = FileJournal(context), bookTermStore = FileBookTerms(context))
     companion object {
         @Volatile private var instance: ContextAi? = null
         fun get(context: Context): ContextAi = instance ?: synchronized(this) {

@@ -70,7 +70,9 @@ data class AiFragment(val book: Long, val chapter: Int, val block: Int, val reso
 }
 
 /** A response read word by word: the kept [rows], what was wrong with the rest, and the words left without an answer. */
-data class AiParsed(val rows: List<AiCheck>, val problems: List<AiResponseProblem>, val rejected: List<AiTerm>)
+data class AiParsed(val rows: List<AiCheck>, val problems: List<AiResponseProblem>, val rejected: List<AiTerm>,
+    /** Accepted answers that name a whole word the reader had split (a name, an unknown word): original -> meaning. */
+    val bookTerms: Map<String, String> = emptyMap())
 
 /** Source positions, never page coordinates. Existing ContextMeanings keys retain their semantics. */
 object AiContext {
@@ -198,9 +200,10 @@ object AiContext {
         val answered = HashSet<String>()
         val problems = ArrayList<AiResponseProblem>()
         val rows = ArrayList<AiCheck>()
+        val units = HashMap<String, String>()
         for (i in 0 until results.length()) {
             try {
-                rows += parseRow(results.get(i), fragment, model, terms, answered)
+                rows += parseRow(results.get(i), fragment, model, terms, answered, units)
             } catch (e: AiResponseFailure) { problems += e.problem }
             catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (_: Exception) { problems += AiResponseProblem.FORMAT }
@@ -218,7 +221,10 @@ object AiContext {
         if (conflicting.isNotEmpty()) { problems += AiResponseProblem.CONFLICT; rows.removeAll(conflicting) }
         if (rows.isEmpty() && fragment.terms.isNotEmpty()) throw AiResponseFailure(problems.firstOrNull() ?: AiResponseProblem.TERMS)
         val kept = rows.mapTo(HashSet()) { it.termStart to it.termEnd }
-        return AiParsed(rows, problems, fragment.terms.filter { (it.start to it.end) !in kept })
+        val bookTerms = if (fragment.articleKey != null) emptyMap() else rows
+            .filter { it.cacheKey in units && it.state == "accepted" && it.translation != null && bookTerm(it.original) }
+            .associate { it.original to it.translation!! }
+        return AiParsed(rows, problems, fragment.terms.filter { (it.start to it.end) !in kept }, bookTerms)
     }
 
     /** Exactly one JSON object and nothing after it. */
@@ -276,7 +282,7 @@ object AiContext {
      * can't be placed leaves the answer on the word itself, as a proposal.
      */
     private fun parseRow(value: Any?, fragment: AiFragment, model: String, terms: Map<String, AiTerm>,
-                         answered: MutableSet<String>): AiCheck {
+                         answered: MutableSet<String>, units: MutableMap<String, String> = HashMap()): AiCheck {
         val r = value as? JSONObject ?: throw AiResponseFailure(AiResponseProblem.FORMAT)
         val id = r.opt("term_id") as? String ?: throw AiResponseFailure(AiResponseProblem.TERMS)
         val t = terms[id] ?: throw AiResponseFailure(AiResponseProblem.TERMS)
@@ -330,6 +336,9 @@ object AiContext {
                 else parts.joinToString(" ").takeIf { parts.joinToString("") != current?.replace(" ", "") }
             }
         }
+        // A name or a word the reader cut into pieces (丽茹, 板筋): one fixed meaning for the whole book.
+        val unit = (r.opt("unit") as? String)?.trim()?.lowercase(java.util.Locale.ROOT)
+            ?.takeIf { it in setOf("name", "word") && translation != null && flag == true && !spanLost }
         // «Needs correction» with nothing to correct is a broken answer, worth asking again.
         responseRequire(flag != true || suggested != null || pinyin != null,
             AiResponseProblem.VALUE)
@@ -339,9 +348,13 @@ object AiContext {
             translation != null && flag == false -> "proposed"
             spanLost -> "proposed"
             confidence == "high" -> "accepted"
+            // A whole name the dictionary splits is shown at once; only a guess stays a proposal.
+            unit != null && confidence == "medium" -> "accepted"
             else -> "proposed"
         }
-        return AiCheck(fragment.key(t, model), fragment.book.takeIf { fragment.articleKey == null }, fragment.chapter, fragment.block,
+        val key = fragment.key(t, model)
+        if (unit != null) units[key] = unit
+        return AiCheck(key, fragment.book.takeIf { fragment.articleKey == null }, fragment.chapter, fragment.block,
             fragment.contextHash, t.start, t.end, start, end, fragment.text.substring(start, end), t.base,
             translation, explanation, confidence, state, articleKey = fragment.articleKey, pinyin = pinyin)
     }
@@ -394,6 +407,62 @@ object AiContext {
                 }
         }
         return if (fragment.language == "ja-JP") applicable.sortedByDescending { it.pinyin != null } else applicable
+    }
+
+    /** Short, without spaces or punctuation: a name or a word, safe to apply everywhere in the book. */
+    fun bookTerm(original: String) = original.length in 2..12 && original.none { it.isWhitespace() || !it.isLetter() }
+
+    /** Characters that are words of their own: never the start of a split name (的, 了, 我, 说 …). */
+    private const val ALONE = "的了吗呢吧啊呀哦嘛哈啦是在和就都也不没我你他她它们这那哪谁个有很把被给让对说着过地得还又才再要会能去来到从向跟与及或而且但却之其所为以于"
+
+    /**
+     * Starts of single-character words next to another single-character word: where the dictionary
+     * failed to find a word, usually a name (丽茹, 林木华) or a dish, slang, a rare word (板筋).
+     * Worth a check even when each character is known on its own.
+     */
+    fun splitPieces(block: ReaderBlock.Text): Set<Int> {
+        val tokens = block.tokens
+        fun piece(i: Int) = tokens.getOrNull(i)?.let { t ->
+            t.kind == TokenKind.HAN && t.end - t.start == 1 && t.text.single().isHan() && t.text.single() !in ALONE
+        } == true
+        val out = HashSet<Int>()
+        for (i in tokens.indices) if (piece(i)) {
+            if ((piece(i - 1) && tokens[i - 1].end == tokens[i].start) || (piece(i + 1) && tokens[i + 1].start == tokens[i].end))
+                out += tokens[i].start
+        }
+        return out
+    }
+
+    /** Places of the book's known names and words in [block], on whole-word boundaries; longer ones first. */
+    fun bookTermSpans(block: ReaderBlock.Text, terms: Map<String, String>): List<Pair<IntRange, String>> {
+        if (terms.isEmpty()) return emptyList()
+        val starts = block.tokens.filter { it.kind == TokenKind.HAN }.mapTo(HashSet()) { it.start }
+        val ends = block.tokens.filter { it.kind == TokenKind.HAN }.mapTo(HashSet()) { it.end }
+        val out = ArrayList<Pair<IntRange, String>>()
+        for (original in terms.keys.sortedByDescending { it.length }) {
+            var from = 0
+            while (true) {
+                val at = block.shown.indexOf(original, from)
+                if (at < 0) break
+                from = at + 1
+                val range = at until at + original.length
+                if (at in starts && range.last + 1 in ends && out.none { it.first.first <= range.last && it.first.last >= at })
+                    out += range to original
+            }
+        }
+        return out.sortedBy { it.first.first }
+    }
+
+    /** The book's names and words over every place they occur, except where the reader set a meaning. */
+    fun overlayBook(glosses: MutableMap<String, String>, block: ReaderBlock.Text, blockIndex: Int,
+                    terms: Map<String, String>, indicators: Boolean, manual: (RToken) -> Boolean) {
+        for ((range, original) in bookTermSpans(block, terms)) {
+            val tokens = block.tokens.filter { it.kind == TokenKind.HAN && it.start >= range.first && it.end <= range.last + 1 }
+            if (tokens.isEmpty() || tokens.any(manual)) continue
+            val meaning = terms[original] ?: continue
+            tokens.forEachIndexed { i, t -> glosses["@$blockIndex:${t.start}"] =
+                if (i == 0) meaning + if (indicators) " ·" else "" else "" }
+        }
     }
 
     fun overlay(glosses: MutableMap<String, String>, block: ReaderBlock.Text, blockIndex: Int,
