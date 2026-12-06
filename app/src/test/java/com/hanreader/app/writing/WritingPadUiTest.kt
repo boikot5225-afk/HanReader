@@ -13,7 +13,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.dp
@@ -69,5 +72,34 @@ class WritingPadUiTest {
             assertEquals(3, state.completedStrokeCount)
             assertTrue(state.isComplete)
         }
+    }
+
+    @Test fun recallHidesTheAnswerAndReportsOneResultForTheWholeWord() {
+        checkRecall(revealHint = false)
+    }
+
+    @Test fun hintForTheFirstCharacterMakesTheWholeWordAssisted() {
+        checkRecall(revealHint = true)
+    }
+
+    private fun checkRecall(revealHint: Boolean) {
+        val answers = mutableListOf<Boolean>()
+        val stroke = listOf(StrokePoint(.2f, .5f), StrokePoint(.8f, .5f))
+        val character = HanziCharacterData("一", listOf(Path()), listOf(stroke))
+        // The pad must reset even when consecutive characters are identical.
+        val word = listOf(character, character)
+        compose.setContent { WritingRecallInput(word) { answers += it } }
+        compose.onNodeWithText("一", useUnmergedTree = true).assertDoesNotExist()
+        if (revealHint) compose.onNodeWithText("Подсказка").performClick()
+        val canvas = compose.onNodeWithContentDescription("Поле для письма")
+        repeat(2) { index ->
+            canvas.performTouchInput { swipe(Offset(width * .2f, height * .5f), Offset(width * .8f, height * .5f)) }
+            compose.mainClock.advanceTimeBy(600)
+            compose.runOnIdle {
+                assertEquals(if (index == 0) emptyList() else listOf(!revealHint), answers)
+            }
+        }
+        compose.mainClock.advanceTimeBy(600)
+        compose.runOnIdle { assertEquals(listOf(!revealHint), answers) }
     }
 }

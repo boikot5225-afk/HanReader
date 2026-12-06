@@ -267,15 +267,16 @@ fun CharacterWritingPad(
     state: WritingPadState,
     modifier: Modifier = Modifier,
     showGuide: Boolean = false,
+    preparedData: HanziCharacterData? = null,
 ) {
     val context = LocalContext.current
     val repository = remember(context) { HanziStrokeDataRepository.get(context) }
     val snapProgress = remember { Animatable(1f) }
     val rejectedAlpha = remember { Animatable(0f) }
 
-    LaunchedEffect(target, state) {
+    LaunchedEffect(target, state, preparedData) {
         state.prepareLoading(target)
-        try { state.installData(target, repository.load(target)) }
+        try { state.installData(target, preparedData ?: repository.load(target)) }
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { state.installData(target, data = null, failed = true) }
     }

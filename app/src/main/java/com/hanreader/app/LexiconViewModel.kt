@@ -270,8 +270,14 @@ class LexiconViewModel(app: Application) : AndroidViewModel(app) {
 
     fun rate(card: WordCard, remembered: Boolean, mode: ReviewMode) {
         viewModelScope.launch {
-            dao.update(ReviewSchedule.rate(card, remembered, System.currentTimeMillis(), mode))
-            statsDao.addReview(com.hanreader.app.lang.LanguageDays.key(com.hanreader.app.reader.ReadingStats.today()))
+            LexiconDatabase.get(getApplication()).withTransaction {
+                val latest = dao.getById(card.id) ?: return@withTransaction
+                if (ReviewSchedule.dueAt(latest, mode) != ReviewSchedule.dueAt(card, mode) ||
+                    ReviewSchedule.successCount(latest, mode) != ReviewSchedule.successCount(card, mode) ||
+                    ReviewSchedule.lapses(latest, mode) != ReviewSchedule.lapses(card, mode)) return@withTransaction
+                dao.update(ReviewSchedule.rate(latest, remembered, System.currentTimeMillis(), mode))
+                statsDao.addReview(com.hanreader.app.lang.LanguageDays.key(com.hanreader.app.reader.ReadingStats.today()))
+            }
         }
     }
 

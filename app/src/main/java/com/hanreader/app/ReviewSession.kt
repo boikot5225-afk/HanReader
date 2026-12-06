@@ -51,8 +51,12 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.hanreader.app.writing.RecallData
+import com.hanreader.app.writing.WritingRecallInput
+import com.hanreader.app.writing.rememberRecallData
 
 /**
  * Full-screen review session in one mode. Recognition and writing keep
@@ -91,8 +95,11 @@ fun ReviewSession(
     var revealed by remember(current?.id) { mutableStateOf(false) }
     var typed by remember(current?.id) { mutableStateOf("") }
     var checked by remember(current?.id) { mutableStateOf(false) }
+    var handwritten by remember(current?.id) { mutableStateOf<Boolean?>(null) }
     var submitted by remember(language, current?.id) { mutableStateOf(false) }
     val writingAnswerShown = checked || skipped != null
+    val recall = rememberRecallData(current?.word.orEmpty(), writingMode && current != null && language.startsWith("zh"))
+    val showRecallInput = !writingAnswerShown && (recall is RecallData.Ready || recall == RecallData.Loading)
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
 
@@ -113,6 +120,7 @@ fun ReviewSession(
     }
 
     fun grade(card: WordCard, remembered: Boolean) {
+        if (submitted) return
         submitted = true
         vm.rate(card, remembered, mode)
         done += 1
@@ -120,6 +128,7 @@ fun ReviewSession(
     }
 
     fun alreadyKnown(card: WordCard) {
+        if (submitted) return
         submitted = true
         vm.markAlreadyKnown(card, mode)
         done += 1
@@ -197,12 +206,13 @@ fun ReviewSession(
             val exampleText = activeExample?.example ?: current.example
             val exampleTranslation = activeExample?.exampleTranslation ?: current.exampleTranslation
             val isNew = current.introducedAt == 0L
+            if (showRecallInput) HandwritingQuestion(current, language, exampleText, isNew)
             Column(
                 Modifier.weight(1f).verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Row(
+                if (!showRecallInput) Row(
                     Modifier.padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -217,13 +227,23 @@ fun ReviewSession(
                     }
                 }
                 if (writingMode) {
-                    if (skipped == null) {
+                    if (showRecallInput) {
+                        if (recall is RecallData.Ready) WritingRecallInput(recall.characters) { remembered ->
+                            if (!checked && !submitted) {
+                                handwritten = remembered
+                                checked = true
+                            }
+                        } else Text("Загружаю порядок черт…", style = MaterialTheme.typography.bodyMedium)
+                    } else if (skipped == null && handwritten == null) {
                         WritingCard(
                             card = current,
                             language = language,
                             exampleText = exampleText,
                             exampleTranslation = exampleTranslation
                         )
+                        if (recall == RecallData.Unavailable) {
+                            Text("Для этого слова доступен ввод с клавиатуры.", style = MaterialTheme.typography.bodySmall)
+                        }
                         OutlinedTextField(
                             value = typed,
                             onValueChange = { typed = it },
@@ -258,6 +278,7 @@ fun ReviewSession(
                             typed = typed,
                             exampleText = exampleText,
                             skipped = skipped != null,
+                            handwritten = handwritten,
                             onSpeakWord = { speaker.speak(current.word, language) },
                             onSpeakExample = { speaker.speak(exampleText, language) }
                         )
@@ -290,7 +311,7 @@ fun ReviewSession(
                             skippedCard = null
                         })
                     } else if (!checked) {
-                        BigButton(
+                        if (!showRecallInput) BigButton(
                             "Проверить",
                             enabled = typed.isNotBlank() && !submitted,
                             onClick = { checked = true }
@@ -307,7 +328,7 @@ fun ReviewSession(
                             },
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         ) { Text("Не знаю") }
-                    } else if (WritingExercise.matches(typed, current.word)) {
+                    } else if (handwritten ?: WritingExercise.matches(typed, current.word)) {
                         BigButton("Дальше", enabled = !submitted, onClick = { grade(current, true) })
                     } else {
                         BigButton(
@@ -315,7 +336,7 @@ fun ReviewSession(
                             enabled = !submitted,
                             onClick = { grade(current, false) }
                         )
-                        TextButton(
+                        if (handwritten == null) TextButton(
                             enabled = !submitted,
                             onClick = { grade(current, true) },
                             modifier = Modifier.heightIn(min = 48.dp)
@@ -444,6 +465,20 @@ private fun RecognitionCard(
 }
 
 @Composable
+private fun HandwritingQuestion(card: WordCard, language: String, exampleText: String, isNew: Boolean) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Overline(if (isNew) "Письмо · новое слово" else "Письмо")
+        Text(card.translation, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center,
+            maxLines = 3, overflow = TextOverflow.Ellipsis)
+        WritingExercise.cloze(exampleText, card.word, language)?.let { cloze ->
+            Text(cloze, fontFamily = WordFont, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
 private fun WritingCard(
     card: WordCard,
     language: String,
@@ -497,11 +532,12 @@ private fun WritingResult(
     typed: String,
     exampleText: String,
     skipped: Boolean,
+    handwritten: Boolean?,
     onSpeakWord: () -> Unit,
     onSpeakExample: () -> Unit
 ) {
-    val correct = !skipped && WritingExercise.matches(typed, card.word)
-    val wrong = if (correct || skipped) emptySet() else WritingExercise.mismatches(typed, card.word)
+    val correct = !skipped && (handwritten ?: WritingExercise.matches(typed, card.word))
+    val wrong = if (correct || skipped || handwritten != null) emptySet() else WritingExercise.mismatches(typed, card.word)
     val answer = card.word.trim()
     val colors = MaterialTheme.colorScheme
     val (container, content) = when {
@@ -517,7 +553,7 @@ private fun WritingResult(
     ) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (!skipped) {
+                if (!skipped && handwritten != false) {
                     Icon(
                         if (correct) LexiconIcons.Check else LexiconIcons.Wrong,
                         contentDescription = null,
@@ -529,6 +565,7 @@ private fun WritingResult(
                     when {
                         skipped -> "Правильный ответ"
                         correct -> "Верно!"
+                        handwritten == false -> "Написано с подсказкой"
                         wrong.size == 1 -> "Почти: ошибка в одном знаке"
                         else -> "Пока неверно"
                     },
