@@ -128,6 +128,41 @@ class WritingPadUiTest {
         }
     }
 
+    @Test fun hintStillAcceptsAStrokeCopiedBesideTheGuide() {
+        val state = WritingPadState()
+        val median = listOf(StrokePoint(.2f, .5f), StrokePoint(.8f, .5f))
+        compose.runOnUiThread {
+            state.prepareLoading("一")
+            state.installData("一", HanziCharacterData("一", listOf(Path()), listOf(median)))
+            state.revealHint()
+            state.begin(StrokePoint(.24f, .6f), 0L)
+            state.append(StrokePoint(.5f, .61f), 40L)
+            state.append(StrokePoint(.78f, .6f), 80L)
+            state.finish()
+        }
+        compose.runOnIdle { assertTrue(state.isComplete) }
+    }
+
+    @Test fun aSecondFingerDoesNotBreakTheStroke() {
+        val state = WritingPadState()
+        compose.runOnUiThread {
+            state.prepareLoading("一")
+            val median = listOf(StrokePoint(.2f, .5f), StrokePoint(.8f, .5f))
+            state.installData("一", HanziCharacterData("一", listOf(Path()), listOf(median)))
+        }
+        compose.setContent { Box(Modifier.size(240.dp).testTag("writing-pad").captureWritingStrokes(state)) }
+        compose.onNodeWithTag("writing-pad").performTouchInput {
+            down(0, Offset(width * .2f, height * .5f))
+            moveTo(0, Offset(width * .4f, height * .5f))
+            down(1, Offset(width * .9f, height * .9f))
+            moveTo(0, Offset(width * .6f, height * .5f))
+            up(1)
+            moveTo(0, Offset(width * .8f, height * .5f))
+            up(0)
+        }
+        compose.runOnIdle { assertTrue(state.isComplete) }
+    }
+
     @Test fun recallHidesTheAnswerAndReportsOneResultForTheWholeWord() {
         checkRecall(revealHint = false)
     }

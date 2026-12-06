@@ -18,6 +18,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -32,6 +33,9 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import android.os.Build
+import android.view.HapticFeedbackConstants
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import kotlinx.coroutines.CancellationException
@@ -55,8 +59,15 @@ class WritingPadState internal constructor() {
         private set
     var acceptedStrokeShapes by mutableStateOf<List<AcceptedStrokeVisual>>(emptyList())
         private set
-    internal var activeStroke by mutableStateOf<List<StrokePoint>>(emptyList())
+    private val active = mutableStateListOf<StrokePoint>()
+    internal val activeStroke: List<StrokePoint>
+        get() = active
+    /** Where the pen will be about a frame from now, drawn ahead so the ink keeps up with it. */
+    internal var predictedPoint by mutableStateOf<StrokePoint?>(null)
         private set
+    private var lastTime = 0L
+    private var velocityX = 0f
+    private var velocityY = 0f
     internal var rejectedStroke by mutableStateOf<List<StrokePoint>>(emptyList())
         private set
 
@@ -89,10 +100,13 @@ class WritingPadState internal constructor() {
 
     val completedStrokeCount: Int
         get() = acceptedStrokeIndices.size
+    /** The pen is down; a plain flag so buttons do not recompose on every point of the stroke. */
+    internal var drawing by mutableStateOf(false)
+        private set
     val strokeCount: Int
-        get() = completedStrokeCount + if (activeStroke.isEmpty()) 0 else 1
+        get() = completedStrokeCount + if (drawing) 1 else 0
     val canUndo: Boolean
-        get() = acceptedStrokeIndices.isNotEmpty() || activeStroke.isNotEmpty()
+        get() = acceptedStrokeIndices.isNotEmpty() || drawing
     val isComplete: Boolean
         get() = dataStatus == StrokeDataStatus.Ready &&
             totalStrokes > 0 && remainingStrokeIndices.isEmpty()
@@ -130,28 +144,47 @@ class WritingPadState internal constructor() {
         }
     }
 
-    internal fun begin(point: StrokePoint) {
+    internal fun begin(point: StrokePoint, time: Long = 0L) {
         if (!canDraw) return
-        activeStroke = listOf(point)
+        active.clear()
+        active.add(point)
+        drawing = true
+        predictedPoint = null
+        lastTime = time
+        velocityX = 0f
+        velocityY = 0f
         rejectedStroke = emptyList()
         lastEvaluation = null
     }
 
-    internal fun append(point: StrokePoint) {
-        if (!canDraw || activeStroke.isEmpty()) return
-        val previous = activeStroke.last()
+    internal fun append(point: StrokePoint, time: Long = 0L) {
+        if (!canDraw || active.isEmpty()) return
+        val previous = active.last()
         val dx = point.x - previous.x
         val dy = point.y - previous.y
-        if (dx * dx + dy * dy >= MIN_INPUT_POINT_DISTANCE_SQUARED) {
-            activeStroke = activeStroke + point
+        if (dx * dx + dy * dy < MIN_INPUT_POINT_DISTANCE_SQUARED) return
+        val elapsed = time - lastTime
+        if (elapsed in 1..100) {
+            velocityX = velocityX * 0.4f + dx / elapsed * 0.6f
+            velocityY = velocityY * 0.4f + dy / elapsed * 0.6f
+        } else {
+            velocityX = 0f
+            velocityY = 0f
         }
+        lastTime = time
+        active.add(point)
+        val aheadX = velocityX * PREDICTION_MS
+        val aheadY = velocityY * PREDICTION_MS
+        val ahead = kotlin.math.hypot(aheadX, aheadY)
+        val scale = if (ahead > MAX_PREDICTION) MAX_PREDICTION / ahead else 1f
+        predictedPoint = if (ahead < 0.001f) null else StrokePoint(point.x + aheadX * scale, point.y + aheadY * scale)
     }
 
     internal fun finish(showGuide: Boolean = false) {
         val expected = remainingStrokeIndices.firstOrNull()
-        if (!canDraw || activeStroke.isEmpty() || expected == null) return
-        val submitted = activeStroke
-        activeStroke = emptyList()
+        if (!canDraw || active.isEmpty() || expected == null) return
+        val submitted = active.toList()
+        cancel()
         val allowed = if (hintVisible) listOf(expected) else StrokeMatcher.possibleNextStrokeIndices(
             remainingStrokeIndices = remainingStrokeIndices,
             medians = medians,
@@ -162,7 +195,8 @@ class WritingPadState internal constructor() {
             medians = medians,
             allowedStrokeIndices = allowed,
             remainingStrokeIndices = remainingStrokeIndices,
-            tracing = hintVisible || showGuide,
+            // A hint shows where to go but must not make the check stricter than writing from memory.
+            tracing = showGuide,
         )
         lastEvaluation = evaluation
 
@@ -196,7 +230,9 @@ class WritingPadState internal constructor() {
     }
 
     internal fun cancel() {
-        activeStroke = emptyList()
+        active.clear()
+        drawing = false
+        predictedPoint = null
     }
 
     fun revealHint() {
@@ -210,7 +246,7 @@ class WritingPadState internal constructor() {
     }
 
     fun undo() {
-        activeStroke = emptyList()
+        cancel()
         rejectedStroke = emptyList()
         val removedIndex = acceptedStrokeIndices.lastOrNull() ?: return
         acceptedStrokeIndices = acceptedStrokeIndices.dropLast(1)
@@ -225,7 +261,7 @@ class WritingPadState internal constructor() {
 
     /** Clear the whole character while keeping its already loaded vector data. */
     fun clear() {
-        activeStroke = emptyList()
+        cancel()
         rejectedStroke = emptyList()
         acceptedStrokes = emptyList()
         acceptedStrokeShapes = emptyList()
@@ -250,6 +286,8 @@ class WritingPadState internal constructor() {
     private companion object {
         const val AUTO_HINT_AFTER_ERRORS = 3
         const val MIN_INPUT_POINT_DISTANCE_SQUARED = 0.000004f
+        const val PREDICTION_MS = 18f
+        const val MAX_PREDICTION = 0.035f
     }
 }
 
@@ -277,8 +315,12 @@ fun CharacterWritingPad(
         catch (_: Exception) { state.installData(target, data = null, failed = true) }
     }
 
+    val view = LocalView.current
     LaunchedEffect(state.acceptedSerial) {
         if (state.acceptedSerial <= 0) return@LaunchedEffect
+        view.performHapticFeedback(
+            if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.VIRTUAL_KEY,
+        )
         snapProgress.snapTo(0f)
         snapProgress.animateTo(
             targetValue = 1f,
@@ -292,11 +334,16 @@ fun CharacterWritingPad(
     LaunchedEffect(state.rejectedSerial) {
         val serial = state.rejectedSerial
         if (serial <= 0) return@LaunchedEffect
+        view.performHapticFeedback(
+            if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.REJECT else HapticFeedbackConstants.LONG_PRESS,
+        )
+        // Long enough to see what was drawn next to where it should go.
         rejectedAlpha.snapTo(1f)
         rejectedAlpha.animateTo(
             targetValue = 0f,
             animationSpec = tween(
-                durationMillis = 150,
+                durationMillis = 300,
+                delayMillis = 450,
                 easing = CubicOut,
             ),
         )
@@ -307,9 +354,11 @@ fun CharacterWritingPad(
     val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
     val guideColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.12f)
     val canonicalStrokeColor = MaterialTheme.colorScheme.onSurface
-    val activeStrokeColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.52f)
+    val inkColor = MaterialTheme.colorScheme.onSurface
+    val rejectedColor = MaterialTheme.colorScheme.error
+    val nextShapeColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
     val hintShapeColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.36f)
-    val hintTraceColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.88f)
+    val markerColor = MaterialTheme.colorScheme.primary
 
     Canvas(
         modifier = modifier
@@ -326,23 +375,14 @@ fun CharacterWritingPad(
             }
         }
 
-        if (state.hintVisible) {
+        // The next stroke: lit up while tracing, and after a hint while writing from memory.
+        if (state.canDraw && (showGuide || state.hintVisible)) {
             state.expectedShape?.let { shape ->
-                drawNormalizedShape(shape, hintShapeColor)
+                drawNormalizedShape(shape, if (state.hintVisible) hintShapeColor else nextShapeColor)
             }
             state.expectedMedian?.let { median ->
-                drawSmoothStrokePath(
-                    points = median,
-                    color = hintTraceColor,
-                    width = size.minDimension * 0.020f,
-                )
-                median.firstOrNull()?.let { start ->
-                    drawCircle(
-                        color = hintTraceColor,
-                        radius = size.minDimension * 0.026f,
-                        center = start.toOffset(size.width, size.height),
-                    )
-                }
+                if (state.hintVisible) drawSmoothStrokePath(median, markerColor.copy(alpha = 0.88f), size.minDimension * 0.020f)
+                drawStartArrow(median, markerColor)
             }
         }
 
@@ -363,22 +403,72 @@ fun CharacterWritingPad(
         if (state.rejectedStroke.isNotEmpty() && rejectedAlpha.value > 0f) {
             drawSmoothStrokePath(
                 points = state.rejectedStroke,
-                color = activeStrokeColor.copy(
-                    alpha = activeStrokeColor.alpha * rejectedAlpha.value,
-                ),
-                width = size.minDimension * 0.028f,
+                color = rejectedColor.copy(alpha = 0.85f * rejectedAlpha.value),
+                width = size.minDimension * INK_WIDTH,
             )
         }
 
         if (state.activeStroke.isNotEmpty()) {
-            drawSmoothStrokePath(
-                points = state.activeStroke,
-                color = activeStrokeColor,
-                width = size.minDimension * 0.028f,
-            )
+            drawInk(state.activeStroke, state.predictedPoint, inkColor, size.minDimension * INK_WIDTH)
         }
     }
 }
+
+/** Ink of a brush pen: full where the pen slows down, thinner where it runs fast. */
+internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawInk(
+    points: List<StrokePoint>,
+    predicted: StrokePoint?,
+    color: androidx.compose.ui.graphics.Color,
+    width: Float,
+) {
+    if (points.size == 1 && predicted == null) {
+        drawCircle(color, width / 2f, points.first().toOffset(size.width, size.height))
+        return
+    }
+    var factor = 1f
+    var previous = points.first()
+    val all = if (predicted != null) points + predicted else points
+    for (index in 1 until all.size) {
+        val point = all[index]
+        val step = kotlin.math.hypot(point.x - previous.x, point.y - previous.y)
+        factor = factor * 0.7f + (1.15f - step * 14f).coerceIn(0.65f, 1.15f) * 0.3f
+        drawLine(
+            color = color,
+            start = previous.toOffset(size.width, size.height),
+            end = point.toOffset(size.width, size.height),
+            strokeWidth = width * factor,
+            cap = StrokeCap.Round,
+        )
+        previous = point
+    }
+}
+
+/** A dot where the stroke begins and an arrow along its first stretch. */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawStartArrow(
+    median: List<StrokePoint>,
+    color: androidx.compose.ui.graphics.Color,
+) {
+    val start = median.firstOrNull()?.toOffset(size.width, size.height) ?: return
+    val unit = size.minDimension
+    drawCircle(color, unit * 0.026f, start)
+    val length = StrokeGeometry.length(median)
+    if (length < 0.02f) return
+    val ahead = StrokeGeometry.partial(median, (0.09f / length).coerceAtMost(0.5f)).last().toOffset(size.width, size.height)
+    val dx = ahead.x - start.x
+    val dy = ahead.y - start.y
+    val norm = kotlin.math.hypot(dx, dy).takeIf { it > 1f } ?: return
+    val ux = dx / norm
+    val uy = dy / norm
+    val tip = Offset(start.x + ux * unit * 0.10f, start.y + uy * unit * 0.10f)
+    val from = Offset(start.x + ux * unit * 0.035f, start.y + uy * unit * 0.035f)
+    val wing = unit * 0.03f
+    val arrow = unit * 0.008f
+    drawLine(color, from, tip, arrow, StrokeCap.Round)
+    drawLine(color, tip, Offset(tip.x - ux * wing - uy * wing * 0.8f, tip.y - uy * wing + ux * wing * 0.8f), arrow, StrokeCap.Round)
+    drawLine(color, tip, Offset(tip.x - ux * wing + uy * wing * 0.8f, tip.y - uy * wing - ux * wing * 0.8f), arrow, StrokeCap.Round)
+}
+
+private const val INK_WIDTH = 0.038f
 
 /** Capture the stroke before the parent scrollable sees the movement. */
 internal fun Modifier.captureWritingStrokes(
@@ -391,14 +481,16 @@ internal fun Modifier.captureWritingStrokes(
         val width = size.width.toFloat()
         val height = size.height.toFloat()
         down.consume()
-        state.begin(down.position.normalized(width, height))
+        state.begin(down.position.normalized(width, height), down.uptimeMillis)
         try {
             while (true) {
                 val event = awaitPointerEvent(PointerEventPass.Initial)
                 val stroke = event.changes.firstOrNull { it.id == down.id } ?: break
-                if (stroke.isConsumed || event.changes.any { it.id != down.id && it.pressed }) break
-                stroke.historical.forEach { state.append(it.position.normalized(width, height)) }
-                state.append(stroke.position.normalized(width, height))
+                if (stroke.isConsumed) break
+                // A palm or another finger resting on the screen does not break the stroke.
+                event.changes.forEach { if (it.id != down.id) it.consume() }
+                stroke.historical.forEach { state.append(it.position.normalized(width, height), it.uptimeMillis) }
+                state.append(stroke.position.normalized(width, height), stroke.uptimeMillis)
                 stroke.consume()
                 if (!stroke.pressed) {
                     state.finish(showGuide)
@@ -466,6 +558,9 @@ internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawWritingGrid(co
     drawLine(color, Offset(size.width, 0f), Offset(0f, size.height), pathEffect = effect)
 }
 
+/** Drawing happens on the main thread only, so one paint serves every shape. */
+private val shapePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+
 internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawNormalizedShape(
     path: AndroidPath,
     color: androidx.compose.ui.graphics.Color,
@@ -473,10 +568,7 @@ internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawNormalizedShap
     offsetY: Float = 0f,
 ) {
     drawIntoCanvas { canvas ->
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            this.color = color.toArgb()
-            style = Paint.Style.FILL
-        }
+        val paint = shapePaint.apply { this.color = color.toArgb() }
         val translated = if (offsetX == 0f && offsetY == 0f) {
             path
         } else {

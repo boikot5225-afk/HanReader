@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hanreader.app.writing.RecallData
 import com.hanreader.app.writing.WritingRecallInput
+import com.hanreader.app.writing.WritingTraceInput
 import com.hanreader.app.writing.rememberRecallData
 import com.hanreader.app.reader.ZhEngine
 import com.hanreader.app.lang.TextOptions
@@ -293,6 +294,8 @@ fun ReviewSession(
                             onSpeakWord = { speaker.speak(current.word, language) },
                             onSpeakExample = { speaker.speak(exampleText, language) }
                         )
+                        // «Не знаю»: trace the word to learn it; the card is already graded.
+                        if (skipped != null && recall is RecallData.Ready) WritingTraceInput(recall.characters)
                     }
                 } else {
                     RecognitionCard(
@@ -338,7 +341,7 @@ fun ReviewSession(
                                 }
                             },
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                        ) { Text("Не знаю") }
+                        ) { Text(if (showRecallInput) "Не знаю — обвести по образцу" else "Не знаю") }
                     } else if (handwritten ?: WritingExercise.matches(typed, current.word)) {
                         BigButton("Дальше", enabled = !submitted, onClick = { grade(current, true) })
                     } else {

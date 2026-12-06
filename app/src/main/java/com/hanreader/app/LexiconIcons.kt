@@ -84,6 +84,9 @@ object LexiconIcons {
     val Trash by lazy { line("delete", "M3 6H21", "M8 6V4H16V6", "M19 6L18 20H6L5 6") }
     val Copy by lazy { line("copy", "M9 9H20V20H9Z", "M5 15H4V4H15V5") }
     val Paste by lazy { line("paste", "M9 3H15V6H9Z", "M9 4.5H6V21H18V4.5H15") }
+    val Undo by lazy { line("undo", "M9 14L4 9L9 4", "M4 9H15A5 5 0 0 1 15 19H11") }
+    val Restart by lazy { line("restart", "M4 12A8 8 0 1 0 6.34 6.34", "M4 4V9H9") }
+    val Hint by lazy { line("hint", "M9 18H15", "M10 21H14", "M12 3A6 6 0 0 0 8.5 13.9V16H15.5V13.9A6 6 0 0 0 12 3Z") }
     val Wrong by lazy { line("wrong", "M12 2A10 10 0 1 0 12 22A10 10 0 1 0 12 2Z", "M15 9L9 15M9 9L15 15") }
     val Settings by lazy {
         line(

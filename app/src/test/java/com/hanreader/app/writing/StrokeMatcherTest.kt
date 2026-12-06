@@ -183,6 +183,34 @@ class StrokeMatcherTest {
     }
 
     @Test
+    fun tracingForgivesAFingertipBesideAShortStroke() {
+        val model = listOf(StrokePoint(0.45f, 0.30f), StrokePoint(0.55f, 0.30f))
+        val traced = listOf(StrokePoint(0.44f, 0.33f), StrokePoint(0.50f, 0.335f), StrokePoint(0.56f, 0.33f))
+        assertEquals(
+            StrokeIssue.Correct,
+            StrokeMatcher.evaluate(traced, 0, listOf(model), listOf(0), listOf(0), tracing = true).issue,
+        )
+        assertTrue(StrokeMatcher.evaluate(traced.reversed(), 0, listOf(model), listOf(0), listOf(0), tracing = true).issue != StrokeIssue.Correct)
+    }
+
+    @Test
+    fun acceptsANaturallyBowedLineFromMemory() {
+        val bowed = (0..12).map { k ->
+            val t = k / 12f
+            StrokePoint(0.2f + 0.6f * t, 0.4f - 0.64f * t * (1f - t))
+        }
+        assertEquals(StrokeIssue.Correct, StrokeMatcher.evaluate(bowed, 0, listOf(horizontal)).issue)
+    }
+
+    @Test
+    fun tracingRejectsAStrokeLeftHalfDone() {
+        val half = listOf(StrokePoint(0.2f, 0.4f), StrokePoint(0.32f, 0.4f), StrokePoint(0.45f, 0.4f))
+        assertTrue(
+            StrokeMatcher.evaluate(half, 0, listOf(horizontal), listOf(0), listOf(0), tracing = true).issue != StrokeIssue.Correct,
+        )
+    }
+
+    @Test
     fun returnsFinitePenaltyForRejectedNormalStroke() {
         val evaluation = StrokeMatcher.evaluate(
             vertical,

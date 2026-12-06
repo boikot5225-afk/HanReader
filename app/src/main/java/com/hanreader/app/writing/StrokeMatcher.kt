@@ -44,8 +44,12 @@ object StrokeMatcher {
     private const val LINE_MAX_LENGTH_RATIO = MAX_LENGTH_RATIO * 2f
     private const val MIN_INPUT_LENGTH = 0.012f
     private const val ORDER_LOOKAHEAD = 6
-    private const val MAX_SHAPE_DISTANCE = 0.22f
-    private const val PATH_STEPS = 24
+    private const val MAX_SHAPE_DISTANCE = 0.24f
+    private const val PATH_STEPS = 32
+    private const val DOT_LENGTH = 0.04f
+    /** Average distance from the model line, in pad widths: about a fingertip on a phone. */
+    private const val TRACE_TOLERANCE = 0.055f
+    private const val FREE_TRACE_TOLERANCE = 0.045f
     private const val INDEPENDENT_BOUNDS_MARGIN = 0.025f
 
     /** Original compatibility entry point used by existing callers and tests. */
@@ -91,10 +95,9 @@ object StrokeMatcher {
             .filter { it in medians.indices }
             .ifEmpty { listOf(expectedStrokeIndex) }
         val userPath = resampleBySpacing(user, inputLength / PATH_STEPS)
-        val userCorners = corners(user)
 
         val next = allowed.mapNotNull { index ->
-            candidate(userPath, userCorners, medians[index], index, tracing)
+            candidate(userPath, medians[index], index, tracing)
         }
         val accepted = next
             .filter { it.acceptable }
@@ -113,7 +116,7 @@ object StrokeMatcher {
             .distinct()
             .filter { it in medians.indices && it !in allowed }
             .take(ORDER_LOOKAHEAD)
-            .mapNotNull { index -> candidate(userPath, userCorners, medians[index], index, tracing) }
+            .mapNotNull { index -> candidate(userPath, medians[index], index, tracing) }
             .filter { it.acceptable }
             .minByOrNull { it.penalty }
 
@@ -127,7 +130,7 @@ object StrokeMatcher {
         }
 
         val expected = next.firstOrNull { it.index == expectedStrokeIndex }
-            ?: candidate(userPath, userCorners, medians[expectedStrokeIndex], expectedStrokeIndex, tracing)
+            ?: candidate(userPath, medians[expectedStrokeIndex], expectedStrokeIndex, tracing)
             ?: return StrokeEvaluation(
                 issue = StrokeIssue.DataUnavailable,
                 expectedStrokeIndex = expectedStrokeIndex,
@@ -193,46 +196,53 @@ object StrokeMatcher {
 
     private fun candidate(
         userPath: List<StrokePoint>,
-        userCorners: List<StrokePoint>,
         expected: List<StrokePoint>,
         index: Int,
         tracing: Boolean,
     ): Candidate? {
         val model = clean(expected)
-        val expectedCorners = corners(model)
-        if (userCorners.size < 2 || expectedCorners.size < 2) return null
-
+        if (userPath.size < 2 || model.isEmpty()) return null
+        val modelLength = pathLength(model)
+        val modelPath = if (model.size < 2) listOf(model.first(), model.first())
+            else resampleBySpacing(model, max(modelLength, 0.001f) / PATH_STEPS)
         val userBounds = bounds(userPath) ?: return null
-        val expectedBounds = bounds(model) ?: return null
-        val userLength = pathLength(userCorners)
-        val expectedLength = max(pathLength(expectedCorners), 0.001f)
-        val line = expectedCorners.size == 2
+        val expectedBounds = bounds(modelPath) ?: return null
+        val userLength = pathLength(userPath)
+        val expectedLength = max(modelLength, 0.001f)
+        val line = corners(model).size <= 2
         val minimumLengthRatio = if (line) LINE_MIN_LENGTH_RATIO else MIN_LENGTH_RATIO
         val maximumLengthRatio = if (line) LINE_MAX_LENGTH_RATIO else MAX_LENGTH_RATIO
-        val userDirection = if (line) listOf(userPath.first(), userPath.last()) else userCorners
-        val angleDelta = abs(initialAngleDegrees(userDirection) - initialAngleDegrees(expectedCorners))
+        val angleDelta = abs(headingDegrees(userPath, line) - headingDegrees(modelPath, line))
         val angleDifference = min(angleDelta, 360f - angleDelta)
         val centerDistance = distance(userBounds.center, expectedBounds.center)
         val lengthRatio = userLength / expectedLength
-        val diagonal = boundingDiagonal(model)
-        val directionMatches = distance(userPath.first(), model.first()) + distance(userPath.last(), model.last()) <
-            distance(userPath.first(), model.last()) + distance(userPath.last(), model.first())
-        val modelPath = resampleBySpacing(model, pathLength(model) / PATH_STEPS)
-        val pathDistance = orderedPathDistance(userPath, modelPath)
-        val traceTolerance = if (tracing) (diagonal * 0.26f).coerceIn(0.026f, 0.085f)
-            else (diagonal * 0.12f).coerceIn(0.016f, 0.052f)
-        // Some model dots are shorter than the minimum detectable touch gesture.
-        val longestTrace = max(expectedLength * 1.7f, MIN_INPUT_LENGTH * 3f)
-        val followsModelPath = directionMatches && lengthRatio >= 0.57f &&
-            userLength <= longestTrace && pathDistance <= traceTolerance
+        val startDistance = distance(userPath.first(), modelPath.first())
+        val endDistance = distance(userPath.last(), modelPath.last())
+        // A model dot can be shorter than a touch: its direction is not checked.
+        val directionMatches = modelLength < DOT_LENGTH || startDistance + endDistance <
+            distance(userPath.first(), modelPath.last()) + distance(userPath.last(), modelPath.first())
 
-        val shapeDistance = if (tracing || followsModelPath) 0f
-            else orderedPathDistance(normalizedPath(userPath), normalizedPath(modelPath))
-        val straightness = if (line) distance(userPath.first(), userPath.last()) / userLength else 1f
-        val matchesFromMemory = !tracing && angleDifference <= MAX_ANGLE_DEGREES &&
-            centerDistance <= MAX_CENTER_DISTANCE && straightness >= 0.90f &&
-            shapeDistance <= MAX_SHAPE_DISTANCE && lengthRatio in minimumLengthRatio..maximumLengthRatio
-        val penalty = if (followsModelPath) pathDistance * 100f
+        // Tracing: on average the pen stays near the model line and covers all of it.
+        // Averages, not the farthest point: one wobble or a slipped end does not spoil a stroke.
+        val tolerance = if (tracing) TRACE_TOLERANCE else FREE_TRACE_TOLERANCE
+        // A slipped end is forgiven, a stroke left unfinished is not.
+        val endSlip = min(tolerance * 2.5f, max(expectedLength * 0.3f, tolerance * 1.3f))
+        val near = distancesToPath(userPath, modelPath)
+        val covered = distancesToPath(modelPath, userPath)
+        val followsModelPath = directionMatches &&
+            near.average() <= tolerance && covered.average() <= tolerance &&
+            percentile(near, 0.9f) <= tolerance * 2f && percentile(covered, 0.9f) <= tolerance * 2f &&
+            startDistance <= endSlip && endDistance <= endSlip &&
+            userLength <= max(expectedLength * 2.2f, DOT_LENGTH * 4f)
+
+        // From memory: the same shape anywhere near its place, at a somewhat different size.
+        val userShape = normalizedPath(smooth(userPath))
+        val modelShape = normalizedPath(modelPath)
+        val shapeDistance = if (followsModelPath) 0f else orderedPathDistance(userShape, modelShape)
+        val matchesFromMemory = directionMatches && angleDifference <= MAX_ANGLE_DEGREES &&
+            centerDistance <= MAX_CENTER_DISTANCE && shapeDistance <= MAX_SHAPE_DISTANCE &&
+            lengthRatio in minimumLengthRatio..maximumLengthRatio
+        val penalty = if (followsModelPath) (near.average() + covered.average()).toFloat() * 100f
             else 10f + angleDifference + centerDistance * 400f + shapeDistance * 100f
 
         return Candidate(
@@ -242,8 +252,58 @@ object StrokeMatcher {
             centerDistance = centerDistance,
             lengthRatio = lengthRatio,
             minimumLengthRatio = minimumLengthRatio,
-            acceptable = followsModelPath || matchesFromMemory,
+            // With the model on the pad, a stroke elsewhere is the wrong stroke, not a free copy.
+            acceptable = followsModelPath || !tracing && matchesFromMemory,
         )
+    }
+
+    /** Distance from each point of [points] to the polyline [path]. */
+    private fun distancesToPath(points: List<StrokePoint>, path: List<StrokePoint>): FloatArray =
+        FloatArray(points.size) { i ->
+            val point = points[i]
+            if (path.size < 2) distance(point, path.first())
+            else (0 until path.lastIndex).minOf { distanceToSegment(point, path[it], path[it + 1]) }
+        }
+
+    private fun FloatArray.average(): Float = if (isEmpty()) 0f else sum() / size
+
+    private fun percentile(values: FloatArray, fraction: Float): Float {
+        if (values.isEmpty()) return 0f
+        val sorted = values.sortedArray()
+        return sorted[((sorted.size - 1) * fraction).toInt()]
+    }
+
+    /** Evens out finger jitter before the shape is compared. */
+    private fun smooth(points: List<StrokePoint>): List<StrokePoint> {
+        if (points.size < 3) return points
+        return points.mapIndexed { i, point ->
+            if (i == 0 || i == points.lastIndex) point
+            else StrokePoint(
+                (points[i - 1].x + point.x * 2f + points[i + 1].x) / 4f,
+                (points[i - 1].y + point.y * 2f + points[i + 1].y) / 4f,
+            )
+        }
+    }
+
+    /**
+     * Where the stroke heads: the chord of a line, the first quarter of a bent stroke.
+     * A quarter rather than the first segment, so a jittery touchdown does not turn it.
+     */
+    private fun headingDegrees(path: List<StrokePoint>, line: Boolean): Float {
+        val first = path.first()
+        val target = if (line) path.last() else {
+            val quarter = pathLength(path) / 4f
+            var walked = 0f
+            var found = path.last()
+            for (i in 1 until path.size) {
+                walked += distance(path[i - 1], path[i])
+                if (walked >= quarter) { found = path[i]; break }
+            }
+            found
+        }
+        return Math.toDegrees(
+            kotlin.math.atan2((target.y - first.y).toDouble(), (target.x - first.x).toDouble()),
+        ).toFloat()
     }
 
     private data class StrokeBounds(
@@ -273,17 +333,6 @@ object StrokeMatcher {
             right = points.maxOf { it.x },
             bottom = points.maxOf { it.y },
         )
-    }
-
-    private fun initialAngleDegrees(points: List<StrokePoint>): Float {
-        val first = points.first()
-        val second = points.getOrElse(1) { points.last() }
-        return Math.toDegrees(
-            kotlin.math.atan2(
-                (second.y - first.y).toDouble(),
-                (second.x - first.x).toDouble(),
-            ),
-        ).toFloat()
     }
 
     /** Ignore small jitters and end caps while keeping deliberate turns and hooks. */

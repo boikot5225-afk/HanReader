@@ -94,11 +94,59 @@ internal fun WritingRecallInput(characters: List<HanziCharacterData>, onFinished
                 }
             }
             Text(if (state.isComplete) "Знак принят" else strokeFeedbackText(state), style = MaterialTheme.typography.bodySmall)
+            StrokeProgress(state)
             CharacterWritingPad(character.character, state,
-                modifier = Modifier.widthIn(max = 270.dp).fillMaxWidth().semantics { contentDescription = "Поле для письма" },
+                modifier = Modifier.widthIn(max = 320.dp).fillMaxWidth().semantics { contentDescription = "Поле для письма" },
                 preparedData = character)
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 TextButton(onClick = { state.revealHint() }, enabled = state.canDraw) { Text("Подсказка") }
+                TextButton(onClick = { state.undo() }, enabled = state.canDraw && state.canUndo) { Text("Отменить черту") }
+            }
+        }
+    }
+}
+
+/**
+ * «Не знаю»: the word is traced over its model, one character after another, to remember
+ * how it is written. Practice only: nothing here is reported or graded.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun WritingTraceInput(characters: List<HanziCharacterData>) {
+    var index by remember(characters) { mutableIntStateOf(0) }
+    var round by remember(characters) { mutableIntStateOf(0) }
+    val finished = index >= characters.size
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("Обведи по образцу, чтобы запомнить. Это не засчитывается.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            characters.forEachIndexed { position, item ->
+                Surface(shape = RoundedCornerShape(6.dp), color = if (position == index)
+                    MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant) {
+                    Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) {
+                        Text(item.character, fontFamily = WordFont)
+                    }
+                }
+            }
+        }
+        if (finished) {
+            TextButton(onClick = { index = 0; round++ }) { Text("Обвести ещё раз") }
+            return@Column
+        }
+        val character = characters[index]
+        key(round, index, character) {
+            val state = rememberWritingPadState(character.character)
+            LaunchedEffect(state.isComplete) {
+                if (!state.isComplete) return@LaunchedEffect
+                delay(400)
+                index++
+            }
+            StrokeProgress(state)
+            CharacterWritingPad(character.character, state, showGuide = true,
+                modifier = Modifier.widthIn(max = 320.dp).fillMaxWidth().semantics { contentDescription = "Поле для обводки" },
+                preparedData = character)
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 TextButton(onClick = { state.undo() }, enabled = state.canDraw && state.canUndo) { Text("Отменить черту") }
             }
         }
