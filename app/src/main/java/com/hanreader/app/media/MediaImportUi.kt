@@ -1,12 +1,18 @@
 package com.hanreader.app.media
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -24,55 +30,91 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.DialogProperties
 import com.hanreader.app.reader.ReaderViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
 
-/** «Аудио или видео → текст»: pick a recording, see its length and price, send it, open the book. */
+/**
+ * «Аудио или видео → текст»: pick a recording, see its length and price, send it. Recognition runs
+ * in the background ([MediaTranscription]): the progress is a card here and a notification, the
+ * reader goes on reading meanwhile; the finished book appears in the library.
+ */
 @Composable
 fun MediaImportSection(vm: ReaderViewModel, onOpen: (Long) -> Unit) {
+    val context = LocalContext.current
     var picked by remember { mutableStateOf<Uri?>(null) }
+    var askCancel by remember { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) picked = uri }
-    val state by vm.mediaImport.collectAsState()
-    TextButton(onClick = { picker.launch(arrayOf("audio/*", "video/*")) }) { Text("Аудио или видео → текст с плеером") }
+    val state by MediaTranscription.state.collectAsState()
+    val busy = state is MediaImportState.Working || (state as? MediaImportState.Failed)?.canResume == true
+    TextButton(enabled = !busy, onClick = { picker.launch(arrayOf("audio/*", "video/*")) }) { Text("Аудио или видео → текст с плеером") }
     when (val s = state) {
-        is MediaImportState.Working -> AlertDialog(
-            onDismissRequest = {},
-            properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false),
-            title = { Text("Распознаю запись") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(s.stage)
-                    val fraction = s.progress
-                    if (fraction != null) LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
-                    else LinearProgressIndicator(Modifier.fillMaxWidth())
-                    Text("Не закрывай приложение до конца. Отправленные части уже оплачены.",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            },
-            confirmButton = { TextButton(onClick = vm::cancelMediaImport) { Text("Отменить") } }
-        )
+        is MediaImportState.Working -> MediaCard(s.title.ifBlank { "Распознаю запись" }) {
+            Text(s.stage)
+            val fraction = s.progress
+            if (fraction != null) LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+            else LinearProgressIndicator(Modifier.fillMaxWidth())
+            Text("Идёт в фоне: можно читать, сворачивать приложение и выключать экран. Готовые части сохраняются — после обрыва связи распознавание продолжится с того же места.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = { askCancel = true }) { Text("Отменить") }
+            }
+        }
         is MediaImportState.Done -> AlertDialog(
-            onDismissRequest = vm::clearMediaImport,
+            onDismissRequest = MediaTranscription::clear,
             title = { Text("Текст готов") },
             text = {
+                val other = com.hanreader.app.lang.Languages.AVAILABLE.firstOrNull { it.tag == s.language }
+                    ?.takeIf { it != com.hanreader.app.lang.Languages.current }
                 Text("Запись ${s.minutes} мин стала книгой. Сверху плеер, текст подсвечивается вслед за речью; нажми на слово — перевод." +
-                    (s.costUsd?.let { "\nСтоимость: " + usd(it) } ?: ""))
+                    (s.costUsd?.let { "\nСтоимость: " + usd(it) } ?: "") +
+                    (other?.let { "\nКнига в библиотеке языка «${it.title.lowercase()}»." } ?: ""))
             },
-            confirmButton = { TextButton(onClick = { vm.clearMediaImport(); onOpen(s.bookId) }) { Text("Открыть") } },
-            dismissButton = { TextButton(onClick = vm::clearMediaImport) { Text("Позже") } }
+            confirmButton = {
+                val sameLanguage = s.language.isEmpty() || s.language == com.hanreader.app.lang.Languages.current.tag
+                if (sameLanguage) TextButton(onClick = { MediaTranscription.clear(); onOpen(s.bookId) }) { Text("Открыть") }
+                else TextButton(onClick = MediaTranscription::clear) { Text("Понятно") }
+            },
+            dismissButton = { TextButton(onClick = MediaTranscription::clear) { Text("Позже") } }
         )
-        is MediaImportState.Failed -> AlertDialog(
-            onDismissRequest = vm::clearMediaImport,
+        is MediaImportState.Failed -> if (s.canResume) MediaCard(s.title.ifBlank { "Распознавание остановлено" }) {
+            Text(s.message, color = MaterialTheme.colorScheme.error)
+            Text("Уже распознанные части сохранены: «Продолжить» отправит только оставшиеся.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = { askCancel = true }) { Text("Удалить") }
+                TextButton(onClick = { MediaTranscription.resume(context) }) { Text("Продолжить") }
+            }
+        } else AlertDialog(
+            onDismissRequest = MediaTranscription::clear,
             title = { Text("Не получилось") },
             text = { Text(s.message) },
-            confirmButton = { TextButton(onClick = vm::clearMediaImport) { Text("Закрыть") } }
+            confirmButton = { TextButton(onClick = MediaTranscription::clear) { Text("Закрыть") } }
         )
         MediaImportState.Idle -> picked?.let { uri ->
-            MediaImportDialog(vm, uri, onStart = { title -> picked = null; vm.importMedia(uri, title) }, onClose = { picked = null })
+            MediaImportDialog(vm, uri, onStart = { title ->
+                picked = null
+                MediaTranscription.start(context, uri, title, com.hanreader.app.lang.Languages.current)
+            }, onClose = { picked = null })
+        }
+    }
+    if (askCancel) AlertDialog(
+        onDismissRequest = { askCancel = false },
+        title = { Text("Остановить распознавание?") },
+        text = { Text("Уже распознанные части будут удалены, а запись придётся отправить заново.") },
+        confirmButton = { TextButton(onClick = { askCancel = false; MediaTranscription.cancel(context) }) { Text("Остановить") } },
+        dismissButton = { TextButton(onClick = { askCancel = false }) { Text("Не останавливать") } }
+    )
+}
+
+@Composable
+private fun MediaCard(title: String, content: @Composable () -> Unit) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            content()
         }
     }
 }
@@ -95,6 +137,8 @@ private fun MediaImportDialog(vm: ReaderViewModel, uri: Uri, onStart: (String) -
             .onFailure { problem = (it as? com.hanreader.app.ai.AiFailure)?.userMessage ?: "Не удалось открыть файл записи." }
     }
     val language = com.hanreader.app.lang.Languages.current
+    // Android 13+: the progress and «Текст готов» notifications need a permission; recognition runs either way.
+    val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { onStart(title.trim()) }
     AlertDialog(
         onDismissRequest = onClose,
         title = { Text("Распознать запись") },
@@ -111,7 +155,7 @@ private fun MediaImportDialog(vm: ReaderViewModel, uri: Uri, onStart: (String) -
                             style = MaterialTheme.typography.bodySmall)
                     }
                 }
-                Text("Звук записи будет отправлен в OpenRouter для распознавания. Файл остаётся на телефоне; плеер играет его отсюда.",
+                Text("Звук записи будет отправлен в OpenRouter для распознавания. Файл остаётся на телефоне; плеер играет его отсюда. Распознавание идёт в фоне — можно сразу читать.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (hasKey == false) {
                     OutlinedTextField(secret, { secret = it }, label = { Text("API-ключ OpenRouter") }, singleLine = true,
@@ -135,7 +179,12 @@ private fun MediaImportDialog(vm: ReaderViewModel, uri: Uri, onStart: (String) -
         },
         confirmButton = {
             TextButton(enabled = hasKey == true && info != null && problem == null && title.isNotBlank(),
-                onClick = { onStart(title.trim()) }) { Text("Распознать") }
+                onClick = {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+                        notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    else onStart(title.trim())
+                }) { Text("Распознать") }
         },
         dismissButton = { TextButton(onClick = onClose) { Text("Отмена") } }
     )

@@ -36,6 +36,8 @@ class MainActivity : ComponentActivity() {
         // background right away, so it is ready by the first tap.
         com.hanreader.app.lang.Languages.init(this)
         com.hanreader.app.lang.LanguageEngines.warmUp(this)
+        // A recording whose recognition was cut off (the app closed or killed) goes on from its last piece.
+        runCatching { com.hanreader.app.media.MediaTranscription.restore(this) }
         setContent { LexiconTheme { LexiconScreen() } }
     }
 }

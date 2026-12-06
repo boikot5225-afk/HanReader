@@ -13,6 +13,9 @@ import javax.net.ssl.HttpsURLConnection
 /** Text of one piece of audio with its words placed in time (seconds from the start of the piece). */
 data class Recognized(val text: String, val words: List<TimedWord>, val seconds: Double?, val cost: Double?)
 
+/** A failure worth trying again by itself: no network, a timeout, a busy or broken server. */
+class TransientFailure(message: String) : AiFailure(message)
+
 /** Speech to text through OpenRouter: Microsoft MAI-Transcribe. Its own key, apart from DeepSeek's. */
 class OpenRouterTranscriber(private val endpoint: String = ENDPOINT) {
 
@@ -50,16 +53,17 @@ class OpenRouterTranscriber(private val endpoint: String = ENDPOINT) {
                     400, 404, 422 -> "OpenRouter отклонил запрос (HTTP $status). Возможно, формат записи не подходит."
                     else -> "OpenRouter временно недоступен (HTTP $status)."
                 }
-                throw AiFailure(if (reason == null) text else "$text\n\nОтвет сервера: $reason")
+                val message = if (reason == null) text else "$text\n\nОтвет сервера: $reason"
+                throw if (status == 408 || status == 429 || status >= 500) TransientFailure(message) else AiFailure(message)
             }
             val bytes = connection.inputStream.use { com.hanreader.app.epub.BookLimits.read(it, 16L * 1024 * 1024, "Ответ") }
             return parse(String(bytes, Charsets.UTF_8))
         } catch (e: AiFailure) {
             throw e
         } catch (e: java.net.SocketTimeoutException) {
-            throw AiFailure("OpenRouter не ответил вовремя.")
+            throw TransientFailure("OpenRouter не ответил вовремя.")
         } catch (e: java.io.IOException) {
-            throw AiFailure("Нет связи с OpenRouter. Проверь интернет.")
+            throw TransientFailure("Нет связи с OpenRouter. Проверь интернет.")
         } finally { connection.disconnect() }
     }
 

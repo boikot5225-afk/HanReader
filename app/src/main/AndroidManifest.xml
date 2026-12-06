@@ -6,6 +6,11 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
+    <!-- Recognising audio and video goes on in the background while the reader reads. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <!-- Waiting for the internet to come back before resending a piece of a recording. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <queries>
         <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>
         <!-- Translator apps that take selected text («Открыть в переводчике»). -->
@@ -67,5 +72,7 @@
         </activity>
         <service android:name=".reader.ReadAloudService" android:exported="false"
             android:foregroundServiceType="mediaPlayback"/>
+        <service android:name=".media.MediaTranscribeService" android:exported="false"
+            android:foregroundServiceType="dataSync"/>
     </application>
 </manifest>
