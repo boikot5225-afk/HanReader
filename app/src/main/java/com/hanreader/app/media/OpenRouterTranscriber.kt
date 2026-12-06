@@ -39,14 +39,19 @@ class OpenRouterTranscriber(private val endpoint: String = ENDPOINT) {
             connection.setFixedLengthStreamingMode(payload.size)
             connection.outputStream.use { it.write(payload) }
             val status = connection.responseCode
-            if (status != 200) throw AiFailure(when (status) {
-                401 -> "Неверный ключ OpenRouter. Замени его в окне распознавания."
-                402 -> "Недостаточно средств на балансе OpenRouter."
-                413 -> "Кусок записи слишком большой для OpenRouter."
-                429 -> "Лимит запросов OpenRouter. Попробуй позже."
-                400, 404, 422 -> "OpenRouter отклонил запрос (HTTP $status). Возможно, формат записи не подходит."
-                else -> "OpenRouter временно недоступен (HTTP $status)."
-            })
+            if (status != 200) {
+                val reason = errorReason(connection.errorStream)
+                val text = when (status) {
+                    401 -> "Неверный ключ OpenRouter. Замени его в окне распознавания."
+                    402 -> "Недостаточно средств на балансе OpenRouter."
+                    403 -> "OpenRouter запретил запрос (HTTP 403). Обычно это регион, недоступный для модели (попробуй VPN другой страны), или исчерпанный лимит ключа."
+                    413 -> "Кусок записи слишком большой для OpenRouter."
+                    429 -> "Лимит запросов OpenRouter. Попробуй позже."
+                    400, 404, 422 -> "OpenRouter отклонил запрос (HTTP $status). Возможно, формат записи не подходит."
+                    else -> "OpenRouter временно недоступен (HTTP $status)."
+                }
+                throw AiFailure(if (reason == null) text else "$text\n\nОтвет сервера: $reason")
+            }
             val bytes = connection.inputStream.use { com.hanreader.app.epub.BookLimits.read(it, 16L * 1024 * 1024, "Ответ") }
             return parse(String(bytes, Charsets.UTF_8))
         } catch (e: AiFailure) {
@@ -58,7 +63,21 @@ class OpenRouterTranscriber(private val endpoint: String = ENDPOINT) {
         } finally { connection.disconnect() }
     }
 
+    private fun errorReason(stream: java.io.InputStream?): String? = try {
+        val raw = stream?.use { String(com.hanreader.app.epub.BookLimits.read(it, 64L * 1024, "Ответ"), Charsets.UTF_8) }
+        if (raw.isNullOrBlank()) null else reasonOf(raw)
+    } catch (_: Exception) { null }
+
     companion object {
+        /** The human part of an OpenRouter error body, shortened for a dialog. */
+        fun reasonOf(raw: String): String {
+            val error = runCatching { JSONObject(raw).optJSONObject("error") }.getOrNull()
+            val message = error?.optString("message").orEmpty()
+            val provider = error?.optJSONObject("metadata")?.optString("raw").orEmpty()
+            val text = listOf(message, provider).filter { it.isNotBlank() }.distinct().joinToString(" — ").ifBlank { raw }
+            return text.trim().take(300)
+        }
+
         const val ENDPOINT = "https://openrouter.ai/api/v1/audio/transcriptions"
         const val MODEL = "microsoft/mai-transcribe-2.5"
         /** Measured price per hour of audio, for the estimate before sending. */

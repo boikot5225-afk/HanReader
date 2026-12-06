@@ -94,6 +94,12 @@ class TranscriptTest {
         assertEquals(0.0002, r.cost!!, 1e-9)
     }
 
+    @Test fun errorReasonTakesMessageAndProviderText() {
+        assertEquals("Provider returned error — region not supported",
+            OpenRouterTranscriber.reasonOf("""{"error":{"code":403,"message":"Provider returned error","metadata":{"raw":"region not supported"}}}"""))
+        assertEquals("Forbidden", OpenRouterTranscriber.reasonOf("Forbidden"))
+    }
+
     @Test fun adtsHeaderDescribesMonoSixteenKilohertzLc() {
         val h = MediaAudio.adts(100)
         assertEquals(0xFF, h[0].toInt() and 0xFF)
