@@ -2237,6 +2237,23 @@ internal fun WordSheet(
         ?.let { tokens[it.last].end } ?: last.end
     val shownWord = block.shown.substring(first.start, titleEnd)
     val sourceWord = block.text.substring(first.start, titleEnd)
+    var writing by remember(selection, shownWord) { mutableStateOf(false) }
+    if (writing && zh != null) {
+        val writingChars = remember(shownWord, tokens, selection, aiCheck, zh) {
+            val syllables = tokens.subList(selection.first, selection.last + 1).flatMap { raw ->
+                val token = AiPinyin.apply(raw, aiCheck)
+                token.display.mapIndexedNotNull { index, char ->
+                    if (char.isHan()) token.syllables.getOrNull(index).orEmpty() else null
+                }
+            }
+            shownWord.filter { it.isHan() }.mapIndexed { index, char ->
+                val dictionaryChar = zh.searchForm(char.toString())
+                val pronunciation = syllables.getOrNull(index)?.takeIf(String::isNotBlank) ?: zh.reading(dictionaryChar)
+                com.hanreader.app.writing.WritingChar(char.toString(), pronunciation, zh.charGloss(dictionaryChar, pronunciation))
+            }
+        }
+        com.hanreader.app.writing.WritingSheet(shownWord, writingChars) { writing = false }
+    }
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -2290,6 +2307,13 @@ internal fun WordSheet(
             MeaningSummary(primaryMeaning, russian,
                 aiTranslation != null || selectedMeaning != null || es.firstOrNull()?.entry?.contextMeaning != null,
                 own?.first, userMeaning != null || aiTranslation != null || nameInRussian != null || russian.isNotEmpty())
+            if (zh != null && shownWord.any { it.isHan() }) {
+                TextButton(onClick = { writing = true }) {
+                    Icon(LexiconIcons.Pen, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Написать")
+                }
+            }
             if (knownNow && markedContextSense) {
                 Text("Здесь у слова другое значение", style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)

@@ -1,0 +1,17 @@
+Make Me a Hanzi — stroke order data
+
+HanReader draws and checks character strokes with vector data derived from
+the Make Me a Hanzi project by Shaunak Kishore (skishore):
+
+  Source:   https://github.com/skishore/makemeahanzi
+  Revision: 618dbab8a8ddefb958763c8b4afbaa741a4460de
+  Data:     stroke outlines and medians from graphics.txt
+  License:  Arphic Public License
+
+The outlines originate from the Arphic PL KaitiM GB and UKai fonts and are
+distributed under the Arphic Public License. The full license text is packed
+next to the data in assets/hanzi/hanzi-strokes.zip as LICENSE-ARPHIC.txt.
+tools/prepare_hanzi_strokes.py rebuilds the archive from the pinned revision.
+
+The code that loads, animates and evaluates strokes is original code of this
+application and is not copied from Hanzi Writer.
