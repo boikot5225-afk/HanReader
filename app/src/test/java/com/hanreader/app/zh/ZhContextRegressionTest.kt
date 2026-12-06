@@ -8,6 +8,14 @@ import java.io.File
 
 /** Original synthetic examples; no complete book or quoted prose is required by CI. */
 class ZhContextRegressionTest {
+    @Test fun writingQuestionUsesAnOdourSenseAndPreservesAnExplicitTranslation() {
+        val example = "第二天早上，他发现厨房里有一股难闻的味儿。"
+        val card = com.hanreader.app.WordCard(language = "zh-CN", word = "一股", reading = "yī gǔ",
+            translation = "связка; пучок", example = example, exampleTranslation = "")
+        assertEquals("запах", com.hanreader.app.chineseWritingPrompt(card, example, engine))
+        assertEquals("мой перевод", com.hanreader.app.chineseWritingPrompt(card.copy(translation = "мой перевод"), example, engine))
+        assertEquals(card.translation, com.hanreader.app.chineseWritingPrompt(card, "一股力量涌了上来。", engine))
+    }
     companion object {
         val engine: ZhEngine by lazy {
             val dir=File("src/main/assets/zh")

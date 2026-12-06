@@ -171,7 +171,7 @@ internal fun gentleFeedback(state: WritingPadState, guide: Boolean): String = wh
     state.completedStrokeCount == 0 && state.lastEvaluation == null ->
         if (guide) "Веди по серому образцу · ${state.totalStrokes} черт" else "Напиши по памяти · ${state.totalStrokes} черт"
     state.lastEvaluation?.issue == StrokeIssue.Correct || state.lastEvaluation == null ->
-        "Черта ${state.completedStrokeCount + 1} из ${state.totalStrokes}"
+        "Черта ${state.expectedStrokeIndex + 1} из ${state.totalStrokes}"
     else -> strokeFeedbackText(state)
 }
 

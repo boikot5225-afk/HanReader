@@ -47,6 +47,7 @@ object StrokeMatcher {
     private const val LINE_MAX_LENGTH_RATIO = MAX_LENGTH_RATIO * 2f
     private const val MIN_INPUT_LENGTH = 0.012f
     private const val ORDER_LOOKAHEAD = 6
+    private const val MAX_SHAPE_DISTANCE = 0.26f
     private const val INDEPENDENT_BOUNDS_MARGIN = 0.025f
 
     /** Original compatibility entry point used by existing callers and tests. */
@@ -156,7 +157,8 @@ object StrokeMatcher {
         if (remaining.isEmpty()) return emptyList()
 
         val result = mutableListOf(remaining.first())
-        val limit = min(remaining.size, ORDER_LOOKAHEAD)
+        // An adjacent independent stroke may commute; keep a distant radical in its own order.
+        val limit = min(remaining.size, 2)
         for (position in 1 until limit) {
             val candidateIndex = remaining[position]
             val candidateBounds = bounds(medians[candidateIndex]) ?: continue
@@ -185,11 +187,15 @@ object StrokeMatcher {
         val maximumLengthRatio: Float,
         val resultCornerCount: Int,
         val expectedCornerCount: Int,
+        val shapeDistance: Float,
+        val straightness: Float,
     ) {
         val acceptable: Boolean
             get() = angleDifference <= MAX_ANGLE_DEGREES &&
                 centerDistance <= MAX_CENTER_DISTANCE &&
-                resultCornerCount >= expectedCornerCount &&
+                (if (expectedCornerCount == 2) straightness >= 0.90f
+                else resultCornerCount in expectedCornerCount..expectedCornerCount + 1) &&
+                shapeDistance <= MAX_SHAPE_DISTANCE &&
                 lengthRatio in minimumLengthRatio..maximumLengthRatio
     }
 
@@ -198,8 +204,8 @@ object StrokeMatcher {
         expected: List<StrokePoint>,
         index: Int,
     ): Candidate? {
-        val userCorners = shortStraw(user)
-        val expectedCorners = shortStraw(clean(expected))
+        val userCorners = corners(user)
+        val expectedCorners = corners(clean(expected))
         if (userCorners.size < 2 || expectedCorners.size < 2) return null
 
         val userBounds = bounds(user) ?: return null
@@ -209,13 +215,14 @@ object StrokeMatcher {
         val line = expectedCorners.size == 2
         val minimumLengthRatio = if (line) LINE_MIN_LENGTH_RATIO else MIN_LENGTH_RATIO
         val maximumLengthRatio = if (line) LINE_MAX_LENGTH_RATIO else MAX_LENGTH_RATIO
-        val angleDifference = abs(
-            initialAngleDegrees(userCorners) - initialAngleDegrees(expectedCorners),
-        )
+        val userDirection = if (line) listOf(user.first(), user.last()) else userCorners
+        val angleDelta = abs(initialAngleDegrees(userDirection) - initialAngleDegrees(expectedCorners))
+        val angleDifference = min(angleDelta, 360f - angleDelta)
         val centerDistance = distance(userBounds.center, expectedBounds.center)
         val cornerDifference = abs(userCorners.size - expectedCorners.size)
         val lengthRatio = userLength / expectedLength
-        val penalty = angleDifference + centerDistance * 400f + cornerDifference * 100f
+        val shapeDistance = shapeDistance(userCorners, expectedCorners)
+        val penalty = angleDifference + centerDistance * 400f + cornerDifference * 100f + shapeDistance * 100f
 
         return Candidate(
             index = index,
@@ -228,6 +235,8 @@ object StrokeMatcher {
             maximumLengthRatio = maximumLengthRatio,
             resultCornerCount = userCorners.size,
             expectedCornerCount = expectedCorners.size,
+            shapeDistance = shapeDistance,
+            straightness = distance(user.first(), user.last()) / userLength,
         )
     }
 
@@ -271,108 +280,53 @@ object StrokeMatcher {
         ).toFloat()
     }
 
-    /** ShortStraw corner finder, matching the simplification used by Skritter. */
-    private fun shortStraw(rawPoints: List<StrokePoint>): List<StrokePoint> {
-        val points = clean(rawPoints)
+    /** Ignore small jitters and end caps while keeping deliberate turns and hooks. */
+    private fun corners(points: List<StrokePoint>): List<StrokePoint> {
         if (points.size <= 2) return points
-        val spacing = max(boundingDiagonal(points) / 40f, 0.001f)
-        val resampled = resampleBySpacing(points, spacing)
-        if (resampled.size <= 2) return resampled
-
-        val window = 3
-        val straws = FloatArray(resampled.size) { Float.POSITIVE_INFINITY }
-        for (index in window until resampled.size - window) {
-            straws[index] = distance(resampled[index - window], resampled[index + window])
-        }
-        val usable = straws
-            .filterIndexed { index, value ->
-                index >= window && index < resampled.size - window && value.isFinite()
-            }
-            .sorted()
-        if (usable.isEmpty()) return listOf(resampled.first(), resampled.last())
-
-        val median = if (usable.size % 2 == 0) {
-            val middle = usable.size / 2
-            (usable[middle - 1] + usable[middle]) / 2f
-        } else {
-            usable[usable.size / 2]
-        }
-        val threshold = median * 0.95f
-        val corners = mutableListOf(0)
-        var index = window
-        while (index < resampled.size - window) {
-            if (straws[index] < threshold) {
-                var localMinimum = Float.POSITIVE_INFINITY
-                var localMinimumIndex = index
-                while (index < straws.size && straws[index] < threshold) {
-                    if (straws[index] < localMinimum) {
-                        localMinimum = straws[index]
-                        localMinimumIndex = index
-                    }
-                    index += 1
-                }
-                corners += localMinimumIndex
-            }
-            index += 1
-        }
-        corners += resampled.lastIndex
-        postProcessCorners(resampled, corners, straws)
-        return corners.distinct().map(resampled::get)
-    }
-
-    private fun postProcessCorners(
-        points: List<StrokePoint>,
-        corners: MutableList<Int>,
-        straws: FloatArray,
-    ) {
-        var changed = true
-        while (changed) {
-            changed = false
-            var index = 1
-            while (index < corners.size) {
-                val first = corners[index - 1]
-                val second = corners[index]
-                if (!isLine(points, first, second)) {
-                    val quarter = (second - first) / 4
-                    var minimum = Float.POSITIVE_INFINITY
-                    var minimumIndex = first
-                    for (candidate in first + quarter until second - quarter) {
-                        if (candidate in straws.indices && straws[candidate] < minimum) {
-                            minimum = straws[candidate]
-                            minimumIndex = candidate
-                        }
-                    }
-                    if (
-                        minimumIndex > first &&
-                        minimumIndex < second &&
-                        minimumIndex !in corners
-                    ) {
-                        corners.add(index, minimumIndex)
-                        changed = true
-                        index += 1
+        val tolerance = max(boundingDiagonal(points) * 0.052f, 0.006f)
+        return buildList {
+            add(points.first())
+            val segments = ArrayDeque<Pair<Int, Int>>()
+            segments.addLast(0 to points.lastIndex)
+            while (segments.isNotEmpty()) {
+                val (first, last) = segments.removeLast()
+                var distance = tolerance
+                var corner = first
+                for (i in first + 1 until last) {
+                    val deviation = distanceToSegment(points[i], points[first], points[last])
+                    if (deviation > distance) {
+                        distance = deviation
+                        corner = i
                     }
                 }
-                index += 1
-            }
-        }
-
-        var index = 1
-        while (index < corners.lastIndex) {
-            if (isLine(points, corners[index - 1], corners[index + 1])) {
-                corners.removeAt(index)
-            } else {
-                index += 1
+                if (corner == first) add(points[last])
+                else {
+                    segments.addLast(corner to last)
+                    segments.addLast(first to corner)
+                }
             }
         }
     }
 
-    private fun isLine(points: List<StrokePoint>, first: Int, second: Int): Boolean {
-        val direct = distance(points[first], points[second])
-        var path = 0f
-        for (index in first until second) {
-            path += distance(points[index], points[index + 1])
+    private fun distanceToSegment(point: StrokePoint, start: StrokePoint, end: StrokePoint): Float {
+        val dx = end.x - start.x
+        val dy = end.y - start.y
+        val lengthSquared = dx * dx + dy * dy
+        if (lengthSquared <= 0.000001f) return distance(point, start)
+        val position = (((point.x - start.x) * dx + (point.y - start.y) * dy) / lengthSquared).coerceIn(0f, 1f)
+        return hypot(point.x - start.x - position * dx, point.y - start.y - position * dy)
+    }
+
+    private fun shapeDistance(user: List<StrokePoint>, model: List<StrokePoint>): Float {
+        fun samples(points: List<StrokePoint>): List<StrokePoint> {
+            val center = bounds(points)!!.center
+            val scale = boundingDiagonal(points).coerceAtLeast(0.001f)
+            return resampleBySpacing(points, pathLength(points) / 12f).dropLast(1).take(12).map {
+                StrokePoint((it.x - center.x) / scale, (it.y - center.y) / scale)
+            }
         }
-        return path <= 0.0001f || direct / path > 0.80f
+        val distances = samples(user).zip(samples(model), ::distance)
+        return (distances.sum() / distances.size).takeIf { it.isFinite() } ?: 1f
     }
 
     private fun resampleBySpacing(

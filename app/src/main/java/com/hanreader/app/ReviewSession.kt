@@ -34,15 +34,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -57,6 +60,11 @@ import androidx.compose.ui.unit.sp
 import com.hanreader.app.writing.RecallData
 import com.hanreader.app.writing.WritingRecallInput
 import com.hanreader.app.writing.rememberRecallData
+import com.hanreader.app.reader.ZhEngine
+import com.hanreader.app.lang.TextOptions
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Full-screen review session in one mode. Recognition and writing keep
@@ -206,7 +214,9 @@ fun ReviewSession(
             val exampleText = activeExample?.example ?: current.example
             val exampleTranslation = activeExample?.exampleTranslation ?: current.exampleTranslation
             val isNew = current.introducedAt == 0L
-            if (showRecallInput) HandwritingQuestion(current, language, exampleText, isNew)
+            val writingPrompt = if (writingMode && language.startsWith("zh")) rememberChineseWritingPrompt(current, exampleText)
+                else current.translation
+            if (showRecallInput) HandwritingQuestion(current, language, writingPrompt, exampleText, isNew)
             Column(
                 Modifier.weight(1f).verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 12.dp),
@@ -238,6 +248,7 @@ fun ReviewSession(
                         WritingCard(
                             card = current,
                             language = language,
+                            prompt = writingPrompt,
                             exampleText = exampleText,
                             exampleTranslation = exampleTranslation
                         )
@@ -465,11 +476,35 @@ private fun RecognitionCard(
 }
 
 @Composable
-private fun HandwritingQuestion(card: WordCard, language: String, exampleText: String, isNew: Boolean) {
+private fun rememberChineseWritingPrompt(card: WordCard, example: String): String {
+    val context = LocalContext.current
+    return key(card.id, card.word, card.translation, example) {
+        val prompt by produceState(card.translation) {
+            if (example.isNotBlank()) try {
+                val engine = ZhEngine.warmUp(context).await()
+                value = withContext(Dispatchers.Default) { chineseWritingPrompt(card, example, engine) }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { /* Keep the saved translation if the dictionary is unavailable. */ }
+        }
+        prompt
+    }
+}
+
+/** Use a local contextual sense only when the card still carries its dictionary translation. */
+internal fun chineseWritingPrompt(card: WordCard, example: String, engine: ZhEngine): String {
+    if (card.translation != engine.cardTranslation(card.word, card.reading) &&
+        card.translation != engine.glossShort(card.word, card.reading)) return card.translation
+    val tokens = engine.chapter(listOf(example), TextOptions())(example).tokens
+    val target = engine.searchForm(card.word)
+    return tokens.singleOrNull { it.text == target }?.contextMeaning ?: card.translation
+}
+
+@Composable
+private fun HandwritingQuestion(card: WordCard, language: String, prompt: String, exampleText: String, isNew: Boolean) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Overline(if (isNew) "Письмо · новое слово" else "Письмо")
-        Text(card.translation, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center,
+        Text(prompt, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center,
             maxLines = 3, overflow = TextOverflow.Ellipsis)
         WritingExercise.cloze(exampleText, card.word, language)?.let { cloze ->
             Text(cloze, fontFamily = WordFont, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center,
@@ -482,6 +517,7 @@ private fun HandwritingQuestion(card: WordCard, language: String, exampleText: S
 private fun WritingCard(
     card: WordCard,
     language: String,
+    prompt: String,
     exampleText: String,
     exampleTranslation: String
 ) {
@@ -499,7 +535,7 @@ private fun WritingCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             com.hanreader.app.images.CardPicture(card.id, height = 140.dp)
-            Text(card.translation, style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
+            Text(prompt, style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
             Text(
                 exampleTranslation,
                 style = MaterialTheme.typography.bodyLarge,

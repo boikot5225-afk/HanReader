@@ -36,7 +36,6 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import kotlinx.coroutines.CancellationException
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.max
 import kotlin.math.pow
@@ -205,10 +204,6 @@ class WritingPadState internal constructor() {
         hintSerial += 1
     }
 
-    internal fun hideHint(serial: Int) {
-        if (serial == hintSerial) hintVisible = false
-    }
-
     internal fun clearRejected(serial: Int) {
         if (serial == rejectedSerial) rejectedStroke = emptyList()
     }
@@ -279,13 +274,6 @@ fun CharacterWritingPad(
         try { state.installData(target, preparedData ?: repository.load(target)) }
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { state.installData(target, data = null, failed = true) }
-    }
-
-    LaunchedEffect(state.hintSerial) {
-        val serial = state.hintSerial
-        if (serial <= 0) return@LaunchedEffect
-        delay(if (state.totalStrokes < 10) 1000L else 1800L)
-        state.hideHint(serial)
     }
 
     LaunchedEffect(state.acceptedSerial) {
@@ -428,13 +416,13 @@ fun strokeFeedbackText(state: WritingPadState): String = when (state.dataStatus)
     StrokeDataStatus.Ready -> when {
         state.isComplete -> "Готово"
         state.lastEvaluation?.issue == StrokeIssue.Correct ->
-            "Черта ${state.completedStrokeCount + 1} из ${state.totalStrokes}"
+            "Черта ${state.expectedStrokeIndex + 1} из ${state.totalStrokes}"
         state.lastEvaluation?.issue == StrokeIssue.TooShort -> "Слишком коротко"
         state.lastEvaluation?.issue == StrokeIssue.WrongOrder -> "Сейчас нужна другая черта"
         state.lastEvaluation?.issue == StrokeIssue.WrongDirection -> "Проведи в другую сторону"
         state.lastEvaluation?.issue == StrokeIssue.WrongPosition -> "Начни в другом месте"
         state.lastEvaluation?.issue == StrokeIssue.WrongShape -> "Форма не совпала"
-        else -> "Черта ${state.completedStrokeCount + 1} из ${state.totalStrokes}"
+        else -> "Черта ${state.expectedStrokeIndex + 1} из ${state.totalStrokes}"
     }
 }
 

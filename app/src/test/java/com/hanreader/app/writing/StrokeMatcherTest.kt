@@ -52,6 +52,30 @@ class StrokeMatcherTest {
         )
     }
 
+    @Test fun anglesOnEitherSideOfTheLeftwardAxisAgree() {
+        val almostLeft = lineAtAngle(.5f, .5f, 179f, .5f)
+        val otherSideOfLeft = lineAtAngle(.5f, .5f, -179f, .5f)
+        assertEquals(StrokeIssue.Correct, StrokeMatcher.evaluate(otherSideOfLeft, 0, listOf(almostLeft)).issue)
+    }
+
+    @Test fun acceptsRoundedSecondStrokeOfGuDespiteEntryJitter() {
+        val model = listOf(240 to 707, 265 to 699, 347 to 725, 375 to 712, 389 to 695,
+            394 to 155, 389 to 115, 371 to 86, 254 to 129).map { (x, y) -> StrokePoint(x / 1024f, (900 - y) / 1024f) }
+        val drawn = listOf(StrokePoint(.235f, .195f), StrokePoint(.228f, .186f), StrokePoint(.303f, .180f),
+            StrokePoint(.371f, .171f), StrokePoint(.393f, .198f), StrokePoint(.399f, .73f),
+            StrokePoint(.389f, .789f), StrokePoint(.349f, .780f), StrokePoint(.269f, .756f))
+        assertEquals(StrokeIssue.Correct, StrokeMatcher.evaluate(drawn, 0, listOf(model)).issue)
+        assertTrue(StrokeMatcher.evaluate(drawn.reversed(), 0, listOf(model)).issue != StrokeIssue.Correct)
+        assertTrue(StrokeMatcher.evaluate(drawn.take(6), 0, listOf(model)).issue != StrokeIssue.Correct)
+    }
+
+    @Test fun independentRadicalDoesNotSkipStrokesOfTheCurrentRadical() {
+        val leftHorizontal = horizontal.map { it.copy(x = it.x * .45f) }
+        val nextLeft = leftHorizontal.map { it.copy(y = .68f) }
+        val rightVertical = vertical.map { it.copy(x = .78f) }
+        assertTrue(2 !in StrokeMatcher.possibleNextStrokeIndices(listOf(0, 1, 2), listOf(leftHorizontal, nextLeft, rightVertical)))
+    }
+
     @Test
     fun rejectsAngleBeyondSixtyDegrees() {
         val user = lineAtAngle(centerX = 0.5f, centerY = 0.4f, degrees = 70f, length = 0.6f)

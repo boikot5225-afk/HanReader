@@ -22,16 +22,42 @@ import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.json.JSONObject
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
+import java.util.zip.ZipFile
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w360dp-h720dp-xhdpi")
 class WritingPadUiTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test fun bundledComplexStrokesStillMatchWithSmallHandwritingDeviations() {
+        ZipFile(File("src/main/assets/hanzi/hanzi-strokes.zip")).use { archive ->
+            for (char in "一月用股永飛学學手杖風心走我") {
+                val entry = archive.getEntry("characters/${char.code.toString(16).uppercase()}.json")
+                val json = JSONObject(archive.getInputStream(entry).bufferedReader().use { it.readText() })
+                val raw = json.getJSONArray("medians")
+                val medians = (0 until raw.length()).map { i ->
+                    val points = raw.getJSONArray(i)
+                    (0 until points.length()).map { j ->
+                        val point = points.getJSONArray(j)
+                        StrokePoint(point.getInt(0) / 1024f, (900 - point.getInt(1)) / 1024f)
+                    }
+                }
+                for ((i, model) in medians.withIndex()) {
+                    val drawn = model.mapIndexed { j, point ->
+                        point.copy(x = point.x + .010f, y = point.y + if (j % 2 == 0) .002f else -.002f)
+                    }
+                    assertEquals("$char ${i + 1}", StrokeIssue.Correct, StrokeMatcher.evaluate(drawn, i, medians).issue)
+                }
+            }
+        }
+    }
 
     @Test fun verticalAndSlowStrokesStayOnThePadInsideAScrollableSheet() {
         val state = WritingPadState()
