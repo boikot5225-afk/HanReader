@@ -563,6 +563,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
             aiLifecycle.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED), hints = historyHints)
     var automaticAiJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val currentAiSpans by androidx.compose.runtime.rememberUpdatedState(aiSpans)
+    val pendingProposals = remember(validAiRows) { validAiRows.filter { it.state == "proposed" }.groupBy { it.block } }
     val aiObscured = sheetOpen || chrome || bookNote != null || noteText != null
     val currentAiObscured by androidx.compose.runtime.rememberUpdatedState(aiObscured)
     DisposableEffect(book.entity.id, chapter, aiConfig.enabled, aiConfig.automatic, aiConfig.hasKey,
@@ -570,7 +571,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
         onDispose { automaticAiJob?.cancel(); automaticAiJob = null }
     }
     LaunchedEffect(book.entity.id, chapter, aiSpans, mediaAiSpans.firstOrNull(), matcher, saved, names, aiConfig,
-        userMeanings, appearance.esVariant, appearance.markContextSenses, aiLifecycle, aiObscured, aiReady, bookAiTerms) {
+        userMeanings, appearance.esVariant, appearance.markContextSenses, aiLifecycle, aiObscured, aiReady, bookAiTerms, pendingProposals) {
         if (!supportedAi || !aiConfig.enabled || !aiConfig.automatic || !aiConfig.hasKey || !aiReady ||
             chapter == null || aiEngine == null || aiObscured ||
             aiSpans.isEmpty() || !aiLifecycle.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return@LaunchedEffect
@@ -584,6 +585,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
                 // Known single characters next to each other are often a name or a word the dictionary lacks (丽茹, 板筋).
                 val pieces = AiContext.splitPieces(block)
                 val learned = AiContext.bookTermSpans(block, bookAiTerms).map { it.first }
+                val proposals = pendingProposals[fragment.block].orEmpty().mapTo(HashSet()) { it.termStart }
                 val localSenses = if (aiEngine is ZhEngine) block.tokens.filter { it.contextMeaning != null }.mapTo(HashSet()) { it.start }
                     else emptySet()
                 val familiar = if (aiEngine is ZhEngine && appearance.markContextSenses) block.tokens.asSequence()
@@ -593,7 +595,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
                     .take(AI_FAMILIAR_PER_BLOCK).map { it.start }.toSet() else emptySet()
                 return AiContext.visibleTerms(fragment, visible, priority = pieces + familiar, focus = focus) { term ->
                     term.start !in localSenses && learned.none { it.first < term.end && it.last >= term.start } &&
-                        (term.start in pieces || term.start in familiar ||
+                        (term.start in proposals || term.start in pieces || term.start in familiar ||
                             term.lemma !in saved && term.original !in names && term.lemma !in names &&
                             !matcher.isKnown(term.original) && !matcher.isKnown(term.lemma) && !aiEngine.isName(term.original))
                 }

@@ -252,8 +252,47 @@ class AiRepository(
             if (ready.isEmpty()) continue
             if (automatic && sent >= AUTO_BATCHES) break
             sent++
-            send(ready, c) ?: break
+            if (send(ready, c) == null) return@withLock
         }
+        if (automatic) reviewProposals(items, c)
+    }
+
+    /** One extra packet for this viewport. A durable marker prevents retries on reopen or after a timeout. */
+    private suspend fun reviewProposals(items: List<AiVisibleCheck>, c: AiConfig) {
+        refreshUsage()
+        if (config() != c || _usage.value.requests >= c.limit) return
+        val selected = ArrayList<AiVisibleCheck>()
+        var remaining = AiContext.BATCH
+        val seen = HashSet<String>()
+        for (item in items) {
+            if (remaining == 0) break
+            val f = item.fragment
+            if (!item.canStart() || !item.stillValid() || !allowed(f, c, automatic = true)) continue
+            val proposals = LinkedHashMap<String, AiCheck>()
+            for (term in f.terms) {
+                if (remaining == 0) break
+                val key = f.reviewKey(term, c.model)
+                if (!seen.add(key) || dao.get(key) != null) continue
+                val row = dao.get(f.key(term, c.model)) ?: dao.get(f.key(term, c.model, legacy = true)) ?: continue
+                if (row.state != "proposed" || row.translation == null && row.pinyin == null) continue
+                proposals[term.id] = row
+                remaining--
+            }
+            if (proposals.isNotEmpty()) selected += AiVisibleCheck(
+                f.copy(terms = f.terms.filter { it.id in proposals }, review = proposals), item.canStart, item.stillValid)
+        }
+        val ready = selected.filter { it.canStart() && it.stillValid() }
+        if (ready.isEmpty() || config() != c) return
+        try {
+            db.withTransaction {
+                dao.put(ready.flatMap { item -> item.fragment.terms.map { term ->
+                    item.fragment.review.getValue(term.id).copy(cacheKey = item.fragment.reviewKey(term, c.model),
+                        translation = null, explanation = null, pinyin = null, state = "checked")
+                } })
+            }
+            round(ready, c, null)
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { /* Keep the original proposal after a failed review. */ }
     }
 
     private fun batches(terms: List<AiTerm>, automatic: Boolean): List<List<AiTerm>> {
@@ -324,7 +363,7 @@ class AiRepository(
             currentCoroutineContext().ensureActive()
             if (config() != c || !part.stillValid()) continue
             out += save(part.fragment, parsed.rows, part.stillValid) ?: continue
-            if (part.fragment.articleKey == null) learn(part.fragment.book, parsed.bookTerms)
+            if (part.fragment.articleKey == null && part.fragment.review.isEmpty()) learn(part.fragment.book, parsed.bookTerms)
         }
         if (problems.isNotEmpty()) journal.record(c.model, problems, payload.toString(), reply.content)
         return Round(out, problems, again)
@@ -405,7 +444,18 @@ class AiRepository(
                         }
                     }
                 }
-                dao.put(kept); true
+                if (fragment.review.isEmpty()) dao.put(kept)
+                else {
+                    kept = kept.filter { it.state == "accepted" }.mapNotNull { correction ->
+                        val proposal = fragment.review.values.firstOrNull {
+                            it.termStart == correction.termStart && it.termEnd == correction.termEnd
+                        } ?: return@mapNotNull null
+                        val original = prior.firstOrNull { it.cacheKey == proposal.cacheKey && it.state == "proposed" }
+                        original?.let { correction.copy(cacheKey = it.cacheKey) }
+                    }
+                    kept.forEach { dao.putChosen(it) }
+                }
+                true
             } else false
         }
         return if (saved) kept else null

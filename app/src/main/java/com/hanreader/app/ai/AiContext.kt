@@ -19,7 +19,8 @@ data class AiFragment(val book: Long, val chapter: Int, val block: Int, val reso
     val text: String, val previous: String, val next: String, val variant: String,
     val manualHash: String, val terms: List<AiTerm>, val boundaries: Set<Int>,
     val protected: List<IntRange> = emptyList(), val language: String = "es-ES",
-    val readings: Map<Int, String> = emptyMap(), val articleKey: String? = null) {
+    val readings: Map<Int, String> = emptyMap(), val articleKey: String? = null,
+    val review: Map<String, AiCheck> = emptyMap()) {
     val contextHash: String get() = AiContext.hash(JSONArray(listOf(book, resource, chapter, block,
         text, previous, next, variant, manualHash, AiContext.rules(language))).toString())
     fun key(term: AiTerm, model: String, legacy: Boolean = false): String {
@@ -32,6 +33,7 @@ data class AiFragment(val book: Long, val chapter: Int, val block: Int, val reso
         }
         return AiContext.hash(JSONArray(parts).toString())
     }
+    internal fun reviewKey(term: AiTerm, model: String) = AiContext.hash("proposal-review-v1:${key(term, model)}")
     /**
      * The request for this paragraph. Only what the model needs: the lemma when it differs from the
      * word, the sentence only when the word repeats in the paragraph (the paragraph is already sent).
@@ -58,6 +60,11 @@ data class AiFragment(val book: Long, val chapter: Int, val block: Int, val reso
                 t.reading?.let { put("reading", it) }
                 t.surfaceReading?.let { put("surface_reading", it) }
                 if (t.checkFurigana) put("check_furigana", true)
+                review[t.id]?.let { proposal ->
+                    put("review_proposal", JSONObject().put("text", proposal.original)
+                        .put("translation", proposal.translation ?: JSONObject.NULL)
+                        .put("reading", proposal.pinyin ?: JSONObject.NULL))
+                }
             }) } }).apply {
             // One unknown word has no prior translation to echo. Give the model an exact
             // occurrence-specific skeleton instead of relying on the generic example.
@@ -356,17 +363,19 @@ object AiContext {
         // «Needs correction» with nothing to correct is a broken answer, worth asking again.
         responseRequire(flag != true || suggested != null || pinyin != null,
             AiResponseProblem.VALUE)
+        val reviewing = t.id in fragment.review
         val state = when {
             translation == null && pinyin == null -> "checked"
             // A definition offered without the flag, an answer moved off its construction, or doubt: the reader decides.
             translation != null && flag == false -> "proposed"
             spanLost -> "proposed"
+            reviewing && (confidence != "high" || r.optJSONObject("span") == null || translation != null && flag != true) -> "proposed"
             confidence == "high" -> "accepted"
             // A whole name the dictionary splits is shown at once; only a guess stays a proposal.
             unit != null && confidence == "medium" -> "accepted"
             else -> "proposed"
         }
-        val key = fragment.key(t, model)
+        val key = if (reviewing) fragment.reviewKey(t, model) else fragment.key(t, model)
         if (unit != null) units[key] = unit
         return AiCheck(key, fragment.book.takeIf { fragment.articleKey == null }, fragment.chapter, fragment.block,
             fragment.contextHash, t.start, t.end, start, end, fragment.text.substring(start, end), t.base,

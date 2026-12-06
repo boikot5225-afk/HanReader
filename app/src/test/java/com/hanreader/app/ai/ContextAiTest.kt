@@ -286,6 +286,52 @@ class ContextAiTest {
         assertEquals(2, calls)
     }
 
+    @Test fun savedProposalIsConfirmedAutomaticallyAndSurvivesReopening() = runBlocking {
+        val source = fragment()
+        val f = source.copy(terms = source.terms.filter { it.original == "pista" })
+        reply = { p ->
+            val row = JSONObject(fakeReply(p).content).getJSONArray("results").getJSONObject(0)
+            val term = p.getJSONArray("terms").getJSONObject(0)
+            if (term.has("review_proposal")) {
+                assertEquals("улика", term.getJSONObject("review_proposal").getString("translation"))
+                row.put("span", JSONObject().put("text", "una pista"))
+            } else row.put("confidence", "medium")
+            AiReply(JSONObject().put("results", JSONArray().put(row)).toString(), 20, true)
+        }
+        repo.checkVisibleGroup(listOf(AiVisibleCheck(f, { true }) { true }))
+        assertEquals(2, calls)
+        db.close(); db = openDb(); repo = repository()
+        repo.checkVisibleGroup(listOf(AiVisibleCheck(f, { true }) { true }))
+        val accepted = repo.check(f, false) { true }.single()
+        assertEquals("accepted", accepted.state)
+        assertEquals("una pista", accepted.original)
+        assertEquals("улика", accepted.translation)
+        assertEquals(2, calls)
+        repo.setState(accepted.cacheKey, "rejected")
+        repo.checkVisibleGroup(listOf(AiVisibleCheck(f, { true }) { true }))
+        assertEquals("rejected", db.aiCheckDao().get(accepted.cacheKey)?.state)
+        assertEquals(2, calls)
+    }
+
+    @Test fun inconclusiveReviewIsPaidOnceAndLeavesTheProposalIntact() = runBlocking {
+        val source = fragment()
+        val f = source.copy(terms = source.terms.filter { it.original == "pista" })
+        reply = { p ->
+            val row = JSONObject(fakeReply(p).content).getJSONArray("results").getJSONObject(0)
+            if (calls == 1) row.put("confidence", "medium") // A later high-confidence answer still needs an exact quote.
+            AiReply(JSONObject().put("results", JSONArray().put(row)).toString(), 20, true)
+        }
+        val first = repo.check(f, false) { true }.single()
+        assertEquals("proposed", first.state)
+        repo.checkVisibleGroup(listOf(AiVisibleCheck(f, { false }) { true }))
+        assertEquals(1, calls)
+        repo.checkVisibleGroup(listOf(AiVisibleCheck(f, { true }) { true }))
+        db.close(); db = openDb(); repo = repository()
+        repo.checkVisibleGroup(listOf(AiVisibleCheck(f, { true }) { true }))
+        assertEquals(first, repo.check(f, false) { true }.single())
+        assertEquals(2, calls)
+    }
+
     @Test fun nextBatchIsNotBilledAfterMovingAway() = runBlocking {
         val f = fragment(List(AiContext.BATCH + 4) { "pista" }.joinToString(" ") + ".")
         var visible = true
