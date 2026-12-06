@@ -95,6 +95,32 @@ class AndroidVoiceTest {
         }
     }
 
+    @Test
+    @Config(shadows = [LocaleDefaultVoiceShadow::class])
+    fun latinVoiceKeepsTheSelectedRegionAndCanUseAnotherInstalledRegion() {
+        val speaker = Speaker(app)
+        try {
+            val engine = ShadowTextToSpeech.getLastTextToSpeechInstance()
+            val tts = shadowOf(engine)
+            tts.onInitListener.onInit(TextToSpeech.SUCCESS)
+            val latinVoices = listOf(
+                Languages.ENGLISH to testVoice("british", Locale.UK),
+                Languages.SPANISH to testVoice("mexican", Locale.forLanguageTag("es-MX")),
+            )
+            latinVoices.forEach { ShadowTextToSpeech.addVoice(it.second) }
+            for ((language, voice) in latinVoices) {
+                engine.setVoice(testVoice("other", Locale.FRENCH))
+                speaker.speak("Text", language.tag)
+                assertEquals(voice, engine.voice)
+                ShadowTextToSpeech.addLanguageAvailability(language.locale)
+                speaker.speak("Text", language.tag)
+                assertEquals(voice, engine.voice)
+            }
+        } finally {
+            speaker.close()
+        }
+    }
+
     @Implements(TextToSpeech::class)
     class LocaleDefaultVoiceShadow : ShadowTextToSpeech() {
         @Implementation

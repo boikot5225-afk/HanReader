@@ -149,6 +149,7 @@ class ReadAloud internal constructor(
         private set
     internal var estimatedTracking by mutableStateOf(false)
         private set
+    internal val estimatesSpeechWords = language != Languages.ENGLISH && language != Languages.SPANISH
     var message by mutableStateOf("")
         private set
     var rate by mutableFloatStateOf(prefs.getFloat("rate", legacyPrefs.getFloat("rate", 1.0f)))
@@ -519,7 +520,8 @@ class ReadAloud internal constructor(
             return
         }
         if (!setVoice(engine)) return
-        if (canTrackAudio) {
+        val maxInput = TextToSpeech.getMaxSpeechInputLength()
+        if (canTrackAudio && sentences[index].text.length <= maxInput) {
             val clip = clips.values.firstOrNull { it.index == index && it.speech == s && !it.failed }
                 ?: run {
                     // Jumped elsewhere: recordings still queued for other sentences only delay this one.
@@ -538,7 +540,14 @@ class ReadAloud internal constructor(
         }
         currentClip = null
         // With direct TTS, a page transition must work even if the voice sends no word callbacks.
-        val part = nextSpeechPageStart?.invoke(s)?.let { Sentences.untilPosition(s, it) } ?: s
+        val pagePart = nextSpeechPageStart?.invoke(s)?.let { Sentences.untilPosition(s, it) } ?: s
+        val part = if (pagePart.text.length <= maxInput) pagePart else {
+            val text = pagePart.text
+            // An unpunctuated paragraph can be longer than one Android TTS request.
+            val space = (maxInput downTo maxInput / 2).firstOrNull { text[it].isWhitespace() }
+            val end = space ?: if (text[maxInput - 1].isHighSurrogate()) maxInput - 1 else maxInput
+            Sentences.untilPosition(pagePart, pagePart.start + end)
+        }
         current = part
         directWords = speechWords(part, tokensFor(part))
         generation++
@@ -584,6 +593,7 @@ class ReadAloud internal constructor(
 
     /** Asks the engine to record sentence [at] ([speech]); null if it refuses. */
     private fun record(at: Int, speech: Spoken): Clip? {
+        if (speech.text.length > TextToSpeech.getMaxSpeechInputLength()) return null
         val engine = tts ?: return null
         engine.setSpeechRate(rate)
         val file = runCatching { File.createTempFile("amauta-speech-", ".wav", cacheDir) }.getOrNull() ?: return null
@@ -675,8 +685,19 @@ class ReadAloud internal constructor(
                 if (!playing || currentClip !== clip || it !== audioPlayer) return@setOnPreparedListener
                 main.removeCallbacksAndMessages(audioCallbacks)
                 try {
+                    val analysis = WavPauses.read(clip.file)
+                    if (analysis == WavAnalysis.Silent) {
+                        trackedAudioFailed(clip.id)
+                        return@setOnPreparedListener
+                    }
                     val timeline = SpeechTimeline.create(speech, tokensFor(speech), clip.sampleRate,
-                        if (clip.usableMarkers) clip.markers else emptyList(), it.duration, pauses = WavPauses.read(clip.file))
+                        if (clip.usableMarkers) clip.markers else emptyList(), it.duration,
+                        pauses = (analysis as? WavAnalysis.Sound)?.pauses, estimateWords = estimatesSpeechWords)
+                    if (!estimatesSpeechWords && timeline.estimated && nextSpeechPageStart?.invoke(speech) != null) {
+                        // Without word timings, use the page-sized direct requests to follow long sentences.
+                        trackedAudioFailed(clip.id)
+                        return@setOnPreparedListener
+                    }
                     estimatedTracking = timeline.estimated
                     applySpeed(it, clip)
                     it.start()
@@ -796,8 +817,10 @@ class ReadAloud internal constructor(
                 // Allow slow voices and natural pauses without waiting forever for onDone.
                 val completionBudget = maxOf(20_000L, (speech.text.length * unitMs * 3).toLong() + 8_000L)
                 watchSpeech(completionBudget) { retryUnresponsiveSpeech(utteranceId) }
-                val timeline = SpeechTimeline.create(speech, tokensFor(speech), 0, emptyList(), 0, unitMs)
-                followDirectSpeech(utteranceId, at, timeline)
+                if (estimatesSpeechWords) {
+                    val timeline = SpeechTimeline.create(speech, tokensFor(speech), 0, emptyList(), 0, unitMs)
+                    followDirectSpeech(utteranceId, at, timeline)
+                }
                 scheduleMarkers()
             }
         }
@@ -811,6 +834,10 @@ class ReadAloud internal constructor(
                     return@post
                 }
                 if (!playing || !isCurrent(utteranceId)) return@post
+                if (startedAt == null) {
+                    retryUnresponsiveSpeech(utteranceId)
+                    return@post
+                }
                 main.removeCallbacksAndMessages(audioCallbacks)
                 main.removeCallbacksAndMessages(speechTimeout)
                 val end = current?.end
@@ -860,10 +887,10 @@ class ReadAloud internal constructor(
                     val s = clip.speech
                     if (start < 0 || start >= end || end > s.text.length || frame < 0 || !clip.usableMarkers) return@post
                     val prior = clip.markers.lastOrNull()
-                    val range = (s.start + start) until (s.start + end)
-                    if (!isWordMarker(range, clip.words)) return@post
+                    val range = markedWord((s.start + start) until (s.start + end), clip.words) ?: return@post
+                    if (prior != null && range.first <= prior.range.first) return@post
                     if (prior != null && frame <= prior.frame) {
-                        if (frame == prior.frame && range.first != prior.range.first) clip.usableMarkers = false
+                        clip.usableMarkers = false
                         return@post
                     }
                     if (clip.markers.size < 512) clip.markers += SpeechMarker(frame, range)
@@ -872,16 +899,20 @@ class ReadAloud internal constructor(
                 val s = current ?: return@post
                 if (!playing || !isCurrent(utteranceId) || start < 0 || start >= end || end > s.text.length ||
                     frame < 0 || !hasUsableFrames || waitingMarkers.size >= 128) return@post
-                val marker = SpeechMarker(frame, (s.start + start) until (s.start + end))
-                if (!isWordMarker(marker.range, directWords)) return@post
+                val range = markedWord((s.start + start) until (s.start + end), directWords) ?: return@post
                 val prior = lastMarker
+                if (!estimatesSpeechWords && (startedAt == null && sampleRate == 0 ||
+                        frame == 0 && prior == null && range != directWords.firstOrNull())) return@post
+                val marker = SpeechMarker(frame, range)
+                if (prior != null && range.first <= prior.range.first) return@post
                 if (prior != null && frame <= prior.frame) {
-                    if (frame == prior.frame && marker.range.first != prior.range.first) {
+                    if (frame == prior.frame) {
                         // Distinct words at the same audio frame cannot drive a word indicator.
                         hasUsableFrames = false
                         main.removeCallbacksAndMessages(markerCallbacks)
                         waitingMarkers.clear()
                         estimatedTracking = true
+                        if (!estimatesSpeechWords) word = null
                     }
                     return@post
                 }

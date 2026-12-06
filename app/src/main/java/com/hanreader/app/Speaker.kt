@@ -79,11 +79,17 @@ internal fun TextToSpeech.useSpeechLanguage(locale: Locale): Boolean {
     val voiceLocale = voice?.locale
     // setLanguage replaces the current voice with the default voice for that locale.
     if (voiceLocale == locale) return true
+    val acceptsRegionalVoice = locale.language == "en" || locale.language == "es"
+    if (acceptsRegionalVoice && voiceLocale?.language == locale.language) return true
     if (locale == Locale.SIMPLIFIED_CHINESE && voiceLocale != null &&
         (voiceLocale.language == "zh" || voiceLocale.language == "cmn") &&
         voiceLocale.script != "Hant" &&
         (voiceLocale.country == "CN" || voiceLocale.country.isEmpty() && voiceLocale.script == "Hans")
     ) return true
-    val result = setLanguage(locale)
-    return result != TextToSpeech.LANG_MISSING_DATA && result != TextToSpeech.LANG_NOT_SUPPORTED
+    if (setLanguage(locale) >= TextToSpeech.LANG_AVAILABLE) return true
+    if (!acceptsRegionalVoice) return false
+    return voices.orEmpty()
+        .filter { it.locale.language == locale.language && TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features.orEmpty() }
+        .sortedWith(compareBy({ it.isNetworkConnectionRequired }, { it.name }))
+        .any { setVoice(it) == TextToSpeech.SUCCESS }
 }

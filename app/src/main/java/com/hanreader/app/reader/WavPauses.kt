@@ -11,12 +11,17 @@ internal data class AudioPauses(val durationMs: Int, val speechStartMs: Int, val
     /** Silences inside the speech, in order, as [start, end) in milliseconds. */
     val gaps: List<IntRange>)
 
+internal sealed interface WavAnalysis {
+    data class Sound(val pauses: AudioPauses?) : WavAnalysis
+    data object Silent : WavAnalysis
+}
+
 internal object WavPauses {
     private const val FRAME_MS = 10
     private const val MIN_GAP_MS = 120
 
     /** Reads a 16-bit PCM WAV written by the speech engine; null when the format is anything else. */
-    fun read(file: File): AudioPauses? = runCatching {
+    fun read(file: File): WavAnalysis? = runCatching {
         RandomAccessFile(file, "r").use { f ->
             val header = ByteArray(12)
             f.readFully(header)
@@ -45,11 +50,19 @@ internal object WavPauses {
                         // Engines writing to a file may leave the size unset (0 or 0xFFFFFFFF).
                         val available = f.length() - f.filePointer
                         val length = if (size in 1..available) size else available
+                        // Leave unusually large files to MediaPlayer.
+                        if (length > 8 * 1024 * 1024) return null
                         val bytes = ByteArray(length.toInt())
                         f.readFully(bytes)
                         val samples = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
-                        val mono = ShortArray(samples.remaining() / channels) { samples.get(it * channels) }
-                        return of(mono, rate)
+                        val mono = ShortArray(samples.remaining() / channels) {
+                            val start = it * channels
+                            var peak = 0
+                            for (i in start until start + channels) peak = maxOf(peak, abs(samples.get(i).toInt()))
+                            peak.coerceAtMost(Short.MAX_VALUE.toInt()).toShort()
+                        }
+                        if (mono.all { it == 0.toShort() }) return WavAnalysis.Silent
+                        return WavAnalysis.Sound(of(mono, rate))
                     }
                     else -> f.seek(f.filePointer + size + (size and 1))
                 }

@@ -50,7 +50,9 @@ internal fun ReadAloudPracticeDialog(reader: ReadAloud, onDismiss: () -> Unit, o
         title = { Text("Настройки озвучки") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (reader.estimatedTracking) Text("Голос не сообщает, какое слово звучит: подсветка слов приблизительная.",
+                if (reader.estimatedTracking) Text(
+                    if (reader.estimatesSpeechWords) "Голос не сообщает, какое слово звучит. Подсветка слов приблизительная."
+                    else "Пока нет точных меток голоса, выделяется фрагмент целиком.",
                     style = MaterialTheme.typography.bodySmall)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (mode in SpeechMode.entries) {

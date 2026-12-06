@@ -7,7 +7,9 @@ import android.os.Looper
 import android.speech.tts.TextToSpeech
 import androidx.test.core.app.ApplicationProvider
 import com.hanreader.app.epub.TxtBook
+import com.hanreader.app.lang.LanguageInfo
 import com.hanreader.app.lang.Languages
+import com.hanreader.app.zh.TokenKind
 import com.hanreader.app.zh.ZhSegmenterTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -23,6 +25,8 @@ import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowMediaPlayer
 import org.robolectric.shadows.ShadowTextToSpeech
 import org.robolectric.shadows.util.DataSource
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.time.Duration
 import java.util.Locale
 
@@ -587,6 +591,141 @@ class ReadAloudTest {
     }
 
     @Test
+    @Config(shadows = [ManualTtsShadow::class])
+    fun latinDirectSpeechWaitsForWordMarkersAndGroupsContractions() {
+        val looper = shadowOf(Looper.getMainLooper())
+        for ((language, text) in latinSamples) {
+            val (reader, tts) = newManualReader(language)
+            val chapter = latinChapter(text)
+            val sentence = Sentences.of(chapter, language)[1]
+            val words = speechWords(sentence, (chapter.blocks[0] as ReaderBlock.Text).tokens)
+            reader.start(chapter, sentence.block, sentence.start)
+            val id = reader.utteranceId
+            val callback = tts.utteranceProgressListener
+            callback.onStart(id)
+            looper.idleFor(Duration.ofMillis(900))
+            assertEquals(sentence, reader.audible)
+            assertNull(reader.word)
+            assertNull(reader.confirmedOffset)
+            // Some engines report only part of a word.
+            callback.onRangeStart(id, 0, 2, 0)
+            looper.idle()
+            assertEquals(words[0], reader.word)
+            assertFalse(reader.estimatedTracking)
+            val next = words[1].first - sentence.start
+            callback.onRangeStart(id, next, next + 1, 200)
+            callback.onRangeStart(id, 0, 1, 300)
+            looper.idle()
+            assertEquals(words[1], reader.word)
+            assertEquals(words[1].first, reader.confirmedOffset)
+            reader.close()
+        }
+    }
+
+    @Test
+    @Config(shadows = [ManualTtsShadow::class])
+    fun latinSilentRecordingAndPrematureCompletionNeverSkipText() {
+        val looper = shadowOf(Looper.getMainLooper())
+        for ((language, text) in latinSamples) {
+            val (reader, tts) = newManualReader(language, trackAudio = true)
+            val chapter = latinChapter(text)
+            val sentence = Sentences.of(chapter, language)[1]
+            reader.start(chapter, sentence.block, sentence.start)
+            val recording = tts.lastSynthesizeToFile
+            // A correctly formatted PCM file with 100 ms of silence.
+            val dataSize = 1_600 * 2
+            recording.writeBytes(ByteBuffer.allocate(44 + dataSize).order(ByteOrder.LITTLE_ENDIAN).apply {
+                put("RIFF".toByteArray()).putInt(36 + dataSize).put("WAVEfmt ".toByteArray())
+                putInt(16).putShort(1).putShort(1).putInt(16_000).putInt(32_000).putShort(2).putShort(16)
+                put("data".toByteArray()).putInt(dataSize)
+            }.array())
+            ShadowMediaPlayer.addMediaInfo(DataSource.toDataSource(recording.absolutePath), ShadowMediaPlayer.MediaInfo(100, 0))
+            finishCurrent(reader, tts)
+            assertEquals(listOf(sentence.text), tts.spokenTextList)
+            assertEquals(1, reader.position)
+            // Another engine failure: onDone without beginning playback.
+            tts.utteranceProgressListener.onDone(reader.utteranceId)
+            looper.idle()
+            assertEquals(List(2) { sentence.text }, tts.spokenTextList)
+            assertEquals(1, reader.position)
+            finishCurrent(reader, tts)
+            assertEquals(2, reader.position)
+            reader.close()
+        }
+    }
+
+    @Test
+    @Config(shadows = [ManualTtsShadow::class])
+    fun latinSpeechWithoutWordTimingsFollowsPagesAtSpokenFragmentBoundaries() {
+        val looper = shadowOf(Looper.getMainLooper())
+        for ((language, text) in latinSamples) {
+            val (reader, tts) = newManualReader(language, trackAudio = true)
+            val chapter = latinChapter(text)
+            val sentence = Sentences.of(chapter, language)[1]
+            val cut = sentence.start + sentence.text.indexOf(' ') + 1
+            val pages = listOf(
+                Page(listOf(PageItem.Lines(0, 0..0, false)), 0, 5, 0),
+                Page(listOf(PageItem.Lines(0, 1..1, false)), 0, 20, cut)
+            )
+            reader.nextSpeechPageStart = { Paginator.nextSpeechPageStart(pages, it) }
+            reader.start(chapter, sentence.block, sentence.start)
+            ShadowMediaPlayer.addMediaInfo(DataSource.toDataSource(tts.lastSynthesizeToFile.absolutePath),
+                ShadowMediaPlayer.MediaInfo(3_000, 0))
+            finishCurrent(reader, tts)
+            assertEquals(sentence.text.take(cut - sentence.start), tts.lastSpokenText)
+            tts.utteranceProgressListener.onStart(reader.utteranceId)
+            looper.idleFor(Duration.ofMillis(700))
+            assertEquals(0, Paginator.pageFor(pages, 0, reader.audible!!.start))
+            assertNull(reader.word)
+            finishCurrent(reader, tts)
+            tts.utteranceProgressListener.onStart(reader.utteranceId)
+            looper.idle()
+            assertEquals(sentence.text.drop(cut - sentence.start), tts.lastSpokenText)
+            assertEquals(1, Paginator.pageFor(pages, 0, reader.audible!!.start))
+            assertEquals(1, reader.position)
+            reader.close()
+        }
+    }
+
+    @Test
+    @Config(shadows = [ManualTtsShadow::class])
+    fun longLatinSentenceFitsAndroidRequestsAndKeepsItsPlaceInPractice() {
+        val (reader, tts) = newManualReader(Languages.ENGLISH, trackAudio = true)
+        val text = "Continue ".repeat(600) + "here."
+        val chapter = latinChapter(text)
+        reader.changePractice(mode = SpeechMode.SINGLE)
+        reader.start(chapter, 0, 0)
+        assertTrue(tts.lastSpokenText.length <= TextToSpeech.getMaxSpeechInputLength())
+        assertTrue(tts.lastSpokenText.endsWith("Continue"))
+        finishCurrent(reader, tts)
+        assertTrue(reader.playing)
+        assertEquals(0, reader.position)
+        assertEquals(text, tts.spokenTextList.joinToString(" "))
+        finishCurrent(reader, tts)
+        assertTrue(reader.sentenceFinished)
+        assertFalse(reader.playing)
+        reader.close()
+    }
+
+    @Test
+    fun phraseHighlightingDoesNotInventMissingLatinWordTimings() {
+        for ((language, text) in latinSamples) {
+            val chapter = latinChapter(text)
+            val sentence = Sentences.of(chapter, language)[1]
+            val tokens = (chapter.blocks[0] as ReaderBlock.Text).tokens
+            val words = speechWords(sentence, tokens)
+            val sparseMarkers = listOf(SpeechMarker(100, words.first()), SpeechMarker(1_500, words.last()))
+            val sparse = SpeechTimeline.create(sentence, tokens, 1_000, sparseMarkers, 2_000, estimateWords = false)
+            assertTrue(sparse.estimated)
+            assertNull(sparse.wordAt(1_550))
+            val allMarkers = words.mapIndexed { i, range -> SpeechMarker(100 + i * 300, range) }
+            val precise = SpeechTimeline.create(sentence, tokens, 1_000, allMarkers, 2_000, estimateWords = false)
+            assertFalse(precise.estimated)
+            assertEquals(words[1], precise.wordAt(400))
+        }
+    }
+
+    @Test
     fun recordingThatOnlyReportsBroadRangesOrOmitsTheLastWordStillTracksTheEnd() {
         val tokens = listOf("银行", "门口", "天气", "晴朗").mapIndexed { i, text ->
             RToken(text, "", com.hanreader.app.zh.TokenKind.HAN, i * 2, i * 2 + 2, true)
@@ -621,9 +760,21 @@ class ReadAloudTest {
         assertEquals(13..14, timeline.wordAt(1_000))
     }
 
-    private fun newManualReader(): Pair<ReadAloud, ShadowTextToSpeech> {
-        ShadowTextToSpeech.addLanguageAvailability(Locale.SIMPLIFIED_CHINESE)
-        val reader = ReadAloud(app, trackAudio = false)
+    private val latinSamples = listOf(
+        Languages.ENGLISH to "Ready. Don't open the door! Wait.",
+        Languages.SPANISH to "Listo. Dámelo esta noche. Espera."
+    )
+
+    private fun latinChapter(text: String): ChapterContent {
+        val tokens = Regex("[\\p{L}']+").findAll(text).map {
+            RToken(it.value, "", TokenKind.HAN, it.range.first, it.range.last + 1, true)
+        }.toList()
+        return ChapterContent(0, "Test", listOf(ReaderBlock.Text(text, false, tokens)), 0, text.length)
+    }
+
+    private fun newManualReader(language: LanguageInfo = Languages.CHINESE, trackAudio: Boolean = false): Pair<ReadAloud, ShadowTextToSpeech> {
+        ShadowTextToSpeech.addLanguageAvailability(language.locale)
+        val reader = ReadAloud(app, trackAudio = trackAudio, language = language)
         val tts = shadowOf(ShadowTextToSpeech.getLastTextToSpeechInstance())
         tts.onInitListener.onInit(TextToSpeech.SUCCESS)
         shadowOf(Looper.getMainLooper()).idle()
@@ -631,7 +782,9 @@ class ReadAloudTest {
     }
 
     private fun finishCurrent(reader: ReadAloud, tts: ShadowTextToSpeech) {
-        tts.utteranceProgressListener.onDone(reader.utteranceId)
+        val id = reader.utteranceId
+        tts.utteranceProgressListener.onStart(id)
+        tts.utteranceProgressListener.onDone(id)
         shadowOf(Looper.getMainLooper()).idle()
     }
 

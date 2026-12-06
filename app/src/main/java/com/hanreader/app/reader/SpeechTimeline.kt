@@ -4,11 +4,11 @@ import com.hanreader.app.zh.TokenKind
 
 internal data class SpeechMarker(val frame: Int, val range: IntRange)
 
-/** A callback covering several words cannot locate the voice within that range. */
-internal fun isWordMarker(range: IntRange, words: List<IntRange>): Boolean {
+/** Snap a range inside a single word to the displayed word. Reject phrases and punctuation. */
+internal fun markedWord(range: IntRange, words: List<IntRange>): IntRange? {
     val first = words.binarySearchBy(range.first) { it.last }.let { if (it < 0) -it - 1 else it }
-    val word = words.getOrNull(first) ?: return false
-    return word.first <= range.last && (words.getOrNull(first + 1)?.first ?: Int.MAX_VALUE) > range.last
+    val word = words.getOrNull(first) ?: return null
+    return word.takeIf { it.first <= range.last && (words.getOrNull(first + 1)?.first ?: Int.MAX_VALUE) > range.last }
 }
 
 internal fun speechWords(speech: Spoken, tokens: List<RToken>): List<IntRange> = tokens.mapNotNull { token ->
@@ -26,20 +26,20 @@ internal class SpeechTimeline private constructor(private val cues: List<Pair<In
 
     companion object {
         fun create(speech: Spoken, tokens: List<RToken>, sampleRate: Int, markers: List<SpeechMarker>,
-            durationMs: Int, estimatedUnitMs: Float = 0f, pauses: AudioPauses? = null): SpeechTimeline {
+            durationMs: Int, estimatedUnitMs: Float = 0f, pauses: AudioPauses? = null,
+            estimateWords: Boolean = true): SpeechTimeline {
             val words = speechWords(speech, tokens)
             val timed = if (sampleRate > 0 && durationMs > 0) markers.mapNotNull { marker ->
                 val ms = marker.frame * 1_000L / sampleRate
-                if (ms in 0 until durationMs.toLong() && isWordMarker(marker.range, words)) ms.toInt() to marker.range else null
-            }.distinctBy { it.first } else emptyList()
-            fun covers(word: IntRange): Boolean = timed.any { (_, span) ->
-                span.first <= word.last && span.last >= word.first
-            }
-            // A pronunciation estimate is safer than freezing before the unreported end of a sentence.
-            if (timed.isNotEmpty() && covers(words.first()) && covers(words.last()) &&
-                words.count(::covers) * 4 >= words.size * 3)
+                if (ms !in 0 until durationMs.toLong()) null
+                else markedWord(marker.range, words)?.let { ms.toInt() to it }
+            } else emptyList()
+            val ordered = timed.zipWithNext().all { (a, b) -> a.first < b.first && a.second.first < b.second.first }
+            val coverage = if (estimateWords) (words.size * 3 + 3) / 4 else words.size
+            if (ordered && timed.isNotEmpty() && timed.first().second == words.first() &&
+                timed.last().second == words.last() && timed.size >= coverage)
                 return SpeechTimeline(timed, false)
-            if (words.isEmpty() || durationMs <= 0 && estimatedUnitMs <= 0f)
+            if (!estimateWords || words.isEmpty() || durationMs <= 0 && estimatedUnitMs <= 0f)
                 return SpeechTimeline(emptyList(), true)
 
             if (pauses != null && durationMs > 0) aligned(speech, words, pauses, durationMs)?.let { return it }
