@@ -88,7 +88,8 @@ fun DictionaryScreen(
     padding: PaddingValues,
     filter: WordFilter,
     onFilter: (WordFilter) -> Unit,
-    onImport: () -> Unit
+    onImport: () -> Unit,
+    onHanziStudy: (() -> Unit)? = null,
 ) {
     var openId by rememberSaveable(language) { mutableStateOf<Long?>(null) }
     var deleting by remember { mutableStateOf<WordCard?>(null) }
@@ -118,6 +119,7 @@ fun DictionaryScreen(
             verticalAlignment = Alignment.Bottom
         ) {
             Text("Словарь", style = MaterialTheme.typography.headlineLarge, modifier = Modifier.weight(1f))
+            if (onHanziStudy != null) TextButton(onClick = onHanziStudy) { Text("Иероглифы") }
             Text(
                 "${cards.size} " + RussianText.plural(cards.size, "слово", "слова", "слов"),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

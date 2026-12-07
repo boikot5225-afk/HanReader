@@ -200,15 +200,28 @@ fun LexiconScreen(vm: LexiconViewModel = viewModel(), reader: ReaderViewModel = 
                     reading = null
                     reader.closeBook()
                 })
-            } else if (hanziStudy && selectedLanguage == com.hanreader.app.lang.Languages.CHINESE.tag) {
+            } else if (selectedLanguage == com.hanreader.app.lang.Languages.CHINESE.tag &&
+                (hanziStudy || active == ReviewMode.WRITING)) {
                 val studyCards = remember(visibleCards, visibleExamples) {
                     val byCard = visibleExamples.groupBy { it.cardId }
                     visibleCards.map { card ->
-                        val example = byCard[card.id]?.firstOrNull { card.word in it.example }
-                        if (card.example.isBlank() && example != null) card.copy(example = example.example) else card
+                        val example = ExampleSelection.choose(card, ReviewMode.WRITING, byCard[card.id].orEmpty())
+                        card.copy(example = example.example, exampleTranslation = example.exampleTranslation)
                     }
                 }
-                com.hanreader.app.writing.HanziStudyScreen(cards = studyCards, onClose = { hanziStudy = false })
+                val review = if (active == ReviewMode.WRITING) com.hanreader.app.writing.HanziWordReview(
+                    ReviewQueue.build(studyCards, ReviewMode.WRITING, now, dailyLimit = settings.dailyNewWords).due,
+                    speaker,
+                    settings.autoSpeech,
+                ) { card, remembered ->
+                    vm.rate(card, remembered, ReviewMode.WRITING)
+                    now = System.currentTimeMillis()
+                } else null
+                com.hanreader.app.writing.HanziStudyScreen(cards = studyCards, wordReview = review, onClose = {
+                    hanziStudy = false
+                    session = null
+                    now = System.currentTimeMillis()
+                })
             } else if (active != null) {
                 BackHandler { session = null }
                 ReviewSession(
@@ -254,7 +267,7 @@ fun LexiconScreen(vm: LexiconViewModel = viewModel(), reader: ReaderViewModel = 
                             },
                             onImport = { tab = Tab.IMPORT },
                             onHanziStudy = if (selectedLanguage == com.hanreader.app.lang.Languages.CHINESE.tag) {
-                                { hanziStudy = true }
+                                { session = ReviewMode.WRITING }
                             } else null,
                         )
                         Tab.WORDS -> DictionaryScreen(
@@ -266,7 +279,10 @@ fun LexiconScreen(vm: LexiconViewModel = viewModel(), reader: ReaderViewModel = 
                             padding = padding,
                             filter = wordFilter,
                             onFilter = { wordFilter = it },
-                            onImport = { tab = Tab.IMPORT }
+                            onImport = { tab = Tab.IMPORT },
+                            onHanziStudy = if (selectedLanguage == com.hanreader.app.lang.Languages.CHINESE.tag) {
+                                { hanziStudy = true }
+                            } else null,
                         )
                         Tab.IMPORT -> ImportScreen(selectedLanguage, vm, padding)
                     }

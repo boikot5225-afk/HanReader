@@ -61,6 +61,54 @@ class HanziStudyTest {
         assertEquals(listOf("会", "议", "开", "始", "了"), tasks[HanziDrillType.SentenceAudio]?.answer)
     }
 
+    @Test fun writingStartsFromDueSavedWordsAndIncludesCurrentCharacterGoals() {
+        val now = 1_000_000_000L
+        val cards = listOf(card(1, "请问"), card(2, "清楚"), card(3, "心情"), card(4, "第3课"))
+        val profile = HanziProfile(goal = HanziGoal.Write)
+        val readOnly = HanziProfile(goal = HanziGoal.Recognize).record(HanziSkill.Memory, HandwritingIssue.Recall, null, null, 2L)
+        val learnedInCard = HanziProfile().record(HanziSkill.Memory, null, null, null, 3L)
+        val profiles = mapOf("雨" to profile, "问" to readOnly, "情" to learnedInCard)
+        val planner = HanziDrills(data, cards.flatMap { it.word.studySigns() }.toSet())
+        val queue = planner.writingSession(cards.take(2) + cards.last(), profiles, cards, now)
+        assertEquals(cards.first(), queue.first().card)
+        assertEquals(listOf(1L, 2L, 4L), queue.mapNotNull { it.card?.id })
+        assertEquals(listOf("请", "问"), queue.first().answer)
+        assertTrue(queue.any { it.card == null && it.subject == "雨" })
+        assertTrue(queue.any { it.card == null && it.subject == "情" })
+        assertTrue(queue.none { it.card == null && it.subject == "问" })
+        assertTrue(queue.first { it.card?.id == 4L }.answer.isEmpty())
+        assertEquals(setOf("请", "问", "清", "楚", "心", "情", "第", "课", "雨"), savedSignOrder(cards, profiles).toSet())
+    }
+
+    @Test fun aWordMistakeBringsTheSpecificComponentThenTheOriginalCardWithoutASecondRating() {
+        val planner = HanziDrills(data, setOf("请", "问", "清"))
+        val cards = listOf(card(1, "请问"), card(2, "走路"), card(3, "你好"))
+        val due = planner.writingSession(cards, emptyMap(), cards, 5L)
+        val mistake = HanziMistake(HandwritingIssue.Confusion, HanziSkill.Memory, null, "清", 6L)
+        val correction = planner.corrections("请", mistake, cards, setOf("请")).single()
+        assertEquals(HanziDrillType.Replace, correction.type)
+        assertEquals("清   氵 → 讠", correction.clue)
+        assertNull(correction.card)
+        val next = planner.afterWord(due.first(), due.drop(1) + correction, remembered = false, corrections = listOf(correction))
+        assertTrue(next.indexOf(correction) < next.indexOfFirst { it.recheck })
+        assertEquals(due.first().card, next.last().card)
+        assertTrue(next.last().recheck)
+        assertEquals(1, next.count { it == correction })
+        assertTrue(planner.afterWord(next.last(), emptyList(), remembered = false, corrections = listOf(correction)).isEmpty())
+    }
+
+    @Test fun theSameCharacterInSeveralCardsDoesNotAdvanceSeveralIntervalsInOneSession() {
+        val first = HanziProfile().record(HanziSkill.Memory, null, null, null, 1000)
+        val soon = first.record(HanziSkill.Memory, null, null, null, 1100)
+        assertEquals(1, soon.skill(HanziSkill.Memory).successes)
+        assertEquals(2, soon.skill(HanziSkill.Memory).attempts)
+        assertEquals(first.skill(HanziSkill.Memory).due, soon.skill(HanziSkill.Memory).due)
+        assertEquals(0, soon.skill(HanziSkill.Dictation).attempts)
+    }
+
+    private fun card(id: Long, word: String) = WordCard(id = id, language = "zh-CN", word = word,
+        reading = "", translation = "перевод", example = "请问。", exampleTranslation = "")
+
     @Test fun wholeSignMatcherUsesGlobalPlacementAndKeepsScaleVariation() {
         val model = listOf(
             listOf(StrokePoint(.2f, .32f), StrokePoint(.8f, .32f)),

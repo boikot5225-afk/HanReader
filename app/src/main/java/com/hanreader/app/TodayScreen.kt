@@ -88,8 +88,8 @@ fun TodayScreen(
             Overline(date)
             Text("Сегодня", style = MaterialTheme.typography.headlineLarge)
         }
-        if (onHanziStudy != null) {
-            OutlinedButton(onClick = onHanziStudy, modifier = Modifier.fillMaxWidth()) { Text("Китайское письмо") }
+        if (onHanziStudy != null && cards.isEmpty()) {
+            OutlinedButton(onClick = onHanziStudy, modifier = Modifier.fillMaxWidth()) { Text("Письмо") }
         }
 
         Surface(
@@ -151,8 +151,8 @@ fun TodayScreen(
                         onStart(ReviewMode.RECOGNITION)
                     }
                     OutlinedButton(
-                        onClick = { onStart(ReviewMode.WRITING) },
-                        enabled = writing.due.isNotEmpty(),
+                        onClick = onHanziStudy ?: { onStart(ReviewMode.WRITING) },
+                        enabled = onHanziStudy != null || writing.due.isNotEmpty(),
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                         shape = RoundedCornerShape(16.dp),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.inverseOnSurface.copy(alpha = 0.3f)),
@@ -163,7 +163,7 @@ fun TodayScreen(
                     ) {
                         Icon(LexiconIcons.Pen, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(10.dp))
-                        Text("Письмо · " + writing.due.size)
+                        Text(if (onHanziStudy != null) "Письмо" else "Письмо · " + writing.due.size)
                     }
                 }
             }

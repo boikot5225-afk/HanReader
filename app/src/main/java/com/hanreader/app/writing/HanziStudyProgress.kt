@@ -13,6 +13,7 @@ internal enum class HanziSkill(val title: String) {
 
 internal data class HanziSkillProgress(val successes: Int = 0, val attempts: Int = 0, val due: Long = 0) {
     fun rate(remembered: Boolean, now: Long): HanziSkillProgress {
+        if (remembered && successes > 0 && due > now) return copy(attempts = attempts + 1)
         val level = if (remembered) successes + 1 else (successes - 2).coerceAtLeast(0)
         val days = listOf(1, 3, 7, 14, 30, 60)
         val delay = if (remembered) days[(level - 1).coerceAtMost(days.lastIndex)] * 86_400_000L else 600_000L

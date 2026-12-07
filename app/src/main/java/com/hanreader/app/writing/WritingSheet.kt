@@ -79,7 +79,13 @@ enum class WritingMode(val label: String) { WATCH("Смотреть"), TRACE("О
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun WritingSheet(word: String, chars: List<WritingChar>, example: com.hanreader.app.WordCard? = null, onDismiss: () -> Unit) {
+fun WritingSheet(
+    word: String,
+    chars: List<WritingChar>,
+    example: com.hanreader.app.WordCard? = null,
+    savedCards: List<com.hanreader.app.WordCard> = emptyList(),
+    onDismiss: () -> Unit,
+) {
     if (chars.isEmpty()) return
     var index by remember(word) { mutableIntStateOf(0) }
     var mode by remember(word) { mutableStateOf(WritingMode.WATCH) }
@@ -88,7 +94,7 @@ fun WritingSheet(word: String, chars: List<WritingChar>, example: com.hanreader.
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         if (study) {
             Surface(Modifier.fillMaxSize().safeDrawingPadding()) {
-                HanziStudyScreen(initialSign = current.char, cards = listOfNotNull(example), onClose = { study = false })
+                HanziStudyScreen(initialSign = current.char, cards = savedCards + listOfNotNull(example), onClose = { study = false })
             }
             return@Dialog
         }

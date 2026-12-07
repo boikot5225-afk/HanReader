@@ -16,6 +16,7 @@ internal enum class HanziDrillType(val title: String, val skill: HanziSkill) {
     ContextAudio("Контекстный диктант", HanziSkill.Dictation),
     SentenceAudio("Диктант предложений", HanziSkill.Dictation),
     WordUse("Иероглиф в слове", HanziSkill.Memory),
+    SavedWord("Слово из твоих карточек", HanziSkill.Memory),
 }
 
 internal data class HanziDrill(
@@ -27,13 +28,56 @@ internal data class HanziDrill(
     val audio: String? = null,
     val contextAudio: String? = null,
     val contrast: HanziContrast? = null,
+    val card: WordCard? = null,
+    val recheck: Boolean = false,
 )
 
 internal fun String.studySigns(): List<String> = codePoints().toArray().asSequence()
     .filter { Character.UnicodeScript.of(it) == Character.UnicodeScript.HAN }
     .map { String(Character.toChars(it)) }.toList()
 
+internal fun writingTargets(profiles: Map<String, HanziProfile>, cards: List<WordCard>): Set<String> {
+    val active = cards.asSequence().filter { it.writingIntervalDays < 30 }
+        .flatMap { it.word.studySigns().asSequence() }.toSet()
+    return profiles.filter { (sign, state) ->
+        state.goal == HanziGoal.Write || state.goal == null && sign in active && state.skill(HanziSkill.Memory).attempts > 0
+    }.keys
+}
+
+internal fun savedSignOrder(cards: List<WordCard>, profiles: Map<String, HanziProfile>): List<String> {
+    val counts = cards.asSequence().distinctBy(WordCard::word).flatMap { it.word.studySigns().distinct().asSequence() }
+        .groupingBy { it }.eachCount()
+    return (counts.keys + profiles.keys).sortedWith(
+        compareByDescending<String> { profiles[it]?.goal == HanziGoal.Write }
+            .thenByDescending { profiles[it]?.correction != null }.thenByDescending { counts[it] ?: 0 }.thenBy { it },
+    )
+}
+
 internal class HanziDrills(private val data: HanziComponents, private val familiar: Set<String>) {
+    fun writingSession(dueWords: List<WordCard>, profiles: Map<String, HanziProfile>, cards: List<WordCard>, now: Long): List<HanziDrill> {
+        val extras = daily(profiles, cards, now).iterator()
+        return buildList {
+            for ((i, card) in dueWords.withIndex()) {
+                val signs = card.word.studySigns()
+                val handwriting = signs.isNotEmpty() && signs.joinToString("") == card.word.trim() && signs.all { data[it] != null }
+                add(HanziDrill(HanziDrillType.SavedWord, signs.firstOrNull().orEmpty(),
+                    answer = if (handwriting) signs else emptyList(), card = card))
+                if (i % 2 == 1 && extras.hasNext()) add(extras.next())
+            }
+            while (extras.hasNext()) add(extras.next())
+        }
+    }
+
+    fun afterWord(task: HanziDrill, upcoming: List<HanziDrill>, remembered: Boolean, corrections: List<HanziDrill>): List<HanziDrill> {
+        if (remembered || task.recheck) return upcoming
+        val practice = corrections.distinct().take(2)
+        val next = upcoming.filterNot { it in practice }.toMutableList()
+        val step = minOf(1, next.size)
+        next.addAll(step, practice)
+        next.add(minOf(next.size, 3 + practice.size), task.copy(recheck = true))
+        return next
+    }
+
     fun components(sign: String): List<HanziDrill> {
         val entry = data[sign] ?: return emptyList()
         val parts = entry.parts.map { it.ids }
@@ -125,7 +169,8 @@ internal class HanziDrills(private val data: HanziComponents, private val famili
             HandwritingIssue.Confusion -> {
                 val group = contrast(sign)
                 val other = mistake.confusedWith?.takeIf { it in allowed }
-                (group.ifEmpty { listOf(HanziDrill(HanziDrillType.Contrast, sign)) } +
+                val replacement = mistake.confusedWith?.let { confused -> replacementFrom(confused, sign) }
+                (group.ifEmpty { listOf(replacement ?: HanziDrill(HanziDrillType.Contrast, sign)) } +
                     listOfNotNull(other?.let { HanziDrill(HanziDrillType.Contrast, it) }))
                     .filter { it.subject in allowed }.distinctBy { it.subject }
             }
@@ -134,9 +179,21 @@ internal class HanziDrills(private val data: HanziComponents, private val famili
         }
     }
 
+    private fun replacementFrom(before: String, after: String): HanziDrill? {
+        val source = data[before] ?: return null
+        val target = data[after] ?: return null
+        if (source.structure != target.structure || source.parts.size != target.parts.size) return null
+        if ((source.parts + target.parts).any { !it.isKnown }) return null
+        val part = source.parts.indices.singleOrNull { source.parts[it] != target.parts[it] } ?: return null
+        return HanziDrill(HanziDrillType.Replace, after, clue = "$before   ${source.parts[part].ids} → ${target.parts[part].ids}", part = part)
+    }
+
     fun daily(profiles: Map<String, HanziProfile>, cards: List<WordCard>, now: Long): List<HanziDrill> {
-        val targets = profiles.filter { (sign, profile) -> profile.goal == HanziGoal.Write && data[sign] != null }
-        val byDue = targets.entries.sortedBy { it.value.skill(HanziSkill.Memory).due }
+        val writing = writingTargets(profiles, cards)
+        val targets = profiles.filterKeys { it in writing && data[it] != null }
+        val priority = savedSignOrder(cards, profiles).withIndex().associate { it.value to it.index }
+        val byDue = targets.entries.sortedWith(compareBy<Map.Entry<String, HanziProfile>> { it.value.skill(HanziSkill.Memory).due }
+            .thenBy { priority[it.key] })
         val overdue = byDue.filter { it.value.skill(HanziSkill.Memory).let { p -> p.attempts > 0 && p.due <= now } }
         val fresh = byDue.filter { it.value.skill(HanziSkill.Memory).attempts == 0 }.take(3)
         val result = mutableListOf<HanziDrill>()

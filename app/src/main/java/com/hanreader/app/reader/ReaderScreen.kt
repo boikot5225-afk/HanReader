@@ -1225,6 +1225,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
             studyPanel = { cardWord, here, sentence ->
                 cardsByWord[cardWord]?.let { StudyWordPanel(it, here, sentence, vm::gradeInText, vm::peekedInText) }
             },
+            writingCards = cardsByWord,
             block = block,
             engine = eng,
             saved = saved,
@@ -2135,7 +2136,8 @@ internal fun WordSheet(
     wordFamiliarity: WordFamiliarity? = null,
     markedContextSense: Boolean = false,
     /** The word's cards: stage, review, «Помню / Забыл», picture. Gets the card word, the meaning chosen here ("" for none) and the sentence. */
-    studyPanel: (@Composable (String, String, String) -> Unit)? = null
+    studyPanel: (@Composable (String, String, String) -> Unit)? = null,
+    writingCards: Map<String, List<com.hanreader.app.WordCard>> = emptyMap(),
 ) {
     val tokens = block.tokens
     val first = tokens[selection.first]
@@ -2259,7 +2261,8 @@ internal fun WordSheet(
                 example = ChapterBuilder.sentence(block.shown, first.start, titleEnd), exampleTranslation = "",
             )
         }
-        com.hanreader.app.writing.WritingSheet(shownWord, writingChars, example = writingExample) { writing = false }
+        val savedCards = remember(writingCards) { writingCards.values.flatten() }
+        com.hanreader.app.writing.WritingSheet(shownWord, writingChars, example = writingExample, savedCards = savedCards) { writing = false }
     }
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
