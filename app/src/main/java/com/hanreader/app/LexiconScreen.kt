@@ -98,6 +98,7 @@ fun LexiconScreen(vm: LexiconViewModel = viewModel(), reader: ReaderViewModel = 
     }
     // A running review session hides the navigation and takes the whole screen.
     var session by rememberSaveable { mutableStateOf<ReviewMode?>(null) }
+    var hanziStudy by rememberSaveable { mutableStateOf(false) }
     // A book sent from another app: import it, then open it.
     val incoming by IncomingBooks.pending.collectAsState()
     val ctx = LocalContext.current
@@ -199,6 +200,15 @@ fun LexiconScreen(vm: LexiconViewModel = viewModel(), reader: ReaderViewModel = 
                     reading = null
                     reader.closeBook()
                 })
+            } else if (hanziStudy && selectedLanguage == com.hanreader.app.lang.Languages.CHINESE.tag) {
+                val studyCards = remember(visibleCards, visibleExamples) {
+                    val byCard = visibleExamples.groupBy { it.cardId }
+                    visibleCards.map { card ->
+                        val example = byCard[card.id]?.firstOrNull { card.word in it.example }
+                        if (card.example.isBlank() && example != null) card.copy(example = example.example) else card
+                    }
+                }
+                com.hanreader.app.writing.HanziStudyScreen(cards = studyCards, onClose = { hanziStudy = false })
             } else if (active != null) {
                 BackHandler { session = null }
                 ReviewSession(
@@ -242,7 +252,10 @@ fun LexiconScreen(vm: LexiconViewModel = viewModel(), reader: ReaderViewModel = 
                                 wordFilter = WordFilter.HARD
                                 tab = Tab.WORDS
                             },
-                            onImport = { tab = Tab.IMPORT }
+                            onImport = { tab = Tab.IMPORT },
+                            onHanziStudy = if (selectedLanguage == com.hanreader.app.lang.Languages.CHINESE.tag) {
+                                { hanziStudy = true }
+                            } else null,
                         )
                         Tab.WORDS -> DictionaryScreen(
                             cards = visibleCards,

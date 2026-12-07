@@ -1,0 +1,16 @@
+CHISE IDS — supplemental Ideographic Description Sequences
+
+Source: https://github.com/chise/ids
+Revision: 705448fa48702f98de8a23bd69349028270c9814
+Input files: IDS-UCS-Basic.txt, IDS-UCS-Ext-A.txt
+License: GNU General Public License, version 2 or later (CHISE-GPL-2.txt)
+
+assets/hanzi/chise-components.tsv is a separate subset of CHISE, used only
+where the Make Me a Hanzi graphical decomposition is absent or partial.
+It contains no stroke mappings. The original source and license statement
+are available at the pinned revision; tools/prepare_hanzi_components.py
+selects the entries and rebuilds the separate index.
+
+Some data in the IDS-UCS files were derived and expanded from the CDP database
+by C.C. Hsieh and his team at Academia Sinica, Taiwan. Development was
+supported by the Exploratory Software Project of IPA, Japan.

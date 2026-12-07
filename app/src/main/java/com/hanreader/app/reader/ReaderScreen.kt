@@ -2252,7 +2252,14 @@ internal fun WordSheet(
                 com.hanreader.app.writing.WritingChar(char.toString(), pronunciation, zh.charGloss(dictionaryChar, pronunciation))
             }
         }
-        com.hanreader.app.writing.WritingSheet(shownWord, writingChars) { writing = false }
+        val writingExample = remember(shownWord, selection, translation) {
+            com.hanreader.app.WordCard(
+                language = com.hanreader.app.lang.Languages.CHINESE.tag, word = shownWord,
+                reading = writingChars.mapNotNull { it.pinyin }.joinToString(" "), translation = translation,
+                example = ChapterBuilder.sentence(block.shown, first.start, titleEnd), exampleTranslation = "",
+            )
+        }
+        com.hanreader.app.writing.WritingSheet(shownWord, writingChars, example = writingExample) { writing = false }
     }
 
     ModalBottomSheet(onDismissRequest = onDismiss) {

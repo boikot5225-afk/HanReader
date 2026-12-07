@@ -20,7 +20,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.json.JSONObject
 import org.junit.Rule
@@ -198,6 +200,46 @@ class WritingPadUiTest {
         }
         compose.onNodeWithText("Обвести ещё раз").assertExists().performClick()
         compose.onNodeWithContentDescription("Черт: 0 из 7").assertExists()
+    }
+
+    @Test fun freeWritingKeepsTheOriginalStrokesAndStoresThemSeparately() {
+        val ink = FreeInk()
+        compose.setContent { FreeHanziPad(ink, Modifier.size(240.dp), enabled = true) }
+        val pad = compose.onNodeWithContentDescription("Поле для самостоятельного письма")
+        pad.performTouchInput {
+            down(Offset(width * .2f, height * .35f))
+            moveTo(Offset(width * .5f, height * .45f))
+            moveTo(Offset(width * .8f, height * .30f))
+            up()
+        }
+        pad.performTouchInput {
+            swipe(Offset(width * .7f, height * .2f), Offset(width * .7f, height * .75f))
+        }
+        val actual = compose.runOnIdle {
+            assertEquals(2, ink.strokes.size)
+            assertTrue(ink.strokes[0].any { it.y in .44f..0.46f })
+            assertTrue(ink.strokes[1].all { it.x in .69f..0.71f })
+            ink.strokes.toList()
+        }
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val store = HanziProgressStore(context)
+        val profile = HanziProfile(goal = HanziGoal.Write).record(HanziSkill.Memory, HandwritingIssue.Missing, "青", null, 1234)
+        store.save("请", profile)
+        store.rememberInk("请", actual)
+        assertEquals(profile, HanziProgressStore(context).all()["请"])
+        assertEquals(actual, HanziProgressStore(context).ink("请"))
+        assertNull(store.all()["清"])
+    }
+
+    @Test fun wholeSignComparisonDistinguishesTheTwoHorizontalsOfWeiAndMo() {
+        ZipFile(File("src/main/assets/hanzi/hanzi-strokes.zip")).use { archive ->
+            val wei = archive.mediansFor('未')
+            val mo = archive.mediansFor('末')
+            val trial = WholeHanziMatcher.check(mo, wei)
+            val alternative = HanziCharacterData("末", mo.map { Path() }, mo)
+            assertEquals("末", WholeHanziMatcher.closerAlternative(mo, trial, listOf(alternative)))
+            assertNull(WholeHanziMatcher.closerAlternative(wei, WholeHanziMatcher.check(wei, wei), listOf(alternative)))
+        }
     }
 
     private fun checkRecall(revealHint: Boolean) {

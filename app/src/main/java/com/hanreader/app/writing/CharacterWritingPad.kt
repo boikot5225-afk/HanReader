@@ -475,14 +475,25 @@ private const val INK_WIDTH = 0.038f
 internal fun Modifier.captureWritingStrokes(
     state: WritingPadState,
     showGuide: Boolean = false,
-): Modifier = pointerInput(state, showGuide) {
+): Modifier = capturePenStrokes(state, showGuide, { state.canDraw }, state::begin, state::append,
+    { state.finish(showGuide) }, state::cancel)
+
+internal fun Modifier.capturePenStrokes(
+    owner: Any,
+    mode: Any?,
+    canDraw: () -> Boolean,
+    begin: (StrokePoint, Long) -> Unit,
+    append: (StrokePoint, Long) -> Unit,
+    finish: () -> Unit,
+    cancel: () -> Unit,
+): Modifier = pointerInput(owner, mode) {
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = true, pass = PointerEventPass.Initial)
-        if (!state.canDraw || size.width == 0 || size.height == 0) return@awaitEachGesture
+        if (!canDraw() || size.width == 0 || size.height == 0) return@awaitEachGesture
         val width = size.width.toFloat()
         val height = size.height.toFloat()
         down.consume()
-        state.begin(down.position.normalized(width, height), down.uptimeMillis)
+        begin(down.position.normalized(width, height), down.uptimeMillis)
         try {
             while (true) {
                 val event = awaitPointerEvent(PointerEventPass.Initial)
@@ -490,16 +501,16 @@ internal fun Modifier.captureWritingStrokes(
                 if (stroke.isConsumed) break
                 // A palm or another finger resting on the screen does not break the stroke.
                 event.changes.forEach { if (it.id != down.id) it.consume() }
-                stroke.historical.forEach { state.append(it.position.normalized(width, height), it.uptimeMillis) }
-                state.append(stroke.position.normalized(width, height), stroke.uptimeMillis)
+                stroke.historical.forEach { append(it.position.normalized(width, height), it.uptimeMillis) }
+                append(stroke.position.normalized(width, height), stroke.uptimeMillis)
                 stroke.consume()
                 if (!stroke.pressed) {
-                    state.finish(showGuide)
+                    finish()
                     break
                 }
             }
         } finally {
-            state.cancel()
+            cancel()
         }
     }
 }

@@ -64,13 +64,18 @@ internal val CREDITS = listOf(
     Credit("Частоты слов HSK", "Complete HSK Vocabulary", "MIT", "HSK_FREQUENCY_NOTICE.txt", "zh"),
     Credit("Упрощённые и традиционные иероглифы", "OpenCC", "Apache 2.0", "OPENCC_NOTICE.txt", "zh"),
     Credit("Порядок черт иероглифов", "Make Me a Hanzi", "Arphic Public License", "MAKEMEAHANZI_NOTICE.txt", "zh"),
+    Credit("Графические компоненты иероглифов", "Make Me a Hanzi", "LGPL 3.0 или новее", "HANZI_COMPONENTS_NOTICE.txt", "zh"),
+    Credit("Дополнительные разложения иероглифов", "CHISE IDS", "GPL 2.0 или новее", "CHISE_IDS_NOTICE.txt", "zh"),
     Credit("Шрифты", "Literata, Lora, Noto, LXGW WenKai, Zhuque Fangsong, Inter и др.", "SIL OFL 1.1", "FONTS_NOTICE.txt"),
     Credit("Библиотеки", "Kotlin, AndroidX, jsoup", "Apache 2.0, MIT", "LIBRARIES_NOTICE.txt"),
 )
 
 internal val LICENSE_TEXTS = listOf(
     "Apache License 2.0" to "APACHE-2.0.txt",
-    "SIL Open Font License 1.1" to "OFL.txt"
+    "SIL Open Font License 1.1" to "OFL.txt",
+    "GNU LGPL 3.0" to "MAKEMEAHANZI-LGPL-3.txt",
+    "GNU GPL 3.0" to "MAKEMEAHANZI-GPL-3.txt",
+    "GNU GPL 2.0" to "CHISE-GPL-2.txt"
 )
 
 /** Settings entry: the version (opens «О приложении») and the developer's contacts. */

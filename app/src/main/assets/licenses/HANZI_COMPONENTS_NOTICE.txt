@@ -1,0 +1,15 @@
+Make Me a Hanzi — graphical components
+
+Source: https://github.com/skishore/makemeahanzi
+Revision: 618dbab8a8ddefb958763c8b4afbaa741a4460de
+Source data: dictionary.txt, derived from Unihan and CJKlib
+License: GNU Lesser General Public License, version 3 or later
+
+assets/hanzi/components.tsv is a separate, reduced index of the source data.
+It contains the character, its IDS decomposition, its primary radical and the
+paths assigning strokes to components. To obtain and rebuild the source,
+run tools/prepare_hanzi_components.py in the HanReader repository. An
+unmodified copy of the input is available at the pinned revision above.
+The included MAKEMEAHANZI-LGPL-3.txt and MAKEMEAHANZI-GPL-3.txt contain the
+license terms. The existing graphics.txt-derived stroke archive retains its
+separate Arphic Public License.

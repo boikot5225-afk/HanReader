@@ -52,7 +52,8 @@ fun TodayScreen(
     padding: PaddingValues,
     onStart: (ReviewMode) -> Unit,
     onShowHard: () -> Unit,
-    onImport: () -> Unit
+    onImport: () -> Unit,
+    onHanziStudy: (() -> Unit)? = null,
 ) {
     val recognition = remember(cards, now, settings.dailyNewWords) {
         ReviewQueue.build(cards, ReviewMode.RECOGNITION, now, dailyLimit = settings.dailyNewWords)
@@ -86,6 +87,9 @@ fun TodayScreen(
         Column(Modifier.padding(horizontal = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Overline(date)
             Text("Сегодня", style = MaterialTheme.typography.headlineLarge)
+        }
+        if (onHanziStudy != null) {
+            OutlinedButton(onClick = onHanziStudy, modifier = Modifier.fillMaxWidth()) { Text("Китайское письмо") }
         }
 
         Surface(

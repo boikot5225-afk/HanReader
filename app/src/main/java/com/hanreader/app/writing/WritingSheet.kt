@@ -41,6 +41,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -78,12 +79,19 @@ enum class WritingMode(val label: String) { WATCH("Смотреть"), TRACE("О
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun WritingSheet(word: String, chars: List<WritingChar>, onDismiss: () -> Unit) {
+fun WritingSheet(word: String, chars: List<WritingChar>, example: com.hanreader.app.WordCard? = null, onDismiss: () -> Unit) {
     if (chars.isEmpty()) return
     var index by remember(word) { mutableIntStateOf(0) }
     var mode by remember(word) { mutableStateOf(WritingMode.WATCH) }
+    var study by remember(word) { mutableStateOf(false) }
     val current = chars[index.coerceIn(chars.indices)]
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        if (study) {
+            Surface(Modifier.fillMaxSize().safeDrawingPadding()) {
+                HanziStudyScreen(initialSign = current.char, cards = listOfNotNull(example), onClose = { study = false })
+            }
+            return@Dialog
+        }
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
             Column(
                 Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp, vertical = 8.dp),
@@ -100,6 +108,7 @@ fun WritingSheet(word: String, chars: List<WritingChar>, onDismiss: () -> Unit) 
                             maxLines = 2, overflow = TextOverflow.Ellipsis,
                         )
                     }
+                    TextButton(onClick = { study = true }) { Text("Изучить знак") }
                     IconButton(onClick = onDismiss) { Icon(LexiconIcons.Close, contentDescription = "Закрыть") }
                 }
                 if (chars.size > 1) {

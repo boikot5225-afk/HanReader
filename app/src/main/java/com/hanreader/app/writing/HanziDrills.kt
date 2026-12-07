@@ -1,0 +1,160 @@
+package com.hanreader.app.writing
+
+import com.hanreader.app.WordCard
+
+internal enum class HanziDrillType(val title: String, val skill: HanziSkill) {
+    Memory("Письмо по памяти", HanziSkill.Memory),
+    MissingPart("Восстановление компонента", HanziSkill.Structure),
+    Replace("Замена компонента", HanziSkill.Structure),
+    Add("Добавление компонента", HanziSkill.Structure),
+    Assemble("Письмо по компонентам", HanziSkill.Structure),
+    Layout("Расположение компонентов", HanziSkill.Structure),
+    Contrast("Похожие знаки", HanziSkill.Memory),
+    Copy("Отложенное копирование", HanziSkill.Memory),
+    Order("Порядок черт", HanziSkill.Memory),
+    WordAudio("Диктант слов", HanziSkill.Dictation),
+    ContextAudio("Контекстный диктант", HanziSkill.Dictation),
+    SentenceAudio("Диктант предложений", HanziSkill.Dictation),
+    WordUse("Иероглиф в слове", HanziSkill.Memory),
+}
+
+internal data class HanziDrill(
+    val type: HanziDrillType,
+    val subject: String,
+    val answer: List<String> = listOf(subject),
+    val clue: String = "",
+    val part: Int? = null,
+    val audio: String? = null,
+    val contextAudio: String? = null,
+    val contrast: HanziContrast? = null,
+)
+
+internal fun String.studySigns(): List<String> = codePoints().toArray().asSequence()
+    .filter { Character.UnicodeScript.of(it) == Character.UnicodeScript.HAN }
+    .map { String(Character.toChars(it)) }.toList()
+
+internal class HanziDrills(private val data: HanziComponents, private val familiar: Set<String>) {
+    fun components(sign: String): List<HanziDrill> {
+        val entry = data[sign] ?: return emptyList()
+        val parts = entry.parts.map { it.ids }
+        if (parts.size < 2 || entry.parts.any { !it.isKnown }) return emptyList()
+        val missing = parts.indices.mapNotNull { i ->
+            val part = parts[i]
+            if (data[part] == null) null else HanziDrill(HanziDrillType.MissingPart, sign, listOf(part),
+                parts.mapIndexed { pos, value -> if (i == pos) "□" else value }.joinToString(" + "), part = i)
+        }
+        val replacements = parts.indices.mapNotNull { i ->
+            val other = parts.indices.first { it != i }
+            val peer = data.graphicFamily(parts[other], familiar).firstOrNull { candidate ->
+                candidate.sign != sign && candidate.structure == entry.structure && candidate.parts.size == parts.size &&
+                    candidate.parts[i].isKnown && candidate.parts[i].ids != parts[i] &&
+                    parts.indices.all { j -> i == j || candidate.parts[j].ids == parts[j] }
+            } ?: return@mapNotNull null
+            HanziDrill(HanziDrillType.Replace, sign, clue = "${peer.sign}   ${peer.parts[i].ids} → ${parts[i]}", part = i)
+        }
+        val layout = parts.indices.filter { entry.strokesFor(it).isNotEmpty() }.map { i ->
+            HanziDrill(HanziDrillType.Layout, sign, clue = "Впиши ${parts[i]} на его место", part = i)
+        }
+        return missing + replacements + if (parts.size == 2) listOf(
+            HanziDrill(HanziDrillType.Add, sign, clue = "Добавь ${parts[0]} к ${parts[1]} · ${entry.structure?.label.orEmpty()}"),
+        ) + layout else layout
+    }
+
+    fun assemble(sign: String): HanziDrill? = data[sign]?.takeIf { it.parts.isNotEmpty() && it.parts.all(HanziPart::isKnown) }
+        ?.let { HanziDrill(HanziDrillType.Assemble, sign, clue = it.parts.joinToString(" + ") { part -> part.ids } +
+            " · " + it.structure?.label.orEmpty()) }
+
+    fun positions(sign: String): List<HanziDrill> {
+        val entry = data[sign] ?: return emptyList()
+        for ((i, part) in entry.parts.withIndex()) {
+            if (!part.isKnown || entry.strokesFor(i).isEmpty()) continue
+            val group = positionalForms.entries.firstOrNull { (base, forms) -> part.ids == base || part.ids in forms }
+            val forms = if (group == null) listOf(part.ids) else listOf(group.key) + group.value.keys
+            val different = forms.flatMap { form ->
+                data.graphicFamily(form, familiar).mapNotNull { other ->
+                    val index = other.parts.indexOfFirst { it.ids == form }
+                    val moves = other.structure != entry.structure || index != i || form != part.ids
+                    if (other.sign == sign || !moves || index < 0 || other.strokesFor(index).isEmpty()) null
+                    else HanziDrill(HanziDrillType.Layout, other.sign, clue = "Впиши $form на его место", part = index)
+                }
+            }.distinctBy { it.subject }.firstOrNull()
+            if (different != null) return listOf(
+                HanziDrill(HanziDrillType.Layout, sign, clue = "Впиши ${part.ids} на его место", part = i), different,
+            )
+        }
+        return emptyList()
+    }
+
+    fun contrast(sign: String): List<HanziDrill> = hanziContrasts.firstOrNull { sign in it.signs }?.let { group ->
+        (listOf(sign) + group.signs.filter { it != sign }.sortedByDescending { it in familiar }).map {
+            HanziDrill(HanziDrillType.Contrast, it, contrast = group)
+        }
+    }.orEmpty()
+
+    fun wordUse(sign: String, cards: List<WordCard>): List<HanziDrill> = cards.asSequence().filter {
+        it.word != sign && sign in it.word && it.translation.isNotBlank()
+    }.distinctBy { it.word }.take(8).map {
+        HanziDrill(HanziDrillType.WordUse, sign, clue = "${it.word.replaceFirst(sign, "□")} · ${it.translation}")
+    }.toList()
+
+    fun dictation(cards: List<WordCard>): List<HanziDrill> = cards.distinctBy { it.word }.flatMap { card ->
+        val signs = card.word.studySigns()
+        if (signs.size !in 1..8 || signs.any { data[it] == null }) return@flatMap emptyList()
+        val sentence = card.example.trim().split(Regex("(?<=[。！？!?])")).firstOrNull { card.word in it }.orEmpty()
+        val words = HanziDrill(HanziDrillType.WordAudio, signs.first(), signs, clue = card.translation, audio = card.word,
+            contextAudio = sentence.ifBlank { null })
+        val context = HanziDrill(HanziDrillType.ContextAudio, signs.first(), signs,
+            clue = sentence.replace(card.word, "＿＿"), audio = sentence)
+        val full = sentence.studySigns()
+        listOf(words) + listOfNotNull(context.takeIf { sentence.isNotBlank() },
+            HanziDrill(HanziDrillType.SentenceAudio, signs.first(), full, audio = sentence).takeIf {
+                full.size in 3..16 && sentence.none { char -> char in '0'..'9' || char in 'a'..'z' || char in 'A'..'Z' } &&
+                    full.all { data[it] != null }
+            })
+    }
+
+    fun corrections(sign: String, mistake: HanziMistake, cards: List<WordCard>, allowed: Set<String>): List<HanziDrill> {
+        if (mistake.skill == HanziSkill.Dictation) return dictation(cards)
+            .filter { sign in it.answer && it.answer.all(allowed::contains) }.take(1)
+        val parts = if (mistake.issue in setOf(HandwritingIssue.Missing, HandwritingIssue.Layout)) components(sign) else emptyList()
+        return when (mistake.issue) {
+            HandwritingIssue.Missing -> listOfNotNull(parts.firstOrNull {
+                it.type == HanziDrillType.MissingPart && data[sign]?.parts?.getOrNull(it.part ?: -1)?.ids == mistake.component
+            } ?: parts.firstOrNull { it.type == HanziDrillType.MissingPart } ?: HanziDrill(HanziDrillType.Copy, sign))
+            HandwritingIssue.Layout -> listOfNotNull(parts.firstOrNull { it.type == HanziDrillType.Layout } ?: assemble(sign))
+            HandwritingIssue.Confusion -> {
+                val group = contrast(sign)
+                val other = mistake.confusedWith?.takeIf { it in allowed }
+                (group.ifEmpty { listOf(HanziDrill(HanziDrillType.Contrast, sign)) } +
+                    listOfNotNull(other?.let { HanziDrill(HanziDrillType.Contrast, it) }))
+                    .filter { it.subject in allowed }.distinctBy { it.subject }
+            }
+            HandwritingIssue.Order -> listOf(HanziDrill(HanziDrillType.Order, sign))
+            else -> listOf(HanziDrill(HanziDrillType.Copy, sign))
+        }
+    }
+
+    fun daily(profiles: Map<String, HanziProfile>, cards: List<WordCard>, now: Long): List<HanziDrill> {
+        val targets = profiles.filter { (sign, profile) -> profile.goal == HanziGoal.Write && data[sign] != null }
+        val byDue = targets.entries.sortedBy { it.value.skill(HanziSkill.Memory).due }
+        val overdue = byDue.filter { it.value.skill(HanziSkill.Memory).let { p -> p.attempts > 0 && p.due <= now } }
+        val fresh = byDue.filter { it.value.skill(HanziSkill.Memory).attempts == 0 }.take(3)
+        val result = mutableListOf<HanziDrill>()
+        for ((sign, profile) in (overdue.take(10) + fresh)) {
+            profile.correction?.takeUnless { it.skill == HanziSkill.Dictation }?.let {
+                result += corrections(sign, it, cards, targets.keys)
+            }
+            val type = if (profile.skill(HanziSkill.Memory).attempts == 0) HanziDrillType.Copy else HanziDrillType.Memory
+            result += HanziDrill(type, sign)
+        }
+        result += targets.entries.filter { it.value.skill(HanziSkill.Structure).due <= now }.take(4)
+            .mapNotNull { (sign, _) -> assemble(sign) }
+        result += overdue.take(2).flatMap { wordUse(it.key, cards).take(1) }
+        val audio = dictation(cards.filter { card -> card.word.studySigns().any { it in targets } })
+        result += audio.filter { task ->
+            task.answer.all { it in targets } && task.answer.any { targets.getValue(it).skill(HanziSkill.Dictation).due <= now }
+        }.sortedByDescending { task -> task.answer.any { targets[it]?.correction?.skill == HanziSkill.Dictation } }
+            .groupBy { it.type }.values.flatMap { it.take(2) }.take(5)
+        return result.distinct().take(24)
+    }
+}
