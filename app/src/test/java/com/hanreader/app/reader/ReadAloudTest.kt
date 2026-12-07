@@ -226,14 +226,15 @@ class ReadAloudTest {
         val callback = tts.utteranceProgressListener
         callback.onError(recording, TextToSpeech.ERROR_SYNTHESIS)
         looper.idle()
-        assertEquals(sentence.text, tts.lastSpokenText)
+        val live = initializeLatestEngine()
+        assertEquals(sentence.text, live.lastSpokenText)
         assertNull(reader.word)
 
         val direct = reader.utteranceId
         callback.onStart(recording)
         looper.idle()
         assertNull(reader.word)
-        callback.onStart(direct)
+        live.utteranceProgressListener.onStart(direct)
         looper.idle()
         assertTrue(reader.estimatedTracking)
         val first = reader.word!!.first
@@ -241,7 +242,7 @@ class ReadAloudTest {
         assertTrue(reader.word!!.first > first)
 
         // Engines can send a real range even without reporting a synthesis sample rate.
-        callback.onRangeStart(direct, 2, 4, 0)
+        live.utteranceProgressListener.onRangeStart(direct, 2, 4, 0)
         looper.idle()
         assertFalse(reader.estimatedTracking)
         assertEquals((sentence.start + 2) until (sentence.start + 4), reader.word)
@@ -260,6 +261,49 @@ class ReadAloudTest {
 
     @Test
     @Config(shadows = [ManualTtsShadow::class])
+    fun stalledChinesePrefetchReconnectsAndReadsTheNextParagraph() {
+        val first = "很快一个多月过去，国庆后的第一天，侯贵平来到六年级上课，看到最后排空了一个位子，那里原本坐着一个叫葛丽的胖女孩，便随口问：“葛丽没来吗？”"
+        val second = "班长王雪梅小声地回答：“她生病请假了。”"
+        val third = "侯贵平不以为意。"
+        val excerpt = ChapterBuilder.build(TxtBook("$first\n$second\n$third".toByteArray(), "x"), 0, engine)
+        val (reader, recording) = newManualReader(trackAudio = true)
+        val looper = shadowOf(Looper.getMainLooper())
+        try {
+            assertEquals(listOf(first, second, third), Sentences.of(excerpt, Languages.CHINESE).map { it.text })
+            reader.startSentence(excerpt, 0, 0)
+            ShadowMediaPlayer.addMediaInfo(DataSource.toDataSource(recording.lastSynthesizeToFile.absolutePath),
+                ShadowMediaPlayer.MediaInfo(500, 0))
+            finishCurrent(reader, recording)
+            looper.idleFor(Duration.ofMillis(600))
+            assertEquals(second, reader.current?.text)
+            val stuckRecording = reader.utteranceId
+            assertTrue(stuckRecording.startsWith("rec-"))
+
+            // The engine accepts the recording but never completes it. The same client cannot play it.
+            looper.idleFor(Duration.ofSeconds(16))
+            val live = shadowOf(ShadowTextToSpeech.getLastTextToSpeechInstance())
+            assertTrue(live !== recording)
+            assertTrue(recording.spokenTextList.isEmpty())
+            assertTrue(reader.playing)
+            val breakAt = second.indexOf('她') + 1
+            reader.nextSpeechPageStart = { breakAt.takeIf { end -> it.text == second && end > it.start } }
+            live.onInitListener.onInit(TextToSpeech.SUCCESS)
+            looper.idle()
+            assertEquals(second.take(breakAt), live.lastSpokenText)
+
+            recording.utteranceProgressListener.onDone(stuckRecording)
+            looper.idle()
+            finishCurrent(reader, live)
+            assertEquals(second.drop(breakAt), live.lastSpokenText)
+            finishCurrent(reader, live)
+            assertEquals(listOf(second.take(breakAt), second.drop(breakAt), third), live.spokenTextList)
+        } finally {
+            reader.close()
+        }
+    }
+
+    @Test
+    @Config(shadows = [ManualTtsShadow::class])
     fun missingInitializationPausesAndALateCallbackDoesNotRestartPlayback() {
         ShadowTextToSpeech.addLanguageAvailability(Locale.SIMPLIFIED_CHINESE)
         val reader = ReadAloud(app, trackAudio = false)
@@ -272,8 +316,7 @@ class ReadAloudTest {
         assertFalse(reader.playing)
         assertTrue(reader.message.contains("не отвечает"))
 
-        tts.onInitListener.onInit(TextToSpeech.SUCCESS)
-        looper.idle()
+        initializeLatestEngine()
         assertTrue(tts.spokenTextList.isEmpty())
         reader.resume()
         assertEquals(sentence.text, tts.lastSpokenText)
@@ -289,21 +332,22 @@ class ReadAloudTest {
         reader.start(chapter, sentence.block, sentence.start)
         val stale = reader.utteranceId
         looper.idleFor(Duration.ofSeconds(13))
-        val shortened = tts.lastSpokenText
+        val retry = initializeLatestEngine()
+        val shortened = retry.lastSpokenText
         assertTrue(shortened.length < sentence.text.length)
         assertTrue(sentence.text.startsWith(shortened))
-        assertEquals(listOf(sentence.text, shortened), tts.spokenTextList)
+        assertEquals(listOf(sentence.text), tts.spokenTextList)
         tts.utteranceProgressListener.onDone(stale)
         looper.idleFor(Duration.ofSeconds(13))
         assertEquals(1, reader.position)
-        assertEquals(2, tts.spokenTextList.size)
+        assertEquals(listOf(shortened), retry.spokenTextList)
         assertFalse(reader.playing)
         assertTrue(reader.message.contains("не отвечает"))
 
         reader.resume()
         val reopened = shadowOf(ShadowTextToSpeech.getLastTextToSpeechInstance())
-        assertTrue(reopened !== tts)
-        tts.onInitListener.onInit(TextToSpeech.SUCCESS)
+        assertTrue(reopened !== retry)
+        retry.onInitListener.onInit(TextToSpeech.SUCCESS)
         looper.idle()
         assertTrue(reopened.spokenTextList.isEmpty())
         reopened.onInitListener.onInit(TextToSpeech.SUCCESS)
@@ -330,20 +374,21 @@ class ReadAloudTest {
         looper.idle()
         assertEquals(sentence.start + 2, reader.confirmedOffset)
         looper.idleFor(Duration.ofSeconds(22))
+        val retry = initializeLatestEngine()
         val remaining = sentence.text.drop(2)
-        val shortened = tts.lastSpokenText
+        val shortened = retry.lastSpokenText
         assertTrue(shortened.length < remaining.length && remaining.startsWith(shortened))
 
-        repeat(remaining.length) { if (reader.position == 1) finishCurrent(reader, tts) }
+        repeat(remaining.length) { if (reader.position == 1) finishCurrent(reader, retry) }
         assertEquals(remaining.filter(Char::isLetterOrDigit),
-            tts.spokenTextList.drop(1).dropLast(1).joinToString("").filter(Char::isLetterOrDigit))
-        assertEquals(list[2].text, tts.lastSpokenText)
+            retry.spokenTextList.dropLast(1).joinToString("").filter(Char::isLetterOrDigit))
+        assertEquals(list[2].text, retry.lastSpokenText)
         reader.close()
     }
 
     @Test
     @Config(shadows = [ManualTtsShadow::class])
-    fun unexpectedStopPausesButOldStopCannotInterruptNewSpeech() {
+    fun unexpectedStopRetriesButOldStopCannotInterruptNewSpeech() {
         val (reader, tts) = newManualReader()
         val looper = shadowOf(Looper.getMainLooper())
         val sentence = Sentences.of(chapter)[1]
@@ -352,14 +397,11 @@ class ReadAloudTest {
         val old = reader.utteranceId
         callback.onStop(old, true)
         looper.idle()
-        assertFalse(reader.playing)
-        assertTrue(reader.message.contains("прервана"))
-
-        reader.resume()
+        val retry = initializeLatestEngine()
         callback.onStop(old, true)
         looper.idle()
         assertTrue(reader.playing)
-        assertEquals(sentence.text, tts.lastSpokenText)
+        assertTrue(sentence.text.startsWith(retry.lastSpokenText))
         reader.close()
     }
 
@@ -373,11 +415,12 @@ class ReadAloudTest {
         reader.start(chapter, sentence.block, sentence.start)
         tts.utteranceProgressListener.onError(reader.utteranceId, TextToSpeech.ERROR_SYNTHESIS)
         looper.idle()
-        assertTrue(tts.lastSpokenText.length < sentence.text.length)
-        repeat(sentence.text.length) { if (reader.position == 1) finishCurrent(reader, tts) }
-        assertEquals(list[2].text, tts.lastSpokenText)
+        val retry = initializeLatestEngine()
+        assertTrue(retry.lastSpokenText.length < sentence.text.length)
+        repeat(sentence.text.length) { if (reader.position == 1) finishCurrent(reader, retry) }
+        assertEquals(list[2].text, retry.lastSpokenText)
         assertEquals(sentence.text.filter(Char::isLetterOrDigit),
-            tts.spokenTextList.drop(1).dropLast(1).joinToString("").filter(Char::isLetterOrDigit))
+            retry.spokenTextList.dropLast(1).joinToString("").filter(Char::isLetterOrDigit))
         reader.close()
     }
 
@@ -416,7 +459,7 @@ class ReadAloudTest {
             assertEquals(sentence, reader.audible)
             player.doStop()
             looper.idleFor(Duration.ofSeconds(6))
-            assertEquals(listOf(sentence.text), tts.spokenTextList)
+            assertEquals(listOf(sentence.text), initializeLatestEngine().spokenTextList)
             assertEquals(1, reader.position)
         } finally {
             reader.close()
@@ -695,9 +738,10 @@ class ReadAloudTest {
             // Another engine failure: onDone without beginning playback.
             tts.utteranceProgressListener.onDone(reader.utteranceId)
             looper.idle()
-            assertEquals(List(2) { sentence.text }, tts.spokenTextList)
+            val retry = initializeLatestEngine()
+            assertEquals(listOf(sentence.text), retry.spokenTextList)
             assertEquals(1, reader.position)
-            finishCurrent(reader, tts)
+            finishCurrent(reader, retry)
             assertEquals(2, reader.position)
             reader.close()
         }
@@ -824,10 +868,14 @@ class ReadAloudTest {
     private fun newManualReader(language: LanguageInfo = Languages.CHINESE, trackAudio: Boolean = false): Pair<ReadAloud, ShadowTextToSpeech> {
         ShadowTextToSpeech.addLanguageAvailability(language.locale)
         val reader = ReadAloud(app, trackAudio = trackAudio, language = language)
+        return reader to initializeLatestEngine()
+    }
+
+    private fun initializeLatestEngine(): ShadowTextToSpeech {
         val tts = shadowOf(ShadowTextToSpeech.getLastTextToSpeechInstance())
         tts.onInitListener.onInit(TextToSpeech.SUCCESS)
         shadowOf(Looper.getMainLooper()).idle()
-        return reader to tts
+        return tts
     }
 
     private fun finishCurrent(reader: ReadAloud, tts: ShadowTextToSpeech) {

@@ -117,16 +117,17 @@ class ReadAloud internal constructor(
     private var audioTimeline: SpeechTimeline? = null
     private var chapterBlocks: List<ReaderBlock> = emptyList()
     private var canTrackAudio = trackAudio
+    private var recordingFailed = false
     private val media = ReadAloudMedia(context, this)
 
     /** Recorded sentences: the one playing and the next ones, by utterance id. */
     private class Clip(val index: Int, val speech: Spoken, val id: String, val file: File, val rate: Float,
                        val words: List<IntRange>) {
+        val requestedAt = SystemClock.uptimeMillis()
         var sampleRate = 0
         val markers = ArrayList<SpeechMarker>()
         var usableMarkers = true
         var ready = false
-        var failed = false
     }
     private val clips = LinkedHashMap<String, Clip>()
     private var clipSerial = 0
@@ -234,7 +235,7 @@ class ReadAloud internal constructor(
                 }
                 reconnectOnResume = false
                 tts?.setOnUtteranceProgressListener(listener)
-                if (pendingSpeak) { pendingSpeak = false; speakCurrent() }
+                if (pendingSpeak) speakCurrent(retrying = retriedDirectSpeech)
             }
         }
     }
@@ -248,7 +249,7 @@ class ReadAloud internal constructor(
     private fun begin(chapter: ChapterContent, block: Int, char: Int, fromWord: Boolean) {
         clearPractice()
         if (chapterBlocks !== chapter.blocks) discardClips()
-        canTrackAudio = trackAudio
+        canTrackAudio = trackAudio && !recordingFailed
         chapterBlocks = chapter.blocks
         sentences = Sentences.of(chapter, language)
         total = sentences.size
@@ -505,7 +506,16 @@ class ReadAloud internal constructor(
 
     private fun publish() = media.update()
 
+    private fun reconnectEngine() {
+        ready = false
+        reconnectOnResume = false
+        tts?.shutdown()
+        tts = openEngine()
+    }
+
     private fun speakCurrent(retrying: Boolean = false) {
+        generation++
+        pendingSpeak = false
         releasePlayer()
         resetMarkerTiming()
         retriedDirectSpeech = retrying
@@ -528,12 +538,7 @@ class ReadAloud internal constructor(
         }
         current = s
         publish()
-        if (reconnectOnResume) {
-            reconnectOnResume = false
-            ready = false
-            tts?.shutdown()
-            tts = openEngine()
-        }
+        if (reconnectOnResume) reconnectEngine()
         val engine = tts ?: return
         if (!ready) {
             pendingSpeak = true
@@ -545,7 +550,7 @@ class ReadAloud internal constructor(
         if (!setVoice(engine)) return
         val maxInput = TextToSpeech.getMaxSpeechInputLength()
         if (canTrackAudio && sentences[index].text.length <= maxInput) {
-            val clip = clips.values.firstOrNull { it.index == index && it.speech == s && !it.failed }
+            val clip = clips.values.firstOrNull { it.index == index && it.speech == s }
                 ?: run {
                     // Jumped elsewhere: recordings still queued for other sentences only delay this one.
                     if (clips.values.any { !it.ready }) { dropUnfinishedClips(); engine.stop() }
@@ -556,7 +561,7 @@ class ReadAloud internal constructor(
                 if (clip.ready) playClip(clip)
                 else main.postAtTime({
                     if (playing && currentClip === clip && audioPlayer == null) trackedAudioFailed(clip.id)
-                }, audioCallbacks, SystemClock.uptimeMillis() + RECORDING_TIMEOUT_MS)
+                }, audioCallbacks, clip.requestedAt + RECORDING_TIMEOUT_MS)
                 return
             }
             canTrackAudio = false
@@ -581,11 +586,9 @@ class ReadAloud internal constructor(
             return
         }
         directWords = speechWords(part, tokensFor(part))
-        generation++
         val id = utteranceId
         if (engine.speak(part.text, TextToSpeech.QUEUE_FLUSH, null, id) == TextToSpeech.ERROR) {
-            if (language == Languages.CHINESE) retryUnresponsiveSpeech(id)
-            else { message = "Ошибка озвучки"; pause() }
+            retryUnresponsiveSpeech(id)
         } else {
             watchSpeech(SPEECH_START_TIMEOUT_MS) { retryUnresponsiveSpeech(id) }
         }
@@ -607,12 +610,12 @@ class ReadAloud internal constructor(
             val remaining = current?.let { it.end - (offset ?: it.start) } ?: 0
             recoveryChunkLimit = (remaining / 2).coerceIn(4, 18)
         }
-        tts?.stop()
+        reconnectEngine()
         speakCurrent(retrying = true)
     }
 
     private fun pauseUnresponsiveSpeech() {
-        reconnectOnResume = language == Languages.CHINESE
+        reconnectOnResume = true
         message = "Озвучка не отвечает. ▶ — повторить, ⏭ — следующее предложение."
         pause()
     }
@@ -655,7 +658,7 @@ class ReadAloud internal constructor(
         for (clip in clips.values.toList()) {
             if (clip.index !in keep && clip !== currentClip && clip.ready) forget(clip)
         }
-        if (clips.values.any { !it.ready && !it.failed }) return
+        if (clips.values.any { !it.ready }) return
         for (i in (index + 1)..(index + PREFETCH)) {
             val s = sentences.getOrNull(i) ?: return
             if (clips.values.none { it.index == i && it.speech == s }) {
@@ -692,13 +695,15 @@ class ReadAloud internal constructor(
         audioTimeline = null
     }
 
-    private fun trackedAudioFailed(id: String?) {
-        clips[id]?.failed = true
+    private fun trackedAudioFailed(id: String?, keepDirect: Boolean = true) {
         if (!playing || !isCurrent(id)) return
+        val waitingForRecording = clips.values.any { !it.ready }
+        if (keepDirect) recordingFailed = true
         canTrackAudio = false
         releasePlayer()
         discardClips()
-        tts?.stop()
+        // A synthesizeToFile request can leave the client's queue stuck. Use a new client for live speech.
+        if (waitingForRecording) reconnectEngine()
         if (audible != null) offset = restartOffset()
         speakCurrent()
     }
@@ -738,7 +743,7 @@ class ReadAloud internal constructor(
                         pauses = (analysis as? WavAnalysis.Sound)?.pauses, estimateWords = estimatesSpeechWords)
                     if (!estimatesSpeechWords && timeline.estimated && nextSpeechPageStart?.invoke(speech) != null) {
                         // Without word timings, use the page-sized direct requests to follow long sentences.
-                        trackedAudioFailed(clip.id)
+                        trackedAudioFailed(clip.id, keepDirect = false)
                         return@setOnPreparedListener
                     }
                     estimatedTracking = timeline.estimated
@@ -749,6 +754,7 @@ class ReadAloud internal constructor(
                 } catch (_: IllegalStateException) {
                     trackedAudioFailed(clip.id)
                 }
+                prefetch()
             }
             player.setOnCompletionListener {
                 if (playing && currentClip === clip && it === audioPlayer) {
@@ -764,7 +770,6 @@ class ReadAloud internal constructor(
         } catch (_: Exception) {
             trackedAudioFailed(clip.id)
         }
-        prefetch()
     }
 
     private fun followPlayer(
@@ -892,12 +897,11 @@ class ReadAloud internal constructor(
             main.post {
                 val clip = clips[utteranceId]
                 if (clip != null) {
-                    if (clip === currentClip) trackedAudioFailed(utteranceId) else forget(clip.also { it.failed = true })
+                    if (clip === currentClip) trackedAudioFailed(utteranceId) else forget(clip)
                     return@post
                 }
                 if (!playing || !isCurrent(utteranceId)) return@post
-                if (language == Languages.CHINESE) retryUnresponsiveSpeech(utteranceId)
-                else { message = "Ошибка озвучки"; pause() }
+                retryUnresponsiveSpeech(utteranceId)
             }
         }
 
@@ -910,9 +914,7 @@ class ReadAloud internal constructor(
                     }
                     return@post
                 }
-                if (!playing || !isCurrent(utteranceId)) return@post
-                message = "Озвучка прервана. Нажми ▶, чтобы продолжить."
-                pause()
+                retryUnresponsiveSpeech(utteranceId)
             }
         }
 
