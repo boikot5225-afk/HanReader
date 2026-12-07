@@ -155,9 +155,10 @@ internal fun HanziStudyScreen(
                                 if (corrections.size >= 2) break
                             }
                         }
-                        if (checked && task.type == HanziDrillType.Copy && next.size >= 3) {
+                        // A copied sign comes back from memory a few tasks later; only that attempt counts.
+                        if (checked && task.type == HanziDrillType.Copy) {
                             val memory = HanziDrill(HanziDrillType.Memory, task.subject)
-                            if (memory !in next) next.add(3, memory)
+                            if (memory !in next) next.add(minOf(3, next.size), memory)
                         }
                         if (checked) completed++
                         queue = if (task.card != null && wordRemembered != null) {
