@@ -30,7 +30,13 @@ internal data class HanziDrill(
     val contrast: HanziContrast? = null,
     val card: WordCard? = null,
     val recheck: Boolean = false,
-)
+    /** Positions of [answer] shown as text: the user only needs to recognise these signs (认写分流). */
+    val given: Set<Int> = emptySet(),
+) {
+    val required: List<Int> get() = answer.indices.filterNot { it in given }
+    /** The task draws [part] inside the sign, with the other components shown on the pad. */
+    val inPlace: Boolean get() = part != null && (type == HanziDrillType.Layout || type == HanziDrillType.MissingPart)
+}
 
 internal fun String.studySigns(): List<String> = codePoints().toArray().asSequence()
     .filter { Character.UnicodeScript.of(it) == Character.UnicodeScript.HAN }
@@ -54,14 +60,21 @@ internal fun savedSignOrder(cards: List<WordCard>, profiles: Map<String, HanziPr
 }
 
 internal class HanziDrills(private val data: HanziComponents, private val familiar: Set<String>) {
+    /**
+     * Due word cards first, with a few sign exercises between them. The exercises are capped so a
+     * review of many cards stays a review: at most [MAX_EXTRAS], half as many with a long queue.
+     */
     fun writingSession(dueWords: List<WordCard>, profiles: Map<String, HanziProfile>, cards: List<WordCard>, now: Long): List<HanziDrill> {
-        val extras = daily(profiles, cards, now).iterator()
+        val extras = daily(profiles, cards, now).take(if (dueWords.size >= 20) MAX_EXTRAS / 2 else MAX_EXTRAS).iterator()
         return buildList {
             for ((i, card) in dueWords.withIndex()) {
                 val signs = card.word.studySigns()
-                val handwriting = signs.isNotEmpty() && signs.joinToString("") == card.word.trim() && signs.all { data[it] != null }
+                val handwriting = signs.isNotEmpty() && signs.joinToString("") == card.word.trim()
+                val given = signs.indices.filter { profiles[signs[it]]?.goal == HanziGoal.Recognize }.toSet()
+                val drawable = handwriting && given.size < signs.size &&
+                    signs.indices.all { it in given || data[signs[it]] != null }
                 add(HanziDrill(HanziDrillType.SavedWord, signs.firstOrNull().orEmpty(),
-                    answer = if (handwriting) signs else emptyList(), card = card))
+                    answer = if (drawable) signs else emptyList(), card = card, given = if (drawable) given else emptySet()))
                 if (i % 2 == 1 && extras.hasNext()) add(extras.next())
             }
             while (extras.hasNext()) add(extras.next())
@@ -82,10 +95,10 @@ internal class HanziDrills(private val data: HanziComponents, private val famili
         val entry = data[sign] ?: return emptyList()
         val parts = entry.parts.map { it.ids }
         if (parts.size < 2 || entry.parts.any { !it.isKnown }) return emptyList()
+        // The missing component is drawn in its place, between the others: nothing to choose from.
         val missing = parts.indices.mapNotNull { i ->
-            val part = parts[i]
-            if (data[part] == null) null else HanziDrill(HanziDrillType.MissingPart, sign, listOf(part),
-                parts.mapIndexed { pos, value -> if (i == pos) "□" else value }.joinToString(" + "), part = i)
+            if (entry.strokesFor(i).isEmpty()) null else HanziDrill(HanziDrillType.MissingPart, sign,
+                clue = parts.mapIndexed { pos, value -> if (i == pos) "□" else value }.joinToString(" + "), part = i)
         }
         val replacements = parts.indices.mapNotNull { i ->
             val other = parts.indices.first { it != i }
@@ -96,12 +109,19 @@ internal class HanziDrills(private val data: HanziComponents, private val famili
             } ?: return@mapNotNull null
             HanziDrill(HanziDrillType.Replace, sign, clue = "${peer.sign}   ${peer.parts[i].ids} → ${parts[i]}", part = i)
         }
-        val layout = parts.indices.filter { entry.strokesFor(it).isNotEmpty() }.map { i ->
-            HanziDrill(HanziDrillType.Layout, sign, clue = "Впиши ${parts[i]} на его место", part = i)
-        }
-        return missing + replacements + if (parts.size == 2) listOf(
-            HanziDrill(HanziDrillType.Add, sign, clue = "Добавь ${parts[0]} к ${parts[1]} · ${entry.structure?.label.orEmpty()}"),
-        ) + layout else layout
+        // Adding only makes sense to a sign that exists on its own: 青 + 氵 → 清.
+        val base = if (parts.size == 2) parts.indices.filter { data[parts[it]] != null }
+            .sortedByDescending { parts[it] in familiar || entry.roles?.phonetic == parts[it] }.firstOrNull() else null
+        val add = base?.let { HanziDrill(HanziDrillType.Add, sign, clue = "${parts[it]} + ${parts[1 - it]} → ?") }
+        return missing + replacements + listOfNotNull(add)
+    }
+
+    /** Writing one component into the rest of the sign; [component] picks it by name if given. */
+    fun layout(sign: String, component: String? = null): HanziDrill? {
+        val entry = data[sign] ?: return null
+        val index = entry.parts.indices.filter { entry.parts[it].isKnown && entry.strokesFor(it).isNotEmpty() }
+            .sortedByDescending { entry.parts[it].ids == component }.firstOrNull() ?: return null
+        return HanziDrill(HanziDrillType.Layout, sign, clue = "Впиши ${entry.parts[index].ids} на его место", part = index)
     }
 
     fun assemble(sign: String): HanziDrill? = data[sign]?.takeIf { it.parts.isNotEmpty() && it.parts.all(HanziPart::isKnown) }
@@ -160,12 +180,12 @@ internal class HanziDrills(private val data: HanziComponents, private val famili
     fun corrections(sign: String, mistake: HanziMistake, cards: List<WordCard>, allowed: Set<String>): List<HanziDrill> {
         if (mistake.skill == HanziSkill.Dictation) return dictation(cards)
             .filter { sign in it.answer && it.answer.all(allowed::contains) }.take(1)
-        val parts = if (mistake.issue in setOf(HandwritingIssue.Missing, HandwritingIssue.Layout)) components(sign) else emptyList()
+        val parts = if (mistake.issue == HandwritingIssue.Missing) components(sign) else emptyList()
         return when (mistake.issue) {
             HandwritingIssue.Missing -> listOfNotNull(parts.firstOrNull {
                 it.type == HanziDrillType.MissingPart && data[sign]?.parts?.getOrNull(it.part ?: -1)?.ids == mistake.component
             } ?: parts.firstOrNull { it.type == HanziDrillType.MissingPart } ?: HanziDrill(HanziDrillType.Copy, sign))
-            HandwritingIssue.Layout -> listOfNotNull(parts.firstOrNull { it.type == HanziDrillType.Layout } ?: assemble(sign))
+            HandwritingIssue.Layout -> listOfNotNull(positions(sign).firstOrNull() ?: layout(sign, mistake.component) ?: assemble(sign))
             HandwritingIssue.Confusion -> {
                 val group = contrast(sign)
                 val other = mistake.confusedWith?.takeIf { it in allowed }
@@ -214,4 +234,6 @@ internal class HanziDrills(private val data: HanziComponents, private val famili
             .groupBy { it.type }.values.flatMap { it.take(2) }.take(5)
         return result.distinct().take(24)
     }
+
+    private companion object { const val MAX_EXTRAS = 12 }
 }

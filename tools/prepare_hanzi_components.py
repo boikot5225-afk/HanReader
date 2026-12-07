@@ -14,13 +14,52 @@ CHISE_BASE = f"https://raw.githubusercontent.com/chise/ids/{CHISE_COMMIT}/"
 CHISE_FILES = ("IDS-UCS-Basic.txt", "IDS-UCS-Ext-A.txt")
 
 
+OPERATORS = {chr(c): 3 if chr(c) in "⿲⿳" else 2 for c in range(0x2FF0, 0x2FFC)}
+
+
+def top_parts(ids):
+    """The direct children of the first IDS operator, e.g. ⿰氵胡 -> [氵, 胡]."""
+    symbols = list(ids)
+    if not symbols or symbols[0] not in OPERATORS:
+        return []
+    position = 1
+
+    def part():
+        nonlocal position
+        start = position
+        need = 1
+        while need and position < len(symbols):
+            need += OPERATORS.get(symbols[position], 0) - 1
+            position += 1
+        return "".join(symbols[start:position])
+
+    return [part() for _ in range(OPERATORS[symbols[0]])]
+
+
+def roles(entry):
+    """Semantic|phonetic only where the source's etymology says pictophonetic and both are direct parts.
+
+    The function of a component is never guessed from the graphic decomposition alone; the
+    decomposition only confirms that the etymology names the components the sign is drawn with.
+    """
+    etymology = entry.get("etymology") or {}
+    semantic, phonetic = etymology.get("semantic"), etymology.get("phonetic")
+    parts = top_parts(entry["decomposition"])
+    if etymology.get("type") != "pictophonetic" or not semantic or not phonetic or semantic == phonetic:
+        return ""
+    if semantic not in parts or phonetic not in parts:
+        return ""
+    return f"{semantic}|{phonetic}"
+
+
 def build(source, output):
     with output.open("w", encoding="utf-8", newline="\n") as result:
-        result.write("# character\tIDS\tradical\tstroke component paths\n")
+        result.write("# character\tIDS\tradical\tstroke component paths\tsemantic|phonetic (Make Me a Hanzi etymology)\n")
         for line in source:
             entry = json.loads(line)
             paths = [".".join(map(str, path)) if path is not None else "-" for path in entry["matches"]]
-            result.write("\t".join((entry["character"], entry["decomposition"], entry["radical"], ",".join(paths))) + "\n")
+            result.write("\t".join((entry["character"], entry["decomposition"], entry["radical"], ",".join(paths),
+                                     roles(entry))) + "\n")
 
 
 def main():

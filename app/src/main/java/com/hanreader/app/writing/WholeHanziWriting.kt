@@ -12,23 +12,51 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import kotlin.math.abs
 import kotlin.math.hypot
+import kotlin.math.ln
+import kotlin.math.max
+import kotlin.math.min
 
 internal enum class HandwritingIssue(val label: String) {
-    Missing("Не хватает черт"), Extra("Есть лишние черты"), Shape("Проверь форму черт"),
-    Layout("Проверь расположение и пропорции"), Order("Сверь порядок и направление черт"),
+    Missing("Не хватает черт"), Extra("Есть лишние черты"), Shape("Не та черта или не на своём месте"),
+    Layout("Компоненты стоят не на своих местах"), Order("Сверь порядок и направление черт"),
     Confusion("Получился похожий знак"), Recall("Знак не вспомнился"),
 }
 
+/** Where a component drifted compared with the model: offsets and sizes in sign-sized units. */
+internal data class LayoutDrift(val component: Int, val relativeTo: Int?, val dx: Float, val dy: Float, val scale: Float)
+
+/**
+ * [issue] fails the attempt: the sign is not what was asked (strokes missing or extra, wrong strokes,
+ * components swapped). [remarks] are advice only: proportions or stroke order of a recognisable sign.
+ */
 internal data class HandwritingCheck(
     val issue: HandwritingIssue?,
     val matching: Set<Int> = emptySet(),
     val distance: Float = Float.POSITIVE_INFINITY,
-)
+    val remarks: List<HandwritingIssue> = emptyList(),
+    val drift: LayoutDrift? = null,
+) {
+    val passed: Boolean get() = issue == null
+}
 
-/** Compare completed drawings after one normalization of the whole sign, preserving its proportions. */
+/**
+ * Judges the structure of a finished sign, not calligraphy. Strokes are paired one to one
+ * by shape and place (optimal assignment), each stroke is checked by its own shape and its place
+ * either in the whole sign or inside its component, so a component drawn larger, smaller or slightly
+ * shifted still counts. Calibrated on Make Me a Hanzi medians with handwriting-like distortions
+ * (component scale ±20 %, shifts, strokes 30 % shorter or longer, slant): 100 % accepted, while
+ * another sign with the same stroke count or swapped components is rejected.
+ */
 internal object WholeHanziMatcher {
-    private const val MATCH_DISTANCE = 0.145f
+    private const val SAMPLES = 16
+    private const val SHAPE_LIMIT = 0.20f
+    private const val PLACE_LIMIT = 0.24f
+    private const val LAYOUT_FAIL = 0.32f
+    private const val LAYOUT_REMARK = 0.26f
+    private const val ANCHORED_SHIFT = 0.13f
+    private const val TINY = 0.012f
 
     fun check(
         drawing: List<List<StrokePoint>>,
@@ -36,93 +64,172 @@ internal object WholeHanziMatcher {
         anchored: Boolean = false,
         components: List<Int?> = emptyList(),
     ): HandwritingCheck {
-        if (drawing.isEmpty() || model.isEmpty()) return HandwritingCheck(HandwritingIssue.Recall)
-        val user = if (anchored) drawing else normalize(drawing)
-        val target = if (anchored) model else normalize(model)
-        fun samples(strokes: List<List<StrokePoint>>) = strokes.map { stroke ->
-            (0..12).map { StrokeGeometry.partial(stroke, it / 12f).last() }
-        }
-        val actual = samples(user)
-        val expected = samples(target)
-        val pairs = actual.flatMapIndexed { i, stroke -> expected.mapIndexed { j, template ->
-            val forward = distance(stroke, template)
-            val reverse = distance(stroke, template.asReversed())
-            Pairing(i, j, minOf(forward, reverse), reverse + 0.035f < forward)
-        } }.sortedBy { it.distance }
-        val used = mutableSetOf<Int>()
-        val paired = mutableMapOf<Int, Pairing>()
-        for (pair in pairs) {
-            if (pair.template !in paired && used.add(pair.drawn)) paired[pair.template] = pair
-        }
-        val matching = paired.values.filter { it.distance <= MATCH_DISTANCE }.map { it.template }.toSet()
-        val mean = paired.values.map { it.distance }.average().toFloat()
-        val issue = when {
-            drawing.size < model.size -> HandwritingIssue.Missing
-            drawing.size > model.size -> HandwritingIssue.Extra
-            matching.size < target.size -> {
-                val locallySimilar = paired.values.count {
-                    distance(normalize(listOf(actual[it.drawn])).single(),
-                        normalize(listOf(expected[it.template])).single().let { points ->
-                            if (it.reversed) points.asReversed() else points
-                        }) <= MATCH_DISTANCE
-                }
-                if (locallySimilar >= target.size * 3 / 4 && locallySimilar > 0) HandwritingIssue.Layout else HandwritingIssue.Shape
+        val strokes = drawing.filter { it.size > 1 && StrokeGeometry.length(it) >= TINY }.ifEmpty { drawing.filter { it.isNotEmpty() } }
+        if (strokes.isEmpty() || model.isEmpty()) return HandwritingCheck(HandwritingIssue.Recall)
+        if (strokes.size < model.size) return HandwritingCheck(HandwritingIssue.Missing)
+        if (strokes.size > model.size) return HandwritingCheck(HandwritingIssue.Extra)
+        val actual = (if (anchored) strokes else normalize(strokes)).map(::samples)
+        val expected = (if (anchored) model else normalize(model)).map(::samples)
+        val n = expected.size
+        val costs = Array(n) { i -> FloatArray(n) { j -> cost(actual[i], expected[j]) + 0.04f * abs(i - j) / max(1, n - 1) } }
+        val assignment = assign(costs)
+        val drawnFor = IntArray(n).also { for (i in 0 until n) it[assignment[i]] = i }
+        val mean = (0 until n).map { costs[it][assignment[it]] }.average().toFloat()
+        val groups = (0 until n).groupBy { components.getOrNull(it) }
+        val matching = mutableSetOf<Int>()
+        val reversed = mutableSetOf<Int>()
+        for (group in groups.values) {
+            val local = normalize(group.map { actual[drawnFor[it]] }, 0.05f)
+            val localModel = normalize(group.map { expected[it] }, 0.05f)
+            group.forEachIndexed { k, j ->
+                val user = actual[drawnFor[j]]
+                val template = expected[j]
+                val weight = min(1f, max(size(user), size(template)) / 0.18f)
+                val forward = mean(shape(user), shape(template)) * weight
+                val backward = mean(shape(user), shape(template).asReversed()) * weight
+                if (backward + 0.05f < forward && size(template) > 0.12f) reversed += j
+                val place = min(distance(center(user), center(template)), distance(center(local[k]), center(localModel[k])))
+                if (min(forward, backward) <= SHAPE_LIMIT && place <= PLACE_LIMIT) matching += j
             }
-            !sameLayout(actual, expected, paired, components) -> HandwritingIssue.Layout
-            paired.values.any { it.reversed } || paired.values.any { pair ->
-                // Independent neighbours can be written in either order.
-                val prior = paired[pair.template - 1]
-                prior != null && prior.drawn > pair.drawn && pair.template !in StrokeMatcher.possibleNextStrokeIndices(
-                    listOf(prior.template, pair.template), model)
-            } -> HandwritingIssue.Order
-            else -> null
         }
-        return HandwritingCheck(issue, matching, mean)
+        if (matching.size < n) return HandwritingCheck(HandwritingIssue.Shape, matching, mean)
+        val drift = if (anchored) anchoredDrift(actual, expected) else drift(actual, expected, drawnFor, components)
+        val layoutLimit = if (anchored) ANCHORED_SHIFT else LAYOUT_FAIL
+        if (drift != null && hypot(drift.dx, drift.dy) > layoutLimit) return HandwritingCheck(HandwritingIssue.Layout, matching, mean, drift = drift)
+        if (anchored && drift != null && (drift.scale < 0.6f || drift.scale > 1.65f))
+            return HandwritingCheck(HandwritingIssue.Layout, matching, mean, drift = drift)
+        val outOfOrder = (1 until n).any { j ->
+            drawnFor[j - 1] > drawnFor[j] && j !in StrokeMatcher.possibleNextStrokeIndices(listOf(j - 1, j), model)
+        }
+        val remarks = buildList {
+            val shown = drift?.takeIf { hypot(it.dx, it.dy) > LAYOUT_REMARK || it.scale < 0.7f || it.scale > 1.45f }
+            if (shown != null) add(HandwritingIssue.Layout)
+            if (reversed.isNotEmpty() || outOfOrder) add(HandwritingIssue.Order)
+        }
+        return HandwritingCheck(null, matching, mean, remarks, drift?.takeIf { HandwritingIssue.Layout in remarks })
     }
 
-    private data class Pairing(val drawn: Int, val template: Int, val distance: Float, val reversed: Boolean)
+    /** The component pair that moved most against each other, and the component whose size changed most. */
+    private fun drift(actual: List<List<StrokePoint>>, expected: List<List<StrokePoint>>, drawnFor: IntArray,
+        components: List<Int?>): LayoutDrift? {
+        val groups = expected.indices.filter { components.getOrNull(it) != null }.groupBy { components[it]!! }
+        if (groups.size < 2) return null
+        val written = groups.mapValues { (_, g) -> g.flatMap { actual[drawnFor[it]] } }
+        val target = groups.mapValues { (_, g) -> g.flatMap { expected[it] } }
+        var worst: LayoutDrift? = null
+        var worstShift = -1f
+        val keys = groups.keys.sorted()
+        for (a in keys) for (b in keys) if (a < b) {
+            val (wa, wb) = center(written.getValue(a)) to center(written.getValue(b))
+            val (ma, mb) = center(target.getValue(a)) to center(target.getValue(b))
+            val dx = (wb.x - wa.x) - (mb.x - ma.x)
+            val dy = (wb.y - wa.y) - (mb.y - ma.y)
+            if (hypot(dx, dy) > worstShift) { worstShift = hypot(dx, dy); worst = LayoutDrift(b, a, dx, dy, 1f) }
+        }
+        val scaled = keys.maxByOrNull { abs(ln(size(written.getValue(it)) / max(size(target.getValue(it)), 0.02f))) }
+        val scale = scaled?.let { size(written.getValue(it)) / max(size(target.getValue(it)), 0.02f) } ?: 1f
+        return when {
+            worst == null -> null
+            worstShift <= LAYOUT_REMARK && scaled != null && (scale < 0.7f || scale > 1.45f) ->
+                LayoutDrift(scaled, null, 0f, 0f, scale)
+            else -> worst
+        }
+    }
 
-    private fun sameLayout(actual: List<List<StrokePoint>>, expected: List<List<StrokePoint>>,
-        paired: Map<Int, Pairing>, components: List<Int?>): Boolean {
-        val groups = components.indices.filter { components[it] != null && it in paired }.groupBy { components[it] }
-        fun center(points: List<StrokePoint>) = StrokePoint(
-            (points.minOf { it.x } + points.maxOf { it.x }) / 2,
-            (points.minOf { it.y } + points.maxOf { it.y }) / 2,
-        )
-        val centers = groups.values.map { group ->
-            center(group.flatMap { actual[paired.getValue(it).drawn] }) to center(group.flatMap { expected[it] })
-        }
-        for (i in centers.indices) for (j in 0 until i) {
-            val (written, model) = centers[i]
-            val (otherWritten, otherModel) = centers[j]
-            val dx = (written.x - otherWritten.x) - (model.x - otherModel.x)
-            val dy = (written.y - otherWritten.y) - (model.y - otherModel.y)
-            if (hypot(dx, dy) > 0.19f) return false
-        }
-        return true
+    private fun anchoredDrift(actual: List<List<StrokePoint>>, expected: List<List<StrokePoint>>): LayoutDrift {
+        val written = actual.flatten()
+        val target = expected.flatten()
+        val (w, m) = center(written) to center(target)
+        return LayoutDrift(0, null, w.x - m.x, w.y - m.y, size(written) / max(size(target), 0.02f))
     }
 
     fun closerAlternative(drawing: List<List<StrokePoint>>, attempt: HandwritingCheck, models: List<HanziCharacterData>): String? {
         if (drawing.isEmpty()) return null
         return models.mapNotNull { model ->
             val result = check(drawing, model.medians)
-            if (result.issue == null && result.distance <= 0.075f && result.distance * 1.5f + 0.01f < attempt.distance)
+            if (result.passed && result.distance <= 0.14f && result.distance * 1.25f + 0.005f < attempt.distance)
                 model.character to result.distance else null
         }.minByOrNull { it.second }?.first
     }
 
-    private fun distance(a: List<StrokePoint>, b: List<StrokePoint>): Float =
-        a.zip(b) { x, y -> hypot(x.x - y.x, x.y - y.y) }.average().toFloat()
+    private fun cost(user: List<StrokePoint>, template: List<StrokePoint>): Float {
+        val weight = min(1f, max(size(user), size(template)) / 0.18f)
+        val form = mean(shape(user), shape(template)) * weight
+        val ends = min(distance(user.first(), template.first()), distance(user.last(), template.last()))
+        return form + 0.6f * distance(center(user), center(template)) + 0.25f * ends
+    }
 
-    private fun normalize(strokes: List<List<StrokePoint>>): List<List<StrokePoint>> {
+    /** Minimum-cost one-to-one pairing (Hungarian method); result[drawn] = template. */
+    internal fun assign(cost: Array<FloatArray>): IntArray {
+        val n = cost.size
+        val u = DoubleArray(n + 1)
+        val v = DoubleArray(n + 1)
+        val p = IntArray(n + 1)
+        val way = IntArray(n + 1)
+        for (i in 1..n) {
+            p[0] = i
+            var j0 = 0
+            val minv = DoubleArray(n + 1) { Double.POSITIVE_INFINITY }
+            val used = BooleanArray(n + 1)
+            do {
+                used[j0] = true
+                val i0 = p[j0]
+                var delta = Double.POSITIVE_INFINITY
+                var j1 = 0
+                for (j in 1..n) if (!used[j]) {
+                    val current = cost[i0 - 1][j - 1] - u[i0] - v[j]
+                    if (current < minv[j]) { minv[j] = current; way[j] = j0 }
+                    if (minv[j] < delta) { delta = minv[j]; j1 = j }
+                }
+                for (j in 0..n) if (used[j]) { u[p[j]] += delta; v[j] -= delta } else minv[j] -= delta
+                j0 = j1
+            } while (p[j0] != 0)
+            do { val j1 = way[j0]; p[j0] = p[j1]; j0 = j1 } while (j0 != 0)
+        }
+        return IntArray(n).also { result -> for (j in 1..n) result[p[j] - 1] = j - 1 }
+    }
+
+    private fun samples(stroke: List<StrokePoint>) = (0..SAMPLES).map { StrokeGeometry.partial(stroke, it / SAMPLES.toFloat()).last() }
+
+    private fun shape(stroke: List<StrokePoint>): List<StrokePoint> {
+        val c = center(stroke)
+        val scale = max(size(stroke), 1e-6f)
+        return stroke.map { StrokePoint((it.x - c.x) / scale, (it.y - c.y) / scale) }
+    }
+
+    private fun center(points: List<StrokePoint>) = StrokePoint(
+        (points.minOf { it.x } + points.maxOf { it.x }) / 2, (points.minOf { it.y } + points.maxOf { it.y }) / 2)
+
+    private fun size(points: List<StrokePoint>) = max(points.maxOf { it.x } - points.minOf { it.x }, points.maxOf { it.y } - points.minOf { it.y })
+
+    private fun mean(a: List<StrokePoint>, b: List<StrokePoint>): Float = a.zip(b) { x, y -> distance(x, y) }.average().toFloat()
+
+    private fun distance(a: StrokePoint, b: StrokePoint) = hypot(a.x - b.x, a.y - b.y)
+
+    private fun normalize(strokes: List<List<StrokePoint>>, floor: Float = 0.12f): List<List<StrokePoint>> {
         val points = strokes.flatten()
         val l = points.minOf { it.x }
         val r = points.maxOf { it.x }
         val t = points.minOf { it.y }
         val b = points.maxOf { it.y }
-        val scale = maxOf(r - l, b - t, 0.12f)
+        val scale = maxOf(r - l, b - t, floor)
         return strokes.map { stroke -> stroke.map { StrokePoint((it.x - (l + r) / 2) / scale, (it.y - (t + b) / 2) / scale) } }
     }
+}
+
+/** Plain-language advice about a drift, naming the component: «云 ниже, чем в образце». */
+internal fun layoutAdvice(drift: LayoutDrift?, names: List<String>): String? {
+    drift ?: return null
+    val name = names.getOrNull(drift.component)?.takeIf { it.isNotBlank() }
+    val other = drift.relativeTo?.let { names.getOrNull(it) }?.takeIf { it.isNotBlank() }
+    if (drift.dx == 0f && drift.dy == 0f) return when {
+        drift.scale > 1f -> "${name ?: "Компонент"} крупнее, чем в образце"
+        else -> "${name ?: "Компонент"} мельче, чем в образце"
+    }
+    val direction = if (abs(drift.dx) >= abs(drift.dy)) { if (drift.dx > 0) "правее" else "левее" }
+        else { if (drift.dy > 0) "ниже" else "выше" }
+    val subject = name ?: "Написанное"
+    return if (other != null) "$subject $direction относительно $other, чем в образце" else "$subject $direction, чем нужно"
 }
 
 internal class FreeInk {

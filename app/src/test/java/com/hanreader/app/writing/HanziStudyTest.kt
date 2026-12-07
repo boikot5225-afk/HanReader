@@ -3,7 +3,9 @@ package com.hanreader.app.writing
 import com.hanreader.app.WordCard
 import org.junit.Assert.*
 import org.junit.Test
+import org.json.JSONObject
 import java.io.File
+import java.util.zip.ZipFile
 
 class HanziStudyTest {
     private val data = File("src/main/assets/hanzi/components.tsv").useLines { lines ->
@@ -21,7 +23,8 @@ class HanziStudyTest {
         assertEquals(listOf(0, 1, 2), lake.strokesFor(0))
         assertEquals((3..11).toList(), lake.strokesFor(1))
         assertEquals(HanziComponentRoles("氵", "胡"), lake.roles)
-        assertEquals(setOf("糊", "蝴", "葫", "湖"), data.phoneticFamily("胡", emptySet()).map { it.sign }.toSet())
+        assertTrue(data.phoneticFamily("胡", emptySet()).map { it.sign }.containsAll(listOf("糊", "蝴", "葫", "湖")))
+        assertEquals(HanziComponentRoles("讠", "青"), data["请"]?.roles)
         assertEquals("晴", data.phoneticFamily("青", setOf("晴")).first().sign)
         assertEquals(HanziStructure.ThreeAcross, data["街"]?.structure)
         assertNull(data["思"]?.roles)
@@ -31,8 +34,12 @@ class HanziStudyTest {
 
     @Test fun componentDrillsHaveDrawableAnswersAndUnambiguousTargets() {
         val planner = HanziDrills(data, setOf("清"))
-        val recovery = planner.components("情").first { it.type == HanziDrillType.MissingPart && it.answer == listOf("青") }
+        val recovery = planner.components("情").first { it.type == HanziDrillType.MissingPart && it.part == 1 }
         assertEquals("忄 + □", recovery.clue)
+        assertEquals(listOf("情"), recovery.answer)
+        assertTrue(recovery.inPlace)
+        assertEquals("青 + 氵 → ?", planner.components("清").single { it.type == HanziDrillType.Add }.clue)
+        assertTrue(planner.components("情").none { it.type == HanziDrillType.Layout })
         assertTrue(planner.components("请").any { it.type == HanziDrillType.Replace && it.clue == "清   氵 → 讠" })
         assertTrue(planner.positions("情").size == 2)
         assertEquals(listOf("末", "未", "朱"), planner.contrast("末").map { it.subject })
@@ -44,7 +51,7 @@ class HanziStudyTest {
         val writing = HanziProfile(goal = HanziGoal.Write).record(HanziSkill.Memory, HandwritingIssue.Missing, "青", null, now - 700_000)
         val knowOnly = HanziProfile(goal = HanziGoal.Recognize, recognized = true)
         val tasks = planner.daily(mapOf("请" to writing, "未" to knowOnly), emptyList(), now)
-        assertTrue(tasks.any { it.subject == "请" && it.answer == listOf("青") })
+        assertTrue(tasks.any { it.subject == "请" && it.type == HanziDrillType.MissingPart && it.part == 1 })
         assertTrue(tasks.none { it.subject == "未" })
         val success = writing.record(HanziSkill.Memory, null, null, null, now)
         assertTrue(success.skill(HanziSkill.Memory).due > now)
@@ -73,6 +80,8 @@ class HanziStudyTest {
         assertEquals(cards.first(), queue.first().card)
         assertEquals(listOf(1L, 2L, 4L), queue.mapNotNull { it.card?.id })
         assertEquals(listOf("请", "问"), queue.first().answer)
+        assertEquals(setOf(1), queue.first().given)
+        assertEquals(listOf(0), queue.first().required)
         assertTrue(queue.any { it.card == null && it.subject == "雨" })
         assertTrue(queue.any { it.card == null && it.subject == "情" })
         assertTrue(queue.none { it.card == null && it.subject == "问" })
@@ -119,6 +128,74 @@ class HanziStudyTest {
         assertEquals(HandwritingIssue.Missing, WholeHanziMatcher.check(small.take(1), model).issue)
         val displaced = model[1].map { it.copy(x = it.x + .28f) }
         assertEquals(HandwritingIssue.Layout, WholeHanziMatcher.check(listOf(displaced), listOf(model[1]), anchored = true).issue)
-        assertEquals(HandwritingIssue.Order, WholeHanziMatcher.check(model.asReversed(), model).issue)
+        val reversed = WholeHanziMatcher.check(model.asReversed(), model)
+        assertTrue(reversed.passed)
+        assertEquals(listOf(HandwritingIssue.Order), reversed.remarks)
+    }
+
+    private fun medians(sign: String): List<List<StrokePoint>> = ZipFile("src/main/assets/hanzi/hanzi-strokes.zip").use { zip ->
+        val entry = zip.getEntry("characters/${sign.codePointAt(0).toString(16).uppercase()}.json")
+        val raw = JSONObject(zip.getInputStream(entry).bufferedReader().readText()).getJSONArray("medians")
+        (0 until raw.length()).map { s ->
+            val stroke = raw.getJSONArray(s)
+            (0 until stroke.length()).map { p ->
+                val point = stroke.getJSONArray(p)
+                StrokePoint(point.getDouble(0).toFloat() / 1024f, (900f - point.getDouble(1).toFloat()) / 1024f)
+            }
+        }
+    }
+
+    @Test fun aWellWrittenSignWithLooseProportionsIsAccepted() {
+        // Traced from a user's screenshot: 会 with 云 shifted and smaller, once rejected as «Верх — низ».
+        val drawn = listOf(
+            listOf(455 to 795, 365 to 895, 275 to 990), listOf(455 to 820, 610 to 925), listOf(375 to 1003, 540 to 970),
+            listOf(355 to 1120, 420 to 1095, 555 to 1078), listOf(510 to 1095, 395 to 1245, 570 to 1180), listOf(565 to 1170, 690 to 1255),
+        ).map { stroke -> stroke.map { (x, y) -> StrokePoint((x - 108) / 707f, (y - 650) / 707f) } }
+        val result = WholeHanziMatcher.check(drawn, medians("会"), components = data["会"]!!.strokeComponents)
+        assertTrue(result.passed)
+        assertTrue(HandwritingIssue.Layout !in result.remarks)
+    }
+
+    @Test fun swappedComponentsAndAnotherSignAreRejected() {
+        val model = medians("明")
+        val parts = data["明"]!!.strokeComponents
+        fun middle(part: Int) = model.indices.filter { parts[it] == part }.flatMap { model[it] }.let { points ->
+            (points.minOf { it.x } + points.maxOf { it.x }) / 2
+        }
+        val shift = middle(1) - middle(0)
+        val swapped = model.mapIndexed { i, stroke -> stroke.map { it.copy(x = it.x + if (parts[i] == 0) shift else -shift) } }
+        assertFalse(WholeHanziMatcher.check(swapped, model, components = parts).passed)
+        assertFalse(WholeHanziMatcher.check(medians("旺"), model, components = parts).passed)
+        // 朋 differs from 明 by one component only; the comparison with similar signs names it.
+        val friend = medians("朋")
+        val attempt = WholeHanziMatcher.check(friend, model, components = parts)
+        assertTrue("朋" in data.similarCandidates("明", emptySet()))
+        assertEquals("朋", WholeHanziMatcher.closerAlternative(friend, attempt, listOf(HanziCharacterData("朋", emptyList(), friend))))
+        assertTrue(WholeHanziMatcher.check(model, model, components = parts).passed)
+    }
+
+    @Test fun strokesArePairedByTheCheapestOverallAssignment() {
+        // Greedy row by row would take 0 → 0 (cost 1) and leave 1 → 1 (cost 10).
+        val pairs = WholeHanziMatcher.assign(arrayOf(floatArrayOf(1f, 2f), floatArrayOf(2f, 10f)))
+        assertArrayEquals(intArrayOf(1, 0), pairs)
+    }
+
+    @Test fun aRemarkKeepsTheSuccessAndOnlyARepeatedOneBecomesACorrection() {
+        val first = HanziProfile().record(HanziSkill.Memory, null, "云", null, 1000, remark = HandwritingIssue.Layout)
+        assertEquals(1, first.skill(HanziSkill.Memory).successes)
+        assertTrue(first.mistakes.single().soft)
+        assertNull(first.correction)
+        val again = first.record(HanziSkill.Memory, null, "云", null, 90_000_000, remark = HandwritingIssue.Layout)
+        assertEquals(HandwritingIssue.Layout, again.correction?.issue)
+        assertEquals(2, again.skill(HanziSkill.Memory).successes)
+        assertEquals(HanziGoal.Write, HanziProfile().toggleGoal(HanziGoal.Write).goal)
+        assertNull(HanziProfile(goal = HanziGoal.Write).toggleGoal(HanziGoal.Write).goal)
+    }
+
+    @Test fun contrastMarksPointAtTheStrokesThatDiffer() {
+        assertEquals(mapOf("免" to emptySet<Int>(), "兔" to setOf(7)), contrastMarks(mapOf("免" to medians("免"), "兔" to medians("兔"))))
+        assertEquals(setOf(0, 2), contrastMarks(mapOf("土" to medians("土"), "士" to medians("士")))["土"])
+        val signs = hanziContrasts.flatMap { it.signs }
+        assertEquals(signs.size, signs.toSet().size)
     }
 }

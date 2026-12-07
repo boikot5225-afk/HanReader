@@ -2,6 +2,7 @@ package com.hanreader.app.writing
 
 import android.content.Context
 import android.util.AtomicFile
+import com.hanreader.app.WordCard
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -21,8 +22,31 @@ internal data class HanziSkillProgress(val successes: Int = 0, val attempts: Int
     }
 }
 
+internal enum class HanziStatus(val label: String) {
+    Unchecked("не проверено"), Weak("требует повторения"), Confident("уверенно"),
+}
+
+/** Confident only after repeated success with the next check still ahead; one good attempt is not enough. */
+internal fun HanziSkillProgress.status(now: Long) = when {
+    attempts == 0 -> HanziStatus.Unchecked
+    successes >= 2 && due > now -> HanziStatus.Confident
+    else -> HanziStatus.Weak
+}
+
+/** Recognition comes from the reading reviews of saved words with the sign, the best one counts. */
+internal fun recognitionStatus(sign: String, cards: List<WordCard>, markedKnown: Boolean, now: Long): HanziStatus {
+    val reviewed = cards.filter { sign in it.word && (it.successfulReviews > 0 || it.recognitionLapses > 0) }
+    return when {
+        reviewed.any { it.successfulReviews >= 2 && it.nextReviewAt > now } -> HanziStatus.Confident
+        reviewed.isNotEmpty() -> HanziStatus.Weak
+        markedKnown -> HanziStatus.Confident
+        else -> HanziStatus.Unchecked
+    }
+}
+
+/** [soft]: a remark about a sign that was still accepted (proportions, stroke order). */
 internal data class HanziMistake(val issue: HandwritingIssue, val skill: HanziSkill, val component: String?,
-    val confusedWith: String?, val at: Long)
+    val confusedWith: String?, val at: Long, val soft: Boolean = false)
 
 internal data class HanziProfile(
     val goal: HanziGoal? = null,
@@ -32,14 +56,27 @@ internal data class HanziProfile(
     val correction: HanziMistake? = null,
 ) {
     fun skill(skill: HanziSkill) = skills[skill] ?: HanziSkillProgress()
-    fun record(skill: HanziSkill, issue: HandwritingIssue?, component: String?, confusedWith: String?, now: Long): HanziProfile {
+    /**
+     * A remark keeps the success and goes to the history only. It becomes the next correction
+     * when the same remark was already among the recent ones: a habit, not a single slip.
+     */
+    fun record(skill: HanziSkill, issue: HandwritingIssue?, component: String?, confusedWith: String?, now: Long,
+        remark: HandwritingIssue? = null): HanziProfile {
         val mistake = issue?.let { HanziMistake(it, skill, component, confusedWith, now) }
+        val note = if (mistake == null) remark?.let { HanziMistake(it, skill, component, null, now, soft = true) } else null
+        val habit = note?.takeIf { mistakes.take(5).any { it.issue == note.issue && it.skill == skill } }
+        val logged = mistake ?: note
         val previous = skill(skill)
         return copy(skills = skills + (skill to previous.rate(mistake == null, now)),
-            mistakes = if (mistake != null) (listOf(mistake) + mistakes).take(24) else mistakes,
-            correction = mistake ?: correction?.takeUnless { it.skill == skill })
+            mistakes = if (logged != null) (listOf(logged) + mistakes).take(24) else mistakes,
+            correction = mistake ?: habit ?: correction?.takeUnless { it.skill == skill })
     }
+
+    fun toggleGoal(target: HanziGoal) = copy(goal = if (goal == target) null else target)
 }
+
+/** Character progress and the last handwriting of each sign, as stored: one JSON text per sign. */
+data class HanziBackup(val profiles: Map<String, String>, val ink: Map<String, String>)
 
 internal class HanziProgressStore(context: Context) {
     private val storage = context.getSharedPreferences("hanzi_character_progress", Context.MODE_PRIVATE)
@@ -85,16 +122,47 @@ internal class HanziProgressStore(context: Context) {
         }
     }.getOrDefault(emptyList()) }
 
+    fun export(): HanziBackup = synchronized(inkLock) {
+        val ink = inkDir.listFiles().orEmpty().mapNotNull { file ->
+            val code = file.name.removeSuffix(".json").takeIf { file.name.endsWith(".json") }?.toIntOrNull(16)
+                ?.takeIf(Character::isValidCodePoint) ?: return@mapNotNull null
+            runCatching { String(Character.toChars(code)) to AtomicFile(file).readFully().decodeToString() }.getOrNull()
+        }.toMap()
+        HanziBackup(storage.all.mapNotNull { (sign, value) -> (value as? String)?.let { sign to it } }.toMap(), ink)
+    }
+
+    /** Replaces everything with the copy; entries that do not parse are skipped. */
+    fun restore(backup: HanziBackup) = synchronized(inkLock) {
+        val editor = storage.edit().clear()
+        backup.profiles.forEach { (sign, json) -> if (sign.isNotEmpty() && decode(json) != null) editor.putString(sign, json) }
+        editor.commit()
+        inkDir.deleteRecursively()
+        backup.ink.forEach { (sign, json) ->
+            val drawing = runCatching { JSONArray(json) }.getOrNull() ?: return@forEach
+            if (sign.isEmpty()) return@forEach
+            inkDir.mkdirs()
+            val file = inkFile(sign)
+            val stream = file.startWrite()
+            try {
+                stream.write(drawing.toString().toByteArray())
+                file.finishWrite(stream)
+            } catch (error: Exception) {
+                file.failWrite(stream)
+                throw error
+            }
+        }
+    }
+
     private fun inkFile(sign: String) = AtomicFile(File(inkDir, "${sign.codePointAt(0).toString(16)}.json"))
 
     private fun encodeMistake(item: HanziMistake) = JSONObject().put("issue", item.issue.name).put("skill", item.skill.name)
-        .put("part", item.component).put("similar", item.confusedWith).put("at", item.at)
+        .put("part", item.component).put("similar", item.confusedWith).put("at", item.at).put("soft", item.soft)
 
     private fun decodeMistake(json: JSONObject): HanziMistake? {
         val issue = HandwritingIssue.entries.firstOrNull { it.name == json.optString("issue") } ?: return null
         val skill = HanziSkill.entries.firstOrNull { it.name == json.optString("skill") } ?: return null
         return HanziMistake(issue, skill, json.optString("part").ifBlank { null },
-            json.optString("similar").ifBlank { null }, json.optLong("at"))
+            json.optString("similar").ifBlank { null }, json.optLong("at"), json.optBoolean("soft"))
     }
 
     private fun decode(value: String): HanziProfile? = runCatching {

@@ -21,6 +21,19 @@ class BackupFormatTest {
         assertTrue(!json.contains("apiKey") && !json.contains("mock-key"))
     }
 
+    @Test fun characterProgressAndHandwritingSurviveBackup() {
+        val hanzi = com.hanreader.app.writing.HanziBackup(
+            mapOf("请" to """{"goal":"Write","known":false,"skills":{"Memory":[2,3,86400000]},"mistakes":[]}"""),
+            mapOf("请" to "[[[0.1,0.2],[0.3,0.2]]]", "𠂊" to "[]"),
+        )
+        val decoded = BackupFormat.decode(BackupFormat.encode(Backup(1, emptyList(), emptyList(), emptyList(), hanzi = hanzi))).hanzi!!
+        assertEquals(setOf("请"), decoded.profiles.keys)
+        assertEquals(org.json.JSONObject(hanzi.profiles.getValue("请")).toString(), org.json.JSONObject(decoded.profiles.getValue("请")).toString())
+        assertEquals(org.json.JSONArray(hanzi.ink.getValue("请")).toString(), decoded.ink["请"])
+        assertEquals("[]", decoded.ink["𠂊"])
+        assertEquals(null, BackupFormat.decode(BackupFormat.encode(Backup(1, emptyList(), emptyList(), emptyList()))).hanzi)
+    }
+
     @Test fun oldBackupsHaveNoAiSectionAndInvalidChecksAreRejected() {
         assertEquals(null, BackupFormat.decode(BackupFormat.encode(Backup(1, emptyList(), emptyList(), emptyList()))).aiChecks)
         val valid = BackupFormat.encode(Backup(1, emptyList(), emptyList(), emptyList(), library = aiLibrary, aiChecks = listOf(aiCheck)))

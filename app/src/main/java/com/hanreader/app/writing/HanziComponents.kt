@@ -31,23 +31,14 @@ internal data class HanziStructureEntry(
     val radical: String,
     val strokeComponents: List<Int?>,
     val chiseFallback: Boolean = false,
+    /** From the source's etymology field, kept only when both components are direct parts of the sign. */
+    val roles: HanziComponentRoles? = null,
 ) {
     val structure get() = tree?.ids?.firstOrNull()?.let(HanziStructure::forOperator)
     val parts get() = tree?.children.orEmpty()
-    val roles get() = verifiedRoles[sign]
 
     fun strokesFor(part: Int): List<Int> = strokeComponents.indices.filter { strokeComponents[it] == part }
 }
-
-/** A small explicit set of phonosemantic analyses, checked against the source's separate etymology field. */
-private val verifiedRoles = mapOf(
-    "湖" to HanziComponentRoles("氵", "胡"), "糊" to HanziComponentRoles("米", "胡"),
-    "蝴" to HanziComponentRoles("虫", "胡"), "葫" to HanziComponentRoles("艹", "胡"),
-    "清" to HanziComponentRoles("氵", "青"), "情" to HanziComponentRoles("忄", "青"),
-    "请" to HanziComponentRoles("讠", "青"), "請" to HanziComponentRoles("言", "青"),
-    "晴" to HanziComponentRoles("日", "青"), "睛" to HanziComponentRoles("目", "青"),
-    "病" to HanziComponentRoles("疒", "丙"), "议" to HanziComponentRoles("讠", "义"),
-)
 
 /** Modern positional forms, independent of etymological functions. */
 internal val positionalForms = mapOf(
@@ -57,16 +48,84 @@ internal val positionalForms = mapOf(
     "犬" to mapOf("犭" to "слева"), "衣" to mapOf("衤" to "слева"),
 )
 
-internal data class HanziContrast(val signs: List<String>, val difference: String, val marks: Map<String, Set<Int>>)
+/**
+ * A group of signs that are easy to confuse. [difference] is a checked description of what differs;
+ * without one the screen only marks the strokes that have no counterpart in the other signs
+ * ([contrastMarks]). [marks] are hand-picked strokes, used instead of the computed ones.
+ */
+internal data class HanziContrast(val signs: List<String>, val difference: String? = null,
+    val marks: Map<String, Set<Int>> = emptyMap())
+
+private fun contrast(signs: String, difference: String? = null, marks: Map<String, Set<Int>> = emptyMap()) =
+    HanziContrast(signs.studySigns(), difference, marks)
 
 internal val hanziContrasts = listOf(
-    HanziContrast(listOf("未", "末", "朱"), "Сравни две горизонтали вверху. У 未 длиннее нижняя, у 末 верхняя. У 朱 сверху есть откидная.",
+    contrast("未末朱", "Сравни две горизонтали вверху. У 未 длиннее нижняя, у 末 верхняя. У 朱 сверху есть откидная.",
         mapOf("未" to setOf(0, 1), "末" to setOf(0, 1), "朱" to setOf(0, 1, 2))),
-    HanziContrast(listOf("己", "已", "巳"), "Сравни, откуда начинается вертикаль последней черты. У 己 она низкая, у 已 поднимается выше, у 巳 замыкает верх.",
+    contrast("己已巳", "Сравни, откуда начинается вертикаль последней черты. У 己 она низкая, у 已 поднимается выше, у 巳 замыкает верх.",
         mapOf("己" to setOf(2), "已" to setOf(2), "巳" to setOf(2))),
-    HanziContrast(listOf("辨", "辩", "瓣"), "Сравни середину. У 辨 две отдельные черты, у 辩 стоит 讠, у 瓣 стоит 瓜.",
+    contrast("辨辩瓣", "Сравни середину. У 辨 две отдельные черты, у 辩 стоит 讠, у 瓣 стоит 瓜.",
         mapOf("辨" to setOf(7, 8), "辩" to setOf(7, 8), "瓣" to setOf(7, 8, 9, 10, 11))),
+    contrast("土士", "У 土 длиннее нижняя горизонталь, у 士 верхняя.", mapOf("土" to setOf(0, 2), "士" to setOf(0, 2))),
+    contrast("日曰", "日 вытянут в высоту, 曰 шире и ниже."),
+    contrast("人入八", "У 人 и 入 черты сходятся вверху, у 八 разделены. Сравни, какая из двух черт начинается выше."),
+    contrast("大太犬", "У 太 точка внизу между чертами, у 犬 вверху справа. У 大 точки нет."),
+    contrast("天夭", "У 天 сверху горизонталь, у 夭 откидная."),
+    contrast("干千于", "У 千 сверху откидная, у 于 вертикаль внизу загибается крючком."),
+    contrast("王玉主", "У 玉 точка внизу справа, у 主 точка сверху."),
+    contrast("戊戌戍", "Сравни черты внутри: у 戊 пусто, у 戌 горизонталь, у 戍 точка."),
+    contrast("免兔", "У 兔 внизу справа есть точка."),
+    contrast("鸟乌", "У 鸟 внутри есть точка, у 乌 нет."),
+    contrast("刀力", "У 力 откидная пересекает верхнюю черту, у 刀 нет."),
+    contrast("贝见", "У 贝 внизу точка, у 见 изогнутая черта с крючком."),
+    contrast("白自", "У 白 внутри одна горизонталь, у 自 две."),
+    contrast("旦且", "У 旦 под 日 горизонталь отдельно, у 且 внутри две горизонтали и широкое основание."),
+    contrast("失矢", "У 失 длинная откидная выходит над верхней горизонталью, у 矢 не выходит."),
+    contrast("午牛", "У 牛 вертикаль выходит вверх над горизонталью, у 午 нет."),
+    contrast("甲申由田", "Сравни, выходит ли вертикаль из рамки: у 甲 вниз, у 由 вверх, у 申 в обе стороны, у 田 никуда."),
+    contrast("勿匆"),
+    contrast("母毋"),
+    contrast("斤斥", "У 斥 внизу есть точка."),
+    contrast("本木", "У 本 внизу короткая горизонталь."),
+    contrast("今令", "Сравни низ: у 今 одна изломанная черта, у 令 изломанная черта и точка."),
+    contrast("问间", "Внутри 门: у 问 口, у 间 日."),
+    contrast("准淮", "Слева у 准 две точки 冫, у 淮 три 氵."),
+    contrast("析折拆", "Слева у 析 木, у 折 и 拆 扌. Справа у 拆 斥 с точкой."),
+    contrast("狠狼"),
+    contrast("买卖", "У 卖 сверху 十."),
+    contrast("住往", "Слева у 住 亻, у 往 彳."),
+    contrast("休体", "Справа у 休 木, у 体 本."),
+    contrast("洒酒", "Справа у 洒 西, у 酒 酉."),
+    contrast("冶治", "Слева у 冶 冫, у 治 氵."),
+    contrast("撤撒"),
+    contrast("历厉"),
+    contrast("喝渴", "Слева у 喝 口, у 渴 氵."),
+    contrast("拔拨泼"),
+    contrast("侯候", "У 候 после 亻 есть вертикаль."),
+    contrast("即既"),
+    contrast("侍待", "Слева у 侍 亻, у 待 彳."),
+    contrast("输愉"),
+    contrast("壁璧", "Внизу у 壁 土, у 璧 玉."),
+    contrast("澡燥躁", "Слева у 澡 氵, у 燥 火, у 躁 足."),
+    contrast("晴睛", "Слева у 晴 日, у 睛 目."),
+    contrast("处外"),
+    contrast("衣农"),
+    contrast("话活", "Слева у 话 讠, у 活 氵."),
+    contrast("复夏"),
+    contrast("祝视"),
+    contrast("被破"),
 )
+
+/** Strokes of each sign without a close counterpart in the other signs of the group. */
+internal fun contrastMarks(medians: Map<String, List<List<StrokePoint>>>): Map<String, Set<Int>> = medians.mapValues { (sign, strokes) ->
+    val others = medians.filterKeys { it != sign }.values.flatten().map(::contrastSamples)
+    strokes.indices.filter { i ->
+        val own = contrastSamples(strokes[i])
+        others.isNotEmpty() && others.minOf { other -> own.zip(other) { a, b -> kotlin.math.hypot(a.x - b.x, a.y - b.y) }.average() } > 0.045
+    }.toSet()
+}
+
+private fun contrastSamples(stroke: List<StrokePoint>) = (0..16).map { StrokeGeometry.partial(stroke, it / 16f).last() }
 
 internal class HanziComponents private constructor(private val entries: Map<String, HanziStructureEntry>) {
     private val byPart = entries.values.flatMap { entry ->
@@ -85,8 +144,13 @@ internal class HanziComponents private constructor(private val entries: Map<Stri
     fun similarCandidates(sign: String, familiar: Set<String>): List<String> {
         val source = entries[sign] ?: return emptyList()
         val related = source.parts.filter(HanziPart::isKnown).flatMap { byPart[it.ids].orEmpty() }.distinct()
-        return prioritize(related.filter { entry -> entry.sign != sign && entry.structure == source.structure &&
-            kotlin.math.abs(entry.strokeComponents.size - source.strokeComponents.size) <= 1 }, familiar).take(6).map { it.sign }
+        // Same structure, nearly the same stroke count; a shared part in the same place first (明 → 朋).
+        fun samePlace(entry: HanziStructureEntry) = entry.parts.indices.any { it < source.parts.size && entry.parts[it] == source.parts[it] }
+        return related.filter { entry -> entry.sign != sign && entry.structure == source.structure &&
+            kotlin.math.abs(entry.strokeComponents.size - source.strokeComponents.size) <= 1 }
+            .sortedWith(compareByDescending<HanziStructureEntry> { it.sign in familiar }.thenByDescending(::samePlace)
+                .thenBy { kotlin.math.abs(it.strokeComponents.size - source.strokeComponents.size) }.thenBy { it.sign })
+            .take(12).map { it.sign }
     }
 
     private fun prioritize(candidates: List<HanziStructureEntry>, familiar: Set<String>) =
@@ -96,22 +160,24 @@ internal class HanziComponents private constructor(private val entries: Map<Stri
     companion object {
         fun read(lines: Sequence<String>, chise: Map<String, String> = emptyMap()): HanziComponents =
             HanziComponents(lines.filterNot { it.startsWith('#') }.mapNotNull { line ->
-            val row = line.split('\t', limit = 4)
-            if (row.size != 4) return@mapNotNull null
+            val row = line.split('\t', limit = 5)
+            if (row.size < 4) return@mapNotNull null
             val (sign, ids, radical, map) = row
+            val roles = row.getOrNull(4)?.split('|')?.takeIf { it.size == 2 && it.all(String::isNotBlank) }
+                ?.let { HanziComponentRoles(it[0], it[1]) }
             val tree = parseIds(ids)
             val strokes = map.split(',').map { path ->
                 path.substringBefore('.').toIntOrNull()?.takeIf { it in tree?.children.orEmpty().indices }
             }
             // 行 encloses 圭 in the source analysis. The writing layout is 彳 · 圭 · 亍.
             if (sign == "街" && strokes.size == 12) HanziStructureEntry(sign, parseIds("⿲彳圭亍"), radical,
-                List(12) { if (it < 3) 0 else if (it < 9) 1 else 2 })
+                List(12) { if (it < 3) 0 else if (it < 9) 1 else 2 }, roles = roles)
             else if (tree?.isKnown != true && chise[sign] != null) {
                 val alternate = chise[sign]?.let(::parseIds)
                 if (alternate != null) HanziStructureEntry(sign, alternate, radical, List(strokes.size) { null }, chiseFallback = true)
-                else HanziStructureEntry(sign, tree, radical, strokes)
+                else HanziStructureEntry(sign, tree, radical, strokes, roles = roles)
             }
-            else HanziStructureEntry(sign, tree, radical, strokes)
+            else HanziStructureEntry(sign, tree, radical, strokes, roles = roles)
         }.associateBy { it.sign })
 
         private fun parseIds(ids: String): HanziPart? {

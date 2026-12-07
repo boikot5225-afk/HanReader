@@ -32,7 +32,9 @@ data class Backup(
     /** Context checks accompany the library with its original book ids. Never contains the API key. */
     val aiChecks: List<AiCheck>? = null,
     /** Null in older copies: do not replace article history. Book rows follow library cascades. */
-    val wordHistory: WordHistoryBackup? = null
+    val wordHistory: WordHistoryBackup? = null,
+    /** Per-character writing progress and last handwriting. Null in older copies: restoring keeps the current ones. */
+    val hanzi: com.hanreader.app.writing.HanziBackup? = null,
 )
 
 /** Books with their reading positions, bookmarks, highlights and «Не учить» marks. */
@@ -210,6 +212,15 @@ object BackupFormat {
             })
         }
         backup.wordHistory?.let { root.put("wordHistory", WordHistoryBackupFormat.encode(it)) }
+        // An optional section: older versions ignore it, so the format version stays.
+        backup.hanzi?.let { hanzi ->
+            root.put("hanzi", JSONObject().apply {
+                put("profiles", JSONObject().apply { hanzi.profiles.forEach { (sign, json) ->
+                    runCatching { JSONObject(json) }.getOrNull()?.let { put(sign, it) } } })
+                put("ink", JSONObject().apply { hanzi.ink.forEach { (sign, json) ->
+                    runCatching { JSONArray(json) }.getOrNull()?.let { put(sign, it) } } })
+            })
+        }
         return root.toString(2)
     }
 
@@ -337,8 +348,14 @@ object BackupFormat {
             validateAi(checks, library)
             val history = if (root.has("wordHistory")) WordHistoryBackupFormat.decode(root.getJSONObject("wordHistory")) else null
             WordHistoryBackupFormat.validate(history, library)
+            val hanzi = root.optJSONObject("hanzi")?.let { section ->
+                fun texts(key: String) = section.optJSONObject(key)?.let { items ->
+                    items.keys().asSequence().take(100_000).associateWith { items.get(it).toString() }
+                }.orEmpty()
+                com.hanreader.app.writing.HanziBackup(texts("profiles"), texts("ink"))
+            }
             return Backup(root.optLong("exportedAt", 0L), cards, examples, settings, known, names, sources, library, meanings, splits, activity,
-                aiChecks = checks, wordHistory = history)
+                aiChecks = checks, wordHistory = history, hanzi = hanzi)
         } catch (e: JSONException) {
             throw BackupFormatException("Файл копии повреждён: " + (e.message ?: "неверная структура"))
         }

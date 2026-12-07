@@ -6,8 +6,11 @@ Source data: dictionary.txt, derived from Unihan and CJKlib
 License: GNU Lesser General Public License, version 3 or later
 
 assets/hanzi/components.tsv is a separate, reduced index of the source data.
-It contains the character, its IDS decomposition, its primary radical and the
-paths assigning strokes to components. To obtain and rebuild the source,
+It contains the character, its IDS decomposition, its primary radical, the
+paths assigning strokes to components and, for characters the source's
+etymology field marks as pictophonetic, the semantic and phonetic components
+(kept only when both are direct parts of the decomposition; the source's
+free-text hints are not used). To obtain and rebuild the source,
 run tools/prepare_hanzi_components.py in the HanReader repository. An
 unmodified copy of the input is available at the pinned revision above.
 The included MAKEMEAHANZI-LGPL-3.txt and MAKEMEAHANZI-GPL-3.txt contain the
