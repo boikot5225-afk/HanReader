@@ -171,6 +171,35 @@ class WritingPadUiTest {
         checkRecall(revealHint = true)
     }
 
+    @Test fun tracingUpdatesTheStrokeCountAndAdvancesToTheNextCharacter() {
+        val characters = ZipFile(File("src/main/assets/hanzi/hanzi-strokes.zip")).use { archive ->
+            "钉子".map { char ->
+                val medians = archive.mediansFor(char)
+                HanziCharacterData(char.toString(), medians.map { Path() }, medians)
+            }
+        }
+        compose.setContent { WritingTraceInput(characters) }
+        val pad = compose.onNodeWithContentDescription("Поле для обводки")
+        for (character in characters) {
+            val total = character.medians.size
+            compose.onNodeWithContentDescription("Черт: 0 из $total").assertExists()
+            for ((index, stroke) in character.medians.withIndex()) {
+                pad.performTouchInput {
+                    fun point(p: StrokePoint) = Offset(p.x * width, p.y * height)
+                    down(point(stroke.first()))
+                    for (p in stroke.drop(1)) moveTo(point(p))
+                    up()
+                }
+                if (index + 1 < total) {
+                    compose.onNodeWithContentDescription("Черт: ${index + 1} из $total").assertExists()
+                }
+            }
+            compose.mainClock.advanceTimeBy(600)
+        }
+        compose.onNodeWithText("Обвести ещё раз").assertExists().performClick()
+        compose.onNodeWithContentDescription("Черт: 0 из 7").assertExists()
+    }
+
     private fun checkRecall(revealHint: Boolean) {
         val answers = mutableListOf<Boolean>()
         val stroke = listOf(StrokePoint(.2f, .5f), StrokePoint(.8f, .5f))

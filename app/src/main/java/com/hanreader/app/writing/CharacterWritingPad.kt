@@ -96,17 +96,18 @@ class WritingPadState internal constructor() {
     private var medians: List<List<StrokePoint>> = emptyList()
     private var strokeShapes: List<AndroidPath> = emptyList()
     private var acceptedStrokeIndices: List<Int> = emptyList()
-    private var remainingStrokeIndices: List<Int> = emptyList()
+    // Both the progress display and the transition to the next character observe this list.
+    private var remainingStrokeIndices by mutableStateOf<List<Int>>(emptyList())
 
     val completedStrokeCount: Int
-        get() = acceptedStrokeIndices.size
+        get() = totalStrokes - remainingStrokeIndices.size
     /** The pen is down; a plain flag so buttons do not recompose on every point of the stroke. */
     internal var drawing by mutableStateOf(false)
         private set
     val strokeCount: Int
         get() = completedStrokeCount + if (drawing) 1 else 0
     val canUndo: Boolean
-        get() = acceptedStrokeIndices.isNotEmpty() || drawing
+        get() = completedStrokeCount > 0 || drawing
     val isComplete: Boolean
         get() = dataStatus == StrokeDataStatus.Ready &&
             totalStrokes > 0 && remainingStrokeIndices.isEmpty()
