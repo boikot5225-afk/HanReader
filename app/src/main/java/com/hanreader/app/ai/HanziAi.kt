@@ -38,7 +38,11 @@ object HanziAi {
             }))
             .put("known", known.take(MAX_KNOWN).joinToString(""))
 
-    fun key(model: String, payload: JSONObject) = AiContext.hash(JSONArray(listOf("hanzi-v1", model, payload.toString())).toString())
+    /** The user's words and known signs change with every saved card; the answer is kept for the sign itself. */
+    fun key(model: String, payload: JSONObject): String {
+        val stable = JSONObject(payload.toString()).apply { remove("words"); remove("known") }
+        return AiContext.hash(JSONArray(listOf("hanzi-v1", model, stable.toString())).toString())
+    }
 
     private fun text(o: JSONObject, name: String, max: Int, required: Boolean): String? {
         val v = o.opt(name)

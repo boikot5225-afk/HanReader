@@ -17,6 +17,9 @@ class HanziAiTest {
         assertNull(plain.hint)
         assertEquals("Для запоминания: вода у 胡", HanziAi.parseExplain(reply, listOf("氵", "胡"), hint = true).hint)
         assertThrows(AiResponseFailure::class.java) { HanziAi.parseExplain("""{"parts":[]}""", listOf("氵"), false) }
+        val payload = { words: List<String>, hint: Boolean -> HanziAi.explainPayload("湖", "hú", "озеро", null, "氵", emptyList(), words, hint) }
+        assertEquals(HanziAi.key("m", payload(listOf("湖水"), false)), HanziAi.key("m", payload(listOf("湖水", "西湖"), false)))
+        assertNotEquals(HanziAi.key("m", payload(emptyList(), false)), HanziAi.key("m", payload(emptyList(), true)))
     }
 
     @Test fun dictationSentencesUseTheUsersWordAndKnownSignsOnly() {

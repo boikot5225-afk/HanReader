@@ -531,8 +531,8 @@ class AiRepository(
     suspend fun hanziSentences(payload: JSONObject, sign: String, words: Collection<String>, known: Set<String>): List<HanziAiSentence> =
         mutex.withLock {
             val c = config()
-            // The known signs grow with every saved word; the answer is checked against them each time instead.
-            val key = HanziAi.key(c.model, JSONObject(payload.toString()).apply { remove("known") })
+            // The answer is checked against the current words and known signs each time it is shown.
+            val key = HanziAi.key(c.model, payload)
             withContext(Dispatchers.IO) { explanations.get(key) }?.let { saved ->
                 runCatching { HanziAi.parseSentences(saved, sign, words, known) }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { return@withLock it }
             }
