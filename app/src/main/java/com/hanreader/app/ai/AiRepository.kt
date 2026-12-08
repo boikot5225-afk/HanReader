@@ -504,6 +504,50 @@ class AiRepository(
         }
     }
 
+    /** A saved analysis of a sign; free, no request. */
+    suspend fun savedHanziExplanation(payload: JSONObject, parts: Collection<String>): HanziAiExplanation? = withContext(Dispatchers.IO) {
+        explanations.get(HanziAi.key(config().model, payload))?.let {
+            try { HanziAi.parseExplain(it, parts, payload.optBoolean("want_hint")) }
+            catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+        }
+    }
+
+    /** One paid request per sign and kind of answer; it is kept and shown again for free. */
+    suspend fun explainHanzi(payload: JSONObject, parts: Collection<String>): HanziAiExplanation = mutex.withLock {
+        val c = config()
+        savedHanziExplanation(payload, parts)?.let { return@withLock it }
+        val reply = request(payload, c)
+        if (!reply.finished) throw AiFailure("Ответ DeepSeek обрезан. Попробуй ещё раз.")
+        val result = try { HanziAi.parseExplain(reply.content, parts, payload.optBoolean("want_hint")) }
+            catch (e: AiResponseFailure) {
+                journal.record(c.model, listOf(e.problem), payload.toString(), reply.content)
+                throw AiFailure("DeepSeek не дал понятного разбора. Попробуй ещё раз. [${e.problem.name}]")
+            }
+        withContext(Dispatchers.IO) { explanations.put(HanziAi.key(c.model, payload), HanziAi.json(result).toString()) }
+        result
+    }
+
+    /** Dictation sentences from the user's words and known signs; kept like explanations. */
+    suspend fun hanziSentences(payload: JSONObject, sign: String, words: Collection<String>, known: Set<String>): List<HanziAiSentence> =
+        mutex.withLock {
+            val c = config()
+            // The known signs grow with every saved word; the answer is checked against them each time instead.
+            val key = HanziAi.key(c.model, JSONObject(payload.toString()).apply { remove("known") })
+            withContext(Dispatchers.IO) { explanations.get(key) }?.let { saved ->
+                runCatching { HanziAi.parseSentences(saved, sign, words, known) }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { return@withLock it }
+            }
+            val reply = request(payload, c)
+            if (!reply.finished) throw AiFailure("Ответ DeepSeek обрезан. Попробуй ещё раз.")
+            val result = try { HanziAi.parseSentences(reply.content, sign, words, known) }
+                catch (e: AiResponseFailure) {
+                    journal.record(c.model, listOf(e.problem), payload.toString(), reply.content)
+                    throw AiFailure("DeepSeek не дал понятного ответа. Попробуй ещё раз. [${e.problem.name}]")
+                }
+            if (result.isEmpty()) throw AiFailure("DeepSeek не составил предложений только из знакомых знаков. Сохрани больше слов с этим знаком.")
+            withContext(Dispatchers.IO) { explanations.put(key, HanziAi.json(result).toString()) }
+            result
+        }
+
     /** One paid request: an English scene for a card picture (see [com.hanreader.app.images.CardImagePrompt]). */
     suspend fun imagePrompt(payload: JSONObject): String = mutex.withLock {
         val reply = request(payload, config())

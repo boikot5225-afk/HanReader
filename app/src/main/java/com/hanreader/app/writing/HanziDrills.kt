@@ -17,6 +17,14 @@ internal enum class HanziDrillType(val title: String, val skill: HanziSkill) {
     SentenceAudio("Диктант предложений", HanziSkill.Dictation),
     WordUse("Иероглиф в слове", HanziSkill.Memory),
     SavedWord("Слово из твоих карточек", HanziSkill.Memory),
+    Study("Разбор знака", HanziSkill.Structure),
+    PartAlone("Компонент отдельно", HanziSkill.Structure),
+    Radical("Ключ по названию", HanziSkill.Structure),
+    MeaningPart("Смысловой компонент", HanziSkill.Structure),
+    KeyFamily("Знаки с одним ключом", HanziSkill.Memory);
+
+    /** The answer is a component; the result goes to the component, not to a sign. */
+    val component: Boolean get() = this == PartAlone || this == Radical || this == MeaningPart
 }
 
 internal data class HanziDrill(
@@ -59,13 +67,26 @@ internal fun savedSignOrder(cards: List<WordCard>, profiles: Map<String, HanziPr
     )
 }
 
-internal class HanziDrills(private val data: HanziComponents, private val familiar: Set<String>) {
+/** A component that can be written on its own: one sign with its own stroke data, not a description. */
+internal fun HanziComponents.drawable(part: String) = part.codePointCount(0, part.length) == 1 &&
+    HanziStructure.forOperator(part[0]) == null && this[part] != null
+
+internal class HanziDrills(
+    private val data: HanziComponents,
+    private val familiar: Set<String>,
+    private val radicals: HanziRadicals = HanziRadicals.EMPTY,
+    /** Reading and meaning of a sign for a clue: "hú · озеро". */
+    private val gloss: (String) -> String = { "" },
+) {
     /**
      * Due word cards first, with a few sign exercises between them. The exercises are capped so a
      * review of many cards stays a review: at most [MAX_EXTRAS], half as many with a long queue.
      */
-    fun writingSession(dueWords: List<WordCard>, profiles: Map<String, HanziProfile>, cards: List<WordCard>, now: Long): List<HanziDrill> {
-        val extras = daily(profiles, cards, now).take(if (dueWords.size >= 20) MAX_EXTRAS / 2 else MAX_EXTRAS).iterator()
+    fun writingSession(dueWords: List<WordCard>, profiles: Map<String, HanziProfile>, cards: List<WordCard>, now: Long,
+        parts: Map<String, HanziPartProgress> = emptyMap()): List<HanziDrill> {
+        val long = dueWords.size >= 20
+        val extras = daily(profiles, cards, now, parts, focus = if (long) 1 else 2)
+            .take(if (long) MAX_EXTRAS / 2 else MAX_EXTRAS).iterator()
         return buildList {
             for ((i, card) in dueWords.withIndex()) {
                 val signs = card.word.studySigns()
@@ -208,7 +229,82 @@ internal class HanziDrills(private val data: HanziComponents, private val famili
         return HanziDrill(HanziDrillType.Replace, after, clue = "$before   ${source.parts[part].ids} → ${target.parts[part].ids}", part = part)
     }
 
-    fun daily(profiles: Map<String, HanziProfile>, cards: List<WordCard>, now: Long): List<HanziDrill> {
+    /** The meaning of a component: the radical name, or the dictionary meaning of a sign used as a part. */
+    fun meaning(part: String): String? = radicals[part]?.name ?: gloss(part).ifBlank { null }
+
+    /** The component written alone after a short look at it: for a part that was forgotten. */
+    fun partAlone(sign: String, part: Int): HanziDrill? {
+        val ids = data[sign]?.parts?.getOrNull(part)?.ids?.takeIf(data::drawable) ?: return null
+        return HanziDrill(HanziDrillType.PartAlone, sign, answer = listOf(ids), part = part,
+            clue = listOfNotNull("Компонент $ids из $sign", meaning(ids)).joinToString(" · "))
+    }
+
+    /** The same component in place inside another familiar sign: the part has to work outside one sign. */
+    fun transfer(part: String, except: String): HanziDrill? = data.graphicFamily(part, familiar).asSequence()
+        .filter { it.sign != except && it.sign in familiar }
+        .flatMap { components(it.sign).asSequence() }
+        .firstOrNull { it.type == HanziDrillType.MissingPart && data[it.subject]?.parts?.getOrNull(it.part ?: -1)?.ids == part }
+
+    /** Practice of one component of [sign] after a miss: alone, then in its place. */
+    fun partPractice(sign: String, part: Int): List<HanziDrill> = listOfNotNull(partAlone(sign, part),
+        components(sign).firstOrNull { it.type == HanziDrillType.MissingPart && it.part == part })
+
+    /**
+     * A hard sign step by step: its meaning and parts, the weak component alone, in its place,
+     * then the whole sign after a short look; it comes back from memory later in the session.
+     */
+    fun ladder(sign: String, profile: HanziProfile, parts: Map<String, HanziPartProgress>, now: Long): List<HanziDrill> {
+        val entry = data[sign] ?: return listOf(HanziDrill(HanziDrillType.Copy, sign))
+        val steps = mutableListOf(HanziDrill(HanziDrillType.Study, sign))
+        val weak = profile.weakPart()?.takeIf { part -> entry.parts.any { it.ids == part } }
+            ?: entry.parts.firstOrNull { parts[it.ids]?.weak(now) == true }?.ids
+        val index = entry.parts.indexOfFirst { it.ids == weak }
+        if (weak != null && index >= 0 && entry.strokesFor(index).isNotEmpty()) {
+            val known = parts[weak]?.progress?.status(now) == HanziStatus.Confident
+            if (!known) partAlone(sign, index)?.let(steps::add)
+            components(sign).firstOrNull { it.type == HanziDrillType.MissingPart && it.part == index }?.let(steps::add)
+            if (known) transfer(weak, sign)?.let(steps::add)
+        } else assemble(sign)?.let(steps::add)
+        return steps.take(3) + HanziDrill(HanziDrillType.Copy, sign)
+    }
+
+    /** Radicals of the signs, most used first: the radical and the signs with it. */
+    fun radicalsOf(signs: Collection<String>): List<Pair<HanziRadical, List<String>>> = signs.asSequence().mapNotNull { sign ->
+        data[sign]?.radical?.let(radicals::get)?.takeIf { data.drawable(it.form) }?.let { it to sign }
+    }.groupBy({ it.first }, { it.second }).toList()
+        .sortedWith(compareByDescending<Pair<HanziRadical, List<String>>> { it.second.size }.thenBy { it.first.number })
+
+    /**
+     * Exercises on one radical: its form by name; once it is known, signs with it by their meaning.
+     * The meaning component is asked only where the source names it.
+     */
+    fun radical(radical: HanziRadical, signs: List<String>, progress: HanziPartProgress?): List<HanziDrill> {
+        val members = signs.filter { it != radical.form }.sortedByDescending { it in familiar }.distinct()
+        val name = HanziDrill(HanziDrillType.Radical, radical.form, clue = "Ключ «${radical.name}»")
+        val family = members.take(3).takeIf { it.size >= 2 }?.let { group ->
+            HanziDrill(HanziDrillType.KeyFamily, radical.form, answer = group, clue = "Ключ ${radical.form} · ${radical.name}\n" +
+                group.mapIndexed { i, sign -> "${i + 1}. ${gloss(sign).ifBlank { "?" }}" }.joinToString("\n"))
+        }
+        val meaning = members.firstNotNullOfOrNull { sign -> meaningPart(sign)?.takeIf { it.answer.single() == radical.form } }
+        val known = progress != null && progress.progress.successes > 0 && family != null
+        return if (known) listOfNotNull(family, meaning, name) else listOfNotNull(name, meaning, family)
+    }
+
+    /** "Which part of 湖 carries the meaning?", written by hand. Only for roles from the source. */
+    fun meaningPart(sign: String): HanziDrill? {
+        val semantic = data[sign]?.roles?.semantic?.takeIf(data::drawable) ?: return null
+        return HanziDrill(HanziDrillType.MeaningPart, sign, answer = listOf(semantic),
+            clue = listOf("$sign · ${gloss(sign)}".trimEnd(' ', '·'), "Напиши компонент, который передаёт смысл").joinToString("\n"))
+    }
+
+    private fun radicalPractice(targets: Set<String>, hard: Set<String>, parts: Map<String, HanziPartProgress>, now: Long,
+        limit: Int): List<HanziDrill> = radicalsOf(targets)
+        .filter { (radical, _) -> parts[radical.form]?.progress?.let { it.due <= now } ?: true }
+        .sortedByDescending { (_, signs) -> signs.any(hard::contains) }
+        .take(limit).mapNotNull { (radical, signs) -> radical(radical, signs, parts[radical.form]).firstOrNull() }
+
+    fun daily(profiles: Map<String, HanziProfile>, cards: List<WordCard>, now: Long,
+        parts: Map<String, HanziPartProgress> = emptyMap(), focus: Int = 2): List<HanziDrill> {
         val writing = writingTargets(profiles, cards)
         val targets = profiles.filterKeys { it in writing && data[it] != null }
         val priority = savedSignOrder(cards, profiles).withIndex().associate { it.value to it.index }
@@ -216,13 +312,24 @@ internal class HanziDrills(private val data: HanziComponents, private val famili
             .thenBy { priority[it.key] })
         val overdue = byDue.filter { it.value.skill(HanziSkill.Memory).let { p -> p.attempts > 0 && p.due <= now } }
         val fresh = byDue.filter { it.value.skill(HanziSkill.Memory).attempts == 0 }.take(3)
-        val result = mutableListOf<HanziDrill>()
-        for ((sign, profile) in (overdue.take(10) + fresh)) {
+        val hard = overdue.filter { it.value.difficult }.take(focus)
+        val hardSigns = hard.map { it.key }.toSet()
+        val result = hard.flatMap { (sign, profile) -> ladder(sign, profile, parts, now) }.toMutableList()
+        for ((sign, profile) in (overdue.filter { it.key !in hardSigns }.take(10) + fresh)) {
             profile.correction?.takeUnless { it.skill == HanziSkill.Dictation }?.let {
                 result += corrections(sign, it, cards, targets.keys)
             }
             val type = if (profile.skill(HanziSkill.Memory).attempts == 0) HanziDrillType.Copy else HanziDrillType.Memory
             result += HanziDrill(type, sign)
+        }
+        result += radicalPractice(targets.keys, hardSigns, parts, now, limit = 2)
+        // A component forgotten in several signs, practised in one more: the part, not each sign again.
+        parts.entries.filter { (part, progress) -> progress.weak(now) && progress.misses.size >= 2 && progress.progress.due <= now &&
+            hardSigns.none { sign -> data[sign]?.parts?.any { it.ids == part } == true }
+        }.sortedByDescending { it.value.misses.size }.take(1).forEach { (part, progress) ->
+            val sign = progress.misses.first()
+            val index = data[sign]?.parts?.indexOfFirst { it.ids == part } ?: -1
+            if (index >= 0) result += listOfNotNull(partAlone(sign, index), transfer(part, sign))
         }
         result += targets.entries.filter { it.value.skill(HanziSkill.Structure).due <= now }.take(4)
             .mapNotNull { (sign, _) -> assemble(sign) }

@@ -5,6 +5,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -26,6 +27,13 @@ import com.hanreader.app.Speaker
 import com.hanreader.app.WordCard
 import com.hanreader.app.WordFont
 import com.hanreader.app.WritingExercise
+import com.hanreader.app.ai.AI_LIMIT_MESSAGE
+import com.hanreader.app.ai.AiFailure
+import com.hanreader.app.ai.AiSettingsDialog
+import com.hanreader.app.ai.ContextAi
+import com.hanreader.app.ai.HanziAi
+import com.hanreader.app.ai.HanziAiExplanation
+import com.hanreader.app.ai.HanziAiPart
 import com.hanreader.app.chineseWritingPrompt
 import com.hanreader.app.lang.Languages
 import com.hanreader.app.reader.ZhEngine
@@ -38,7 +46,8 @@ import java.text.DateFormat
 import java.util.Calendar
 import java.util.Date
 
-private data class StudyResources(val graph: HanziComponents, val engine: ZhEngine, val profiles: Map<String, HanziProfile>)
+internal data class StudyResources(val graph: HanziComponents, val engine: ZhEngine, val profiles: Map<String, HanziProfile>,
+    val radicals: HanziRadicals = HanziRadicals.EMPTY, val parts: Map<String, HanziPartProgress> = emptyMap())
 
 internal data class HanziWordReview(
     val due: List<WordCard>,
@@ -64,7 +73,7 @@ internal fun HanziStudyScreen(
         loadError = false
         try {
             value = StudyResources(HanziComponents.load(context), ZhEngine.warmUp(context).await(),
-                withContext(Dispatchers.IO) { store.all() })
+                withContext(Dispatchers.IO) { store.all() }, HanziRadicals.load(context), withContext(Dispatchers.IO) { store.parts() })
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { loadError = true }
     }
@@ -81,6 +90,7 @@ internal fun HanziStudyScreen(
         return
     }
     val profiles = remember(loaded) { mutableStateMapOf<String, HanziProfile>().apply { putAll(loaded.profiles) } }
+    val parts = remember(loaded) { mutableStateMapOf<String, HanziPartProgress>().apply { putAll(loaded.parts) } }
     val familiar = remember(cards) { cards.flatMap { it.word.studySigns() }.toSet() }
     val snapshot = profiles.toMap()
     val candidates = remember(cards, snapshot, initialSign) { (listOfNotNull(initialSign) + savedSignOrder(cards, snapshot)).distinct() }
@@ -89,14 +99,22 @@ internal fun HanziStudyScreen(
     var queue by remember { mutableStateOf<List<HanziDrill>>(emptyList()) }
     var running by remember { mutableStateOf(false) }
     var adaptive by remember { mutableStateOf(false) }
+    var showRadicals by remember { mutableStateOf(false) }
     val addedCorrections = remember { mutableSetOf<Pair<String, HanziSkill>>() }
     var completed by remember { mutableIntStateOf(0) }
     var sequence by remember { mutableIntStateOf(0) }
-    val drills = remember(loaded, familiar) { HanziDrills(loaded.graph, familiar) }
+    val drills = remember(loaded, familiar) { HanziDrills(loaded.graph, familiar, loaded.radicals) { signClue(it, loaded.engine) } }
     fun save(key: String, profile: HanziProfile) {
         profiles[key] = profile
         store.save(key, profile)
     }
+    fun savePart(part: String, value: HanziPartProgress) {
+        if (parts[part] == value) return
+        parts[part] = value
+        store.savePart(part, value)
+    }
+    fun recordPart(part: String, passed: Boolean, sign: String?, now: Long) =
+        savePart(part, (parts[part] ?: HanziPartProgress()).record(passed, sign, now))
     fun start(tasks: List<HanziDrill>, daily: Boolean = false) {
         if (tasks.isEmpty() && !daily) return
         focus.clearFocus()
@@ -108,7 +126,7 @@ internal fun HanziStudyScreen(
         addedCorrections.clear()
     }
     LaunchedEffect(loaded, wordReview != null) {
-        if (wordReview != null) start(drills.writingSession(wordReview.due, profiles, cards, System.currentTimeMillis()), daily = true)
+        if (wordReview != null) start(drills.writingSession(wordReview.due, profiles, cards, System.currentTimeMillis(), parts), daily = true)
     }
     fun back() { if (running && wordReview == null) { running = false; queue = emptyList() } else onClose() }
     BackHandler { back() }
@@ -131,12 +149,29 @@ internal fun HanziStudyScreen(
                     val mistakes = remember { mutableMapOf<String, HanziMistake>() }
                     val recalled = remember { mutableSetOf<String>() }
                     var wordRemembered by remember { mutableStateOf<Boolean?>(null) }
+                    val requested = remember { mutableStateListOf<HanziDrill>() }
                     Text("Выполнено $completed · осталось ${queue.size}", style = MaterialTheme.typography.bodySmall)
-                    DrillView(task, loaded, store, wordReview, onResult = { key, skill, issue, part, similar, remark ->
+                    DrillView(task, loaded, store, wordReview, drills, cards,
+                        ladder = { s -> drills.ladder(s, profiles[s] ?: HanziProfile(), parts, System.currentTimeMillis()) },
+                        onPractice = { tasks -> requested.addAll(tasks.filter { it !in requested }) },
+                        onResult = result@{ key, skill, issue, part, similar, remark ->
                         val now = System.currentTimeMillis()
+                        // A component exercise rates the component; the sign it came from is only where it was missed.
+                        if (task.type.component) {
+                            recordPart(key, issue == null, task.subject.takeIf { it != key }, now)
+                            return@result
+                        }
                         if (issue != null) mistakes[key] = HanziMistake(issue, skill, part, similar, now)
                         else if (skill == HanziSkill.Memory) recalled += key
                         save(key, (profiles[key] ?: HanziProfile()).record(skill, issue, part, similar, now, remark))
+                        when {
+                            task.inPlace && part != null -> recordPart(part, issue == null, key, now)
+                            part != null && issue == HandwritingIssue.Missing -> recordPart(part, false, key, now)
+                            issue == null && skill == HanziSkill.Memory -> loaded.graph[key]?.parts?.forEach { p ->
+                                parts[p.ids]?.let { savePart(p.ids, it.written(key)) }
+                            }
+                        }
+                        if (task.type == HanziDrillType.KeyFamily && issue == null) recordPart(task.subject, true, null, now)
                     }, onWordResult = { remembered ->
                         if (wordRemembered == null) {
                             wordRemembered = remembered
@@ -147,6 +182,8 @@ internal fun HanziStudyScreen(
                         val next = queue.drop(1).filterNot {
                             it.subject in recalled && it.type in setOf(HanziDrillType.Memory, HanziDrillType.Copy)
                         }.toMutableList()
+                        // Practice the user asked for comes right away, before the planned tasks.
+                        if (checked) next.addAll(0, requested.filter { it !in next && it != task })
                         val corrections = mutableListOf<HanziDrill>()
                         if (checked && adaptive) {
                             val allowed = writingTargets(profiles, cards) + task.answer.filter { profiles[it]?.goal != HanziGoal.Recognize }
@@ -176,7 +213,20 @@ internal fun HanziStudyScreen(
                     items(candidates, key = { it }) { candidate -> FilterChip(selected = candidate == sign, onClick = { sign = candidate; focus.clearFocus() },
                         label = { Text(candidate, fontFamily = WordFont, fontSize = 21.sp) }) }
                 }
-                if (sign.isBlank()) Text("Здесь появятся иероглифы из сохранённых слов. Можно найти знак вручную.",
+                val now = System.currentTimeMillis()
+                val hardSigns = snapshot.filter { it.value.difficult }.keys.sortedBy { candidates.indexOf(it).takeIf { i -> i >= 0 } ?: Int.MAX_VALUE }
+                if (hardSigns.isNotEmpty()) FocusRow("Трудные знаки", hardSigns.map { it to it }) { sign = it; showRadicals = false }
+                val weakParts = parts.filter { it.value.weak(now) }.entries.sortedByDescending { it.value.misses.size }.take(12)
+                if (weakParts.isNotEmpty()) FocusRow("Слабые компоненты", weakParts.map { (part, progress) -> "$part ×${progress.misses.size}" to part }) { part ->
+                    val source = parts[part]?.misses?.firstOrNull { loaded.graph[it]?.parts?.any { p -> p.ids == part } == true }
+                    val index = source?.let { loaded.graph[it]?.parts?.indexOfFirst { p -> p.ids == part } } ?: -1
+                    val tasks = if (source == null) emptyList() else drills.partPractice(source, index) + listOfNotNull(drills.transfer(part, source))
+                    if (tasks.isNotEmpty()) start(tasks) else source?.let { sign = it; showRadicals = false }
+                }
+                FilterChip(selected = showRadicals, onClick = { showRadicals = !showRadicals; focus.clearFocus() }, label = { Text("Мои ключи") })
+                if (showRadicals) RadicalsPanel(Modifier.weight(1f).fillMaxWidth(), drills, familiar + writingTargets(snapshot, cards),
+                    parts, onSelect = { sign = it; showRadicals = false }, onStart = { start(it) })
+                else if (sign.isBlank()) Text("Здесь появятся иероглифы из сохранённых слов. Можно найти знак вручную.",
                     style = MaterialTheme.typography.bodyMedium)
                 else key(sign) {
                     val relatedWords by produceState(emptyList<WordCard>(), sign, loaded.engine, cards) {
@@ -184,9 +234,12 @@ internal fun HanziStudyScreen(
                     }
                     Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        StructurePanel(sign, loaded, familiar, onSelect = { sign = it })
+                        StructurePanel(sign, loaded, familiar, drills, onSelect = { sign = it })
                         val profile = profiles[sign] ?: HanziProfile()
-                        ProfilePanel(sign, profile, store, cards) { updated -> save(sign, updated) }
+                        ProfilePanel(sign, profile, store, cards, onAnalyze = {
+                            start(drills.ladder(sign, profile, parts, System.currentTimeMillis()))
+                        }) { updated -> save(sign, updated) }
+                        HanziAiPanel(sign, loaded, drills, cards, familiar, onSentences = { start(it) })
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             OutlinedButton(onClick = { start(listOf(HanziDrill(HanziDrillType.Memory, sign))) }) { Text("По памяти") }
                             OutlinedButton(onClick = { start(listOf(HanziDrill(HanziDrillType.Copy, sign))) }) { Text("Запомнить форму") }
@@ -239,7 +292,7 @@ private fun wordsFor(sign: String, cards: List<WordCard>, engine: ZhEngine): Lis
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun StructurePanel(sign: String, resources: StudyResources, familiar: Set<String>, onSelect: (String) -> Unit) {
+private fun StructurePanel(sign: String, resources: StudyResources, familiar: Set<String>, drills: HanziDrills, onSelect: (String) -> Unit) {
     val entry = resources.graph[sign]
     val model = rememberHanzi(sign)
     var selected by remember(sign) { mutableIntStateOf(-1) }
@@ -256,8 +309,9 @@ private fun StructurePanel(sign: String, resources: StudyResources, familiar: Se
         }
     }
     if (entry == null) return
-    Text(listOfNotNull(entry.structure?.label, entry.radical.takeIf(String::isNotBlank)?.let { "Ключ $it" })
-        .joinToString(" · "), style = MaterialTheme.typography.bodyMedium)
+    Text(listOfNotNull(entry.structure?.label, entry.radical.takeIf(String::isNotBlank)?.let { radical ->
+        listOfNotNull("Ключ $radical", resources.radicals[radical]?.name).joinToString(" — ")
+    }).joinToString(" · "), style = MaterialTheme.typography.bodyMedium)
     if (entry.chiseFallback) Text("Разложение CHISE · разметки черт по компонентам нет",
         style = MaterialTheme.typography.bodySmall)
     if (entry.parts.isNotEmpty()) {
@@ -269,8 +323,9 @@ private fun StructurePanel(sign: String, resources: StudyResources, familiar: Se
                     entry.roles?.phonetic -> "фонетический"
                     else -> null
                 }
+                val meaning = if (part.isKnown) drills.meaning(part.ids) else null
                 FilterChip(selected = selected == index, onClick = { selected = if (selected == index) -1 else index },
-                    label = { Text(listOfNotNull(part.ids, role).joinToString(" · "), color = colors[index % colors.size]) })
+                    label = { Text(listOfNotNull(part.ids, role, meaning).joinToString(" · "), color = colors[index % colors.size]) })
             }
         }
     }
@@ -318,7 +373,7 @@ private fun StructurePanel(sign: String, resources: StudyResources, familiar: Se
 }
 
 @Composable
-private fun FamilyRow(title: String, signs: List<String>, engine: ZhEngine, onSelect: (String) -> Unit) {
+internal fun FamilyRow(title: String, signs: List<String>, engine: ZhEngine, onSelect: (String) -> Unit) {
     Text(title, style = MaterialTheme.typography.titleSmall)
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         signs.forEach { other ->
@@ -332,7 +387,7 @@ private fun FamilyRow(title: String, signs: List<String>, engine: ZhEngine, onSe
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ProfilePanel(sign: String, profile: HanziProfile, store: HanziProgressStore, cards: List<WordCard>,
-    onChange: (HanziProfile) -> Unit) {
+    onAnalyze: () -> Unit, onChange: (HanziProfile) -> Unit) {
     val now = System.currentTimeMillis()
     Text("Профиль знака", style = MaterialTheme.typography.titleMedium)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -343,8 +398,16 @@ private fun ProfilePanel(sign: String, profile: HanziProfile, store: HanziProgre
     }
     if (profile.goal == HanziGoal.Recognize) Text("В карточках слов этот знак будет показан, писать его не нужно.",
         style = MaterialTheme.typography.bodySmall)
-    FilterChip(selected = profile.recognized, onClick = { onChange(profile.copy(recognized = !profile.recognized)) },
-        label = { Text(if (profile.recognized) "Узнаю при чтении" else "Отметить как знакомый") })
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        FilterChip(selected = profile.recognized, onClick = { onChange(profile.copy(recognized = !profile.recognized)) },
+            label = { Text(if (profile.recognized) "Узнаю при чтении" else "Отметить как знакомый") })
+        FilterChip(selected = profile.hard, onClick = { onChange(profile.copy(hard = !profile.hard)) }, label = { Text("Мне трудно") })
+    }
+    if (profile.difficult) {
+        Text(listOfNotNull("Трудный знак: в тренировке он идёт по шагам — смысл, компоненты, затем весь знак",
+            profile.weakPart()?.let { "чаще всего забывается $it" }).joinToString(" · "), style = MaterialTheme.typography.bodySmall)
+        OutlinedButton(onClick = onAnalyze) { Text("Разобрать по шагам") }
+    }
     Text("Узнавание · " + recognitionStatus(sign, cards, profile.recognized, now).label, style = MaterialTheme.typography.bodyMedium)
     HanziSkill.entries.forEach { skill ->
         Text("${skill.title} · ${profile.skill(skill).status(now).label}", style = MaterialTheme.typography.bodyMedium)
@@ -363,6 +426,196 @@ private fun ProfilePanel(sign: String, profile: HanziProfile, store: HanziProgre
     }
 }
 
+/** A row of signs or components to work on, under a short title. */
+@Composable
+private fun FocusRow(title: String, items: List<Pair<String, String>>, onClick: (String) -> Unit) {
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(title, style = MaterialTheme.typography.labelLarge)
+        items.forEach { (label, value) ->
+            AssistChip(onClick = { onClick(value) }, label = { Text(label, fontFamily = WordFont, fontSize = 18.sp) })
+        }
+    }
+}
+
+private fun signCount(n: Int) = "$n " + when {
+    n % 100 in 11..14 -> "знаков"
+    n % 10 == 1 -> "знак"
+    n % 10 in 2..4 -> "знака"
+    else -> "знаков"
+}
+
+/** The radicals of the user's signs, most used first: name, signs with it and a short drill. */
+@Composable
+private fun RadicalsPanel(modifier: Modifier, drills: HanziDrills, signs: Set<String>, parts: Map<String, HanziPartProgress>,
+    onSelect: (String) -> Unit, onStart: (List<HanziDrill>) -> Unit) {
+    val radicals = remember(drills, signs) { drills.radicalsOf(signs) }
+    if (radicals.isEmpty()) {
+        Text("Ключи появятся, когда в словах будут иероглифы с разложением.", style = MaterialTheme.typography.bodyMedium)
+        return
+    }
+    val now = System.currentTimeMillis()
+    LazyColumn(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item {
+            Text("Ключ обычно указывает на смысловую группу знака. Сначала ключи, которые чаще встречаются в твоих словах.",
+                style = MaterialTheme.typography.bodySmall)
+        }
+        items(radicals, key = { it.first.form }) { (radical, members) ->
+            val progress = parts[radical.form]
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("${radical.form}   ${radical.name}", style = MaterialTheme.typography.titleMedium, fontFamily = WordFont)
+                Text(listOf("ключ №${radical.number}", signCount(members.size),
+                    (progress?.progress?.status(now) ?: HanziStatus.Unchecked).label).joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall)
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+                    members.take(12).forEach { member ->
+                        TextButton(onClick = { onSelect(member) }) { Text(member, fontFamily = WordFont, fontSize = 20.sp) }
+                    }
+                }
+                OutlinedButton(onClick = { onStart(drills.radical(radical, members, progress)) }) { Text("Тренировать ключ") }
+            }
+        }
+    }
+}
+
+private fun HanziStructureEntry.roleOf(part: String) = when (part) {
+    roles?.semantic -> "смысловой"
+    roles?.phonetic -> "фонетический"
+    else -> null
+}
+
+/** «Разбор знака» in a session: meaning, parts with their roles and meanings, the user's words. Checked data only. */
+@Composable
+private fun SignStudyCard(sign: String, resources: StudyResources, drills: HanziDrills, cards: List<WordCard>, familiar: Set<String>) {
+    val entry = resources.graph[sign]
+    val model = rememberHanzi(sign)
+    Text(listOf(sign, signClue(sign, resources.engine)).filter(String::isNotBlank).joinToString("  ·  "),
+        style = MaterialTheme.typography.headlineSmall, fontFamily = WordFont)
+    val colors = componentColors()
+    if (model != null) {
+        val ink = MaterialTheme.colorScheme.onSurface
+        val map = entry?.strokeComponents?.takeIf { it.size == model.medians.size }.orEmpty()
+        HanziDiagram(model, Modifier.size(140.dp)) { index -> map.getOrNull(index)?.let { colors[it % colors.size] } ?: ink }
+    }
+    if (entry != null) {
+        Text(listOfNotNull(entry.structure?.label, entry.radical.takeIf(String::isNotBlank)?.let { radical ->
+            listOfNotNull("Ключ $radical", resources.radicals[radical]?.name).joinToString(" — ")
+        }).joinToString(" · "), style = MaterialTheme.typography.bodyMedium)
+        entry.parts.forEachIndexed { index, part ->
+            val details = listOfNotNull(entry.roleOf(part.ids), if (part.isKnown) drills.meaning(part.ids) else null)
+            Text("${part.ids}  " + details.joinToString(" · ").ifBlank { "—" }, color = colors[index % colors.size],
+                style = MaterialTheme.typography.bodyLarge, fontFamily = WordFont)
+        }
+        entry.roles?.phonetic?.let { phonetic ->
+            val family = resources.graph.phoneticFamily(phonetic, familiar).map { it.sign }.filter { it != sign }.take(6)
+            if (family.isNotEmpty()) Text("Звучат похоже: " + family.joinToString("  ") {
+                listOfNotNull(it, resources.engine.reading(it)?.takeIf(String::isNotBlank)).joinToString(" ")
+            }, style = MaterialTheme.typography.bodyMedium)
+        }
+    }
+    val words = remember(sign, cards) { cards.filter { sign in it.word && it.translation.isNotBlank() }.distinctBy { it.word }.take(5) }
+    if (words.isNotEmpty()) {
+        Text("В твоих словах", style = MaterialTheme.typography.titleSmall)
+        words.forEach { Text("${it.word} · ${it.translation}", style = MaterialTheme.typography.bodyMedium) }
+    }
+    Text("Посмотри, из чего состоит знак и что он значит. Дальше — компонент отдельно, на своём месте, потом весь знак.",
+        style = MaterialTheme.typography.bodySmall)
+}
+
+/**
+ * DeepSeek for one sign, only on request: an explanation from the checked analysis, an optional
+ * memory hint marked as invented, and dictation sentences from the user's words. Never used to grade.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun HanziAiPanel(sign: String, resources: StudyResources, drills: HanziDrills, cards: List<WordCard>, familiar: Set<String>,
+    inSession: Boolean = false, onSentences: (List<HanziDrill>) -> Unit) {
+    val context = LocalContext.current
+    val ai = remember(context) { ContextAi.get(context) }
+    val c by ai.settings.config.collectAsState()
+    val usage by ai.repository.usage.collectAsState()
+    val scope = rememberCoroutineScope()
+    val entry = resources.graph[sign]
+    val known = entry?.parts?.filter { it.isKnown }.orEmpty()
+    val partIds = known.map { it.ids }
+    val words = remember(sign, cards) { cards.filter { sign in it.word && it.word.studySigns().isNotEmpty() }.distinctBy { it.word }.take(12) }
+    fun payload(hint: Boolean) = HanziAi.explainPayload(sign,
+        resources.engine.reading(resources.engine.searchForm(sign)).orEmpty(),
+        resources.engine.charGloss(resources.engine.searchForm(sign)).orEmpty(), entry?.structure?.label,
+        entry?.radical?.takeIf(String::isNotBlank)?.let { r -> listOfNotNull(r, resources.radicals[r]?.name).joinToString(" — ") },
+        known.map { HanziAiPart(it.ids, entry?.roles?.let { roles -> when (it.ids) {
+            roles.semantic -> "semantic"
+            roles.phonetic -> "phonetic"
+            else -> null
+        } }, drills.meaning(it.ids)) }, words.map { it.word }, hint)
+    var explanation by remember(sign, c.model) { mutableStateOf<HanziAiExplanation?>(null) }
+    var loading by remember(sign) { mutableStateOf(false) }
+    var error by remember(sign) { mutableStateOf<String?>(null) }
+    var note by remember(sign) { mutableStateOf<String?>(null) }
+    var settings by remember { mutableStateOf(false) }
+    val enabled = c.enabled && c.consent && c.hasKey
+    LaunchedEffect(sign, c.model) {
+        explanation = ai.repository.savedHanziExplanation(payload(true), partIds) ?: ai.repository.savedHanziExplanation(payload(false), partIds)
+    }
+    fun ask(block: suspend () -> Unit) {
+        loading = true; error = null; note = null
+        scope.launch {
+            try { block() }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) { error = (e as? AiFailure)?.userMessage ?: "Не удалось получить ответ DeepSeek." }
+            finally { loading = false }
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        explanation?.let { e ->
+            Text("Разбор DeepSeek", style = MaterialTheme.typography.titleSmall)
+            Text(e.meaning, style = MaterialTheme.typography.bodyMedium)
+            e.parts.forEach { (ids, text) -> Text("$ids — $text", style = MaterialTheme.typography.bodyMedium) }
+            e.usage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            e.hint?.let {
+                Text("Придуманная подсказка для запоминания, а не происхождение знака:", style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.tertiary)
+                Text(it, style = MaterialTheme.typography.bodyMedium)
+            }
+            Text("Ответ DeepSeek может ошибаться; роли компонентов выше — из проверенной базы.",
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        when {
+            !enabled -> TextButton(onClick = { settings = true }) { Text("Разбор с ИИ: настроить DeepSeek") }
+            loading -> Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                Text("DeepSeek отвечает…", Modifier.padding(start = 10.dp), style = MaterialTheme.typography.bodySmall)
+            }
+            else -> {
+                val limited = usage.requests >= c.limit
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (explanation == null) OutlinedButton(enabled = !limited, onClick = {
+                        ask { explanation = ai.repository.explainHanzi(payload(false), partIds) }
+                    }) { Text("Разобрать с ИИ") }
+                    if (explanation?.hint == null) OutlinedButton(enabled = !limited, onClick = {
+                        ask { explanation = ai.repository.explainHanzi(payload(true), partIds) }
+                    }) { Text("Подсказка для запоминания") }
+                    if (words.isNotEmpty()) OutlinedButton(enabled = !limited, onClick = {
+                        ask {
+                            val allowed = familiar + sign
+                            val list = ai.repository.hanziSentences(HanziAi.sentencesPayload(sign, words.map { it.word to it.translation }, allowed),
+                                sign, words.map { it.word }, allowed)
+                            onSentences(list.map { s ->
+                                val answer = s.word.studySigns()
+                                HanziDrill(HanziDrillType.ContextAudio, answer.first(), answer,
+                                    clue = s.sentence.replaceFirst(s.word, "＿＿") + "\n" + s.translation, audio = s.sentence)
+                            })
+                            if (inSession) note = "Добавлено заданий: ${list.size} — после этого шага"
+                        }
+                    }) { Text("Диктант с ИИ") }
+                }
+                (error ?: note ?: if (limited) AI_LIMIT_MESSAGE else null)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            }
+        }
+    }
+    if (settings) AiSettingsDialog { settings = false }
+}
+
 private fun dueLabel(due: Long, now: Long): String {
     if (due <= now) return "сейчас"
     fun day(time: Long) = Calendar.getInstance().apply { timeInMillis = time }.let { it.get(Calendar.YEAR) * 400 + it.get(Calendar.DAY_OF_YEAR) }
@@ -374,10 +627,10 @@ private fun dueLabel(due: Long, now: Long): String {
 }
 
 @Composable
-private fun componentColors(): List<Color> = MaterialTheme.colorScheme.let { listOf(it.primary, it.tertiary, it.secondary) }
+internal fun componentColors(): List<Color> = MaterialTheme.colorScheme.let { listOf(it.primary, it.tertiary, it.secondary) }
 
 @Composable
-private fun HanziDiagram(data: HanziCharacterData, modifier: Modifier, color: @Composable (Int) -> Color) {
+internal fun HanziDiagram(data: HanziCharacterData, modifier: Modifier, color: @Composable (Int) -> Color) {
     val colors = data.strokeShapes.indices.map { color(it) }
     val surface = MaterialTheme.colorScheme.surfaceVariant
     val grid = MaterialTheme.colorScheme.outlineVariant
@@ -388,7 +641,7 @@ private fun HanziDiagram(data: HanziCharacterData, modifier: Modifier, color: @C
 }
 
 @Composable
-private fun rememberHanzi(sign: String): HanziCharacterData? {
+internal fun rememberHanzi(sign: String): HanziCharacterData? {
     val context = LocalContext.current
     val value by produceState<HanziCharacterData?>(null, context, sign) {
         try { value = HanziStrokeDataRepository.get(context).load(sign) }
@@ -398,7 +651,7 @@ private fun rememberHanzi(sign: String): HanziCharacterData? {
     return value
 }
 
-private fun signClue(sign: String, engine: ZhEngine): String {
+internal fun signClue(sign: String, engine: ZhEngine): String {
     val dictionarySign = engine.searchForm(sign)
     return listOfNotNull(engine.reading(dictionarySign)?.takeIf(String::isNotBlank), engine.charGloss(dictionarySign))
         .joinToString(" · ")
@@ -412,10 +665,21 @@ private data class DrillOutcome(val check: HandwritingCheck, val similar: String
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ColumnScope.DrillView(task: HanziDrill, resources: StudyResources, store: HanziProgressStore,
-    review: HanziWordReview?,
+    review: HanziWordReview?, drills: HanziDrills, cards: List<WordCard>, ladder: (String) -> List<HanziDrill>,
+    onPractice: (List<HanziDrill>) -> Unit,
     onResult: (String, HanziSkill, HandwritingIssue?, String?, String?, HandwritingIssue?) -> Unit, onWordResult: (Boolean) -> Unit,
     onNext: (Boolean) -> Unit) {
     val context = LocalContext.current
+    if (task.type == HanziDrillType.Study) {
+        val familiar = remember(cards) { cards.flatMap { it.word.studySigns() }.toSet() }
+        Text(task.type.title, style = MaterialTheme.typography.titleMedium)
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            SignStudyCard(task.subject, resources, drills, cards, familiar)
+            HanziAiPanel(task.subject, resources, drills, cards, familiar, inSession = true, onSentences = onPractice)
+        }
+        Button(onClick = { onNext(true) }, modifier = Modifier.fillMaxWidth()) { Text("Дальше") }
+        return
+    }
     val scope = rememberCoroutineScope()
     var failed by remember { mutableStateOf(false) }
     val required = task.required
@@ -466,7 +730,8 @@ private fun ColumnScope.DrillView(task: HanziDrill, resources: StudyResources, s
     }
     // position indexes the signs to write (task.required), not every sign of the word.
     var position by remember { mutableIntStateOf(0) }
-    var showing by remember { mutableStateOf(task.type == HanziDrillType.Copy || task.type == HanziDrillType.Order) }
+    val timed = task.type == HanziDrillType.Copy || task.type == HanziDrillType.PartAlone
+    var showing by remember { mutableStateOf(timed || task.type == HanziDrillType.Order) }
     var seconds by remember { mutableIntStateOf(3) }
     var results by remember { mutableStateOf<List<DrillOutcome>?>(null) }
     var checking by remember { mutableStateOf(false) }
@@ -493,9 +758,12 @@ private fun ColumnScope.DrillView(task: HanziDrill, resources: StudyResources, s
             "Допиши недостающий компонент на его место").filter(String::isNotBlank).joinToString("\n")
         HanziDrillType.Add -> listOf(signClue(task.subject, resources.engine), task.clue, "Напиши получившийся знак")
             .filter(String::isNotBlank).joinToString("\n")
+        HanziDrillType.PartAlone -> if (showing) task.clue else "${task.clue}\nНапиши компонент по памяти"
+        HanziDrillType.Radical -> "${task.clue}\nНапиши этот ключ"
+        HanziDrillType.KeyFamily -> "${task.clue}\nНапиши знаки по значениям"
         else -> task.clue
     }
-    if (showing && task.type == HanziDrillType.Copy) LaunchedEffect(seconds) {
+    if (showing && timed) LaunchedEffect(seconds) {
         delay(seconds * 1000L)
         showing = false
     }
@@ -510,7 +778,7 @@ private fun ColumnScope.DrillView(task: HanziDrill, resources: StudyResources, s
         if (speaker.message.isNotBlank()) Text(speaker.message, style = MaterialTheme.typography.bodySmall)
     }
     if (showing) {
-        if (task.type == HanziDrillType.Copy) {
+        if (timed) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(3, 5, 8).forEach { time ->
                     FilterChip(selected = seconds == time, onClick = { seconds = time }, label = { Text("$time с") })
@@ -535,7 +803,11 @@ private fun ColumnScope.DrillView(task: HanziDrill, resources: StudyResources, s
         if (checking || results != null) return
         if (card != null) onWordResult(false)
         else {
-            val signs = if (task.type.skill == HanziSkill.Dictation) required.map { task.answer[it] }.distinct() else listOf(task.subject)
+            val signs = when {
+                task.type.skill == HanziSkill.Dictation || task.type == HanziDrillType.KeyFamily -> required.map { task.answer[it] }.distinct()
+                task.type.component -> listOf(task.answer.first())
+                else -> listOf(task.subject)
+            }
             for (sign in signs) onResult(sign, task.type.skill, HandwritingIssue.Recall, structure?.parts?.getOrNull(task.part ?: -1)?.ids, null, null)
         }
         results = required.map { DrillOutcome(HandwritingCheck(HandwritingIssue.Recall)) }
@@ -583,6 +855,27 @@ private fun ColumnScope.DrillView(task: HanziDrill, resources: StudyResources, s
         if (task.contrast != null && result.issue != null) task.contrast.difference?.let {
             Text(it, style = MaterialTheme.typography.bodySmall)
         }
+        // A miss in one component is practised in that component, not by writing the whole sign again.
+        if (!result.passed && !task.type.component && layoutPart == null && entry != null) {
+            val sign = data.character
+            val weak = if (result.issue == HandwritingIssue.Missing) entry.parts.indices.firstOrNull { part ->
+                val expected = entry.strokesFor(part)
+                expected.isNotEmpty() && expected.none { it in result.matching }
+            } else null
+            val practice = remember(sign, weak, result) { when {
+                weak != null -> drills.partPractice(sign, weak)
+                result.issue == HandwritingIssue.Recall || result.issue == HandwritingIssue.Confusion -> ladder(sign)
+                else -> emptyList()
+            } }
+            var added by remember(sign, result) { mutableStateOf(false) }
+            if (practice.isNotEmpty()) OutlinedButton(enabled = !added, onClick = { added = true; onPractice(practice) }) {
+                Text(when {
+                    added -> "Добавлено после этого задания"
+                    weak != null -> "Потренировать ${entry.parts[weak].ids}"
+                    else -> "Разобрать $sign по шагам"
+                })
+            }
+        }
     }
     if (inkFailed) Text("Не удалось сохранить образец почерка", style = MaterialTheme.typography.bodySmall)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -623,11 +916,16 @@ private fun ColumnScope.DrillView(task: HanziDrill, resources: StudyResources, s
                     }
                 }
                 val bySign = comparisons.indices.groupBy {
-                    if (card != null || task.type.skill == HanziSkill.Dictation) task.answer[required[it]] else task.subject
+                    when {
+                        card != null || task.type.skill == HanziSkill.Dictation || task.type == HanziDrillType.KeyFamily ->
+                            task.answer[required[it]]
+                        task.type.component -> task.answer.first()
+                        else -> task.subject
+                    }
                 }
                 // Copying right after the model, or after the stroke order animation, is not recall:
                 // a success there only lets the sign come back later as a real memory task.
-                val prompted = task.type == HanziDrillType.Copy || task.type == HanziDrillType.Order
+                val prompted = timed || task.type == HanziDrillType.Order
                 for ((sign, indices) in bySign) {
                     val i = indices.firstOrNull { !comparisons[it].check.passed } ?: indices.first()
                     val (result, similar) = comparisons[i]

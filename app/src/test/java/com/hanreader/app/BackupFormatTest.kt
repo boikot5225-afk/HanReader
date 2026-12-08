@@ -25,12 +25,14 @@ class BackupFormatTest {
         val hanzi = com.hanreader.app.writing.HanziBackup(
             mapOf("请" to """{"goal":"Write","known":false,"skills":{"Memory":[2,3,86400000]},"mistakes":[]}"""),
             mapOf("请" to "[[[0.1,0.2],[0.3,0.2]]]", "𠂊" to "[]"),
+            mapOf("青" to """{"skill":[1,2,86400000],"misses":["请"]}"""),
         )
         val decoded = BackupFormat.decode(BackupFormat.encode(Backup(1, emptyList(), emptyList(), emptyList(), hanzi = hanzi))).hanzi!!
         assertEquals(setOf("请"), decoded.profiles.keys)
         assertEquals(org.json.JSONObject(hanzi.profiles.getValue("请")).toString(), org.json.JSONObject(decoded.profiles.getValue("请")).toString())
         assertEquals(org.json.JSONArray(hanzi.ink.getValue("请")).toString(), decoded.ink["请"])
         assertEquals("[]", decoded.ink["𠂊"])
+        assertEquals(org.json.JSONObject(hanzi.parts.getValue("青")).toString(), org.json.JSONObject(decoded.parts.getValue("青")).toString())
         assertEquals(null, BackupFormat.decode(BackupFormat.encode(Backup(1, emptyList(), emptyList(), emptyList()))).hanzi)
     }
 

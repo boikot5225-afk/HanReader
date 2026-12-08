@@ -1,0 +1,34 @@
+package com.hanreader.app.ai
+
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class HanziAiTest {
+    @Test fun anExplanationKeepsOnlyTheSentPartsAndAHintOnlyWhenAsked() {
+        val reply = """{"meaning":"озеро","parts":[{"ids":"氵","note":"вода"},{"ids":"古","note":"выдумка"}],
+            |"usage":"湖水","hint":"Для запоминания: вода у 胡"}""".trimMargin()
+        val plain = HanziAi.parseExplain(reply, listOf("氵", "胡"), hint = false)
+        assertEquals(listOf("氵" to "вода"), plain.parts)
+        assertNull(plain.hint)
+        assertEquals("Для запоминания: вода у 胡", HanziAi.parseExplain(reply, listOf("氵", "胡"), hint = true).hint)
+        assertThrows(AiResponseFailure::class.java) { HanziAi.parseExplain("""{"parts":[]}""", listOf("氵"), false) }
+    }
+
+    @Test fun dictationSentencesUseTheUsersWordAndKnownSignsOnly() {
+        val known = "我们明天去开会你有什么建议吗".map(Char::toString).toSet()
+        val reply = """{"sentences":[
+            |{"sentence":"我们明天去开会议。","word":"会议","translation":"Завтра идём на собрание."},
+            |{"sentence":"你有什么建议吗？","word":"建议","translation":"Есть предложения?"},
+            |{"sentence":"我们明天开会议。","word":"协议","translation":"чужое слово"},
+            |{"sentence":"我们3点开会议。","word":"会议","translation":"цифра"},
+            |{"sentence":"我们讨论会议。","word":"会议","translation":"незнакомые знаки"}]}""".trimMargin()
+        val sentences = HanziAi.parseSentences(reply, "议", listOf("会议", "建议"), known)
+        assertEquals(listOf("我们明天去开会议。", "你有什么建议吗？"), sentences.map { it.sentence })
+        assertEquals(sentences, HanziAi.parseSentences(HanziAi.json(sentences).toString(), "议", listOf("会议", "建议"), known))
+    }
+}

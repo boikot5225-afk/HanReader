@@ -198,4 +198,86 @@ class HanziStudyTest {
         val signs = hanziContrasts.flatMap { it.signs }
         assertEquals(signs.size, signs.toSet().size)
     }
+
+    private val radicals = File("src/main/assets/hanzi/radicals.tsv").useLines { HanziRadicals.read(it) }
+
+    @Test fun everyRadicalOfTheComponentDataHasANameAndNumber() {
+        val used = File("src/main/assets/hanzi/components.tsv").useLines { lines ->
+            lines.filterNot { it.startsWith('#') }.mapNotNull { it.split('\t').getOrNull(2)?.takeIf(String::isNotBlank) }.toSet()
+        }
+        assertTrue(used.size > 150)
+        assertEquals(emptyList<String>(), used.filter { radicals[it] == null }.sorted())
+        assertEquals(HanziRadical("氵", 85, "вода (слева)"), radicals["氵"])
+        assertEquals((1..214).toSet(), (1..214).filter { radicals.forms(it).isNotEmpty() }.toSet())
+    }
+
+    @Test fun aSignBecomesHardAfterRepeatedMissesOrALapseAndRecoversAfterAStreak() {
+        val now = 1_000_000_000L
+        var profile = HanziProfile()
+        profile = profile.record(HanziSkill.Memory, HandwritingIssue.Missing, "青", null, now)
+        assertFalse(profile.difficult)
+        profile = profile.record(HanziSkill.Memory, null, null, null, now)
+            .record(HanziSkill.Memory, HandwritingIssue.Recall, null, null, now)
+        assertTrue(profile.difficult)
+        assertEquals("青", profile.weakPart())
+        // Structure exercises do not count as recall.
+        assertEquals(3, profile.record(HanziSkill.Structure, HandwritingIssue.Missing, null, null, now).recent.size)
+        repeat(3) { profile = profile.record(HanziSkill.Memory, null, null, null, now) }
+        assertFalse(profile.difficult)
+        assertTrue(profile.copy(hard = true).difficult)
+        val confident = HanziProfile(skills = mapOf(HanziSkill.Memory to HanziSkillProgress(3, 3, now - 1)), recent = listOf(true, true, true))
+        val forgotten = confident.record(HanziSkill.Memory, HandwritingIssue.Recall, null, null, now)
+        assertEquals(1, forgotten.lapses)
+        assertTrue(forgotten.difficult)
+    }
+
+    @Test fun aComponentKeepsTheSignsWhereItWasForgotten() {
+        val now = 1_000_000_000L
+        val part = HanziPartProgress().record(false, "请", now).record(false, "情", now)
+        assertEquals(listOf("情", "请"), part.misses)
+        assertTrue(part.weak(now))
+        assertEquals(listOf("情"), part.written("请").misses)
+        assertEquals(listOf("请"), part.record(true, "情", now).misses)
+        assertFalse(HanziPartProgress().weak(now))
+    }
+
+    @Test fun aHardSignIsStudiedStepByStepFromItsWeakComponent() {
+        val now = 1_000_000_000L
+        val planner = HanziDrills(data, setOf("请", "清", "情"), radicals)
+        val hard = HanziProfile(goal = HanziGoal.Write, hard = true)
+            .record(HanziSkill.Memory, HandwritingIssue.Missing, "青", null, now - 700_000)
+        val ladder = planner.ladder("请", hard, emptyMap(), now)
+        assertEquals(listOf(HanziDrillType.Study, HanziDrillType.PartAlone, HanziDrillType.MissingPart, HanziDrillType.Copy),
+            ladder.map { it.type })
+        assertEquals(listOf("青"), ladder[1].answer)
+        assertEquals(1, ladder[2].part)
+        // A component that is already confident is practised in another sign instead of alone.
+        val known = mapOf("青" to HanziPartProgress(HanziSkillProgress(3, 3, now + 86_400_000L)))
+        val transfer = planner.ladder("请", hard, known, now)
+        assertTrue(transfer.none { it.type == HanziDrillType.PartAlone })
+        assertTrue(transfer[2].type == HanziDrillType.MissingPart && transfer[2].subject != "请")
+        val daily = planner.daily(mapOf("请" to hard), emptyList(), now)
+        assertEquals(ladder, daily.take(ladder.size))
+        assertTrue(daily.none { it.type == HanziDrillType.Memory && it.subject == "请" })
+    }
+
+    @Test fun radicalDrillsUseTheNameTheSignsAndTheCheckedMeaningComponent() {
+        val planner = HanziDrills(data, setOf("湖", "清", "海"), radicals) { if (it == "湖") "hú · озеро" else "?" }
+        val (water, signs) = planner.radicalsOf(listOf("湖", "清", "海", "请")).first()
+        assertEquals("氵", water.form)
+        assertEquals(setOf("湖", "清", "海"), signs.toSet())
+        val fresh = planner.radical(water, signs, null)
+        assertEquals(HanziDrillType.Radical, fresh.first().type)
+        assertEquals(listOf("氵"), fresh.first().answer)
+        assertTrue(fresh.first().clue.contains("вода"))
+        val family = fresh.single { it.type == HanziDrillType.KeyFamily }
+        assertEquals(3, family.answer.size)
+        val learned = planner.radical(water, signs, HanziPartProgress(HanziSkillProgress(1, 1, 0)))
+        assertEquals(HanziDrillType.KeyFamily, learned.first().type)
+        val meaning = planner.meaningPart("湖")!!
+        assertEquals(listOf("氵"), meaning.answer)
+        assertTrue(meaning.clue.startsWith("湖 · hú · озеро"))
+        assertNull(planner.meaningPart("思"))
+        assertTrue(HanziDrillType.MeaningPart.component && !HanziDrillType.KeyFamily.component)
+    }
 }

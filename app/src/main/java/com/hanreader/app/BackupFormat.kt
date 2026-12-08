@@ -219,6 +219,8 @@ object BackupFormat {
                     runCatching { JSONObject(json) }.getOrNull()?.let { put(sign, it) } } })
                 put("ink", JSONObject().apply { hanzi.ink.forEach { (sign, json) ->
                     runCatching { JSONArray(json) }.getOrNull()?.let { put(sign, it) } } })
+                put("parts", JSONObject().apply { hanzi.parts.forEach { (part, json) ->
+                    runCatching { JSONObject(json) }.getOrNull()?.let { put(part, it) } } })
             })
         }
         return root.toString(2)
@@ -352,7 +354,7 @@ object BackupFormat {
                 fun texts(key: String) = section.optJSONObject(key)?.let { items ->
                     items.keys().asSequence().take(100_000).associateWith { items.get(it).toString() }
                 }.orEmpty()
-                com.hanreader.app.writing.HanziBackup(texts("profiles"), texts("ink"))
+                com.hanreader.app.writing.HanziBackup(texts("profiles"), texts("ink"), texts("parts"))
             }
             return Backup(root.optLong("exportedAt", 0L), cards, examples, settings, known, names, sources, library, meanings, splits, activity,
                 aiChecks = checks, wordHistory = history, hanzi = hanzi)

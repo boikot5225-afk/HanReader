@@ -54,8 +54,26 @@ internal data class HanziProfile(
     val skills: Map<HanziSkill, HanziSkillProgress> = emptyMap(),
     val mistakes: List<HanziMistake> = emptyList(),
     val correction: HanziMistake? = null,
+    /** Marked by the user as hard to remember. */
+    val hard: Boolean = false,
+    /** Graded writing without help (memory, dictation), oldest first: true when the sign was written. */
+    val recent: List<Boolean> = emptyList(),
+    /** Times the sign was forgotten after it was confident; three successes in a row reset it. */
+    val lapses: Int = 0,
 ) {
     fun skill(skill: HanziSkill) = skills[skill] ?: HanziSkillProgress()
+
+    /**
+     * A hard sign gets a step-by-step analysis instead of plain repetition: marked by the user,
+     * two misses among the last five graded attempts, or forgotten after it was confident.
+     */
+    val difficult: Boolean get() = hard || !streak() && (recent.takeLast(5).count { !it } >= 2 || lapses > 0)
+
+    private fun streak() = recent.size >= 3 && recent.takeLast(3).all { it }
+
+    /** The component forgotten most often in the recent mistakes of this sign. */
+    fun weakPart(): String? = mistakes.asSequence().filter { !it.soft && it.component != null }.take(8)
+        .groupingBy { it.component!! }.eachCount().maxByOrNull { it.value }?.key
     /**
      * A remark keeps the success and goes to the history only. It becomes the next correction
      * when the same remark was already among the recent ones: a habit, not a single slip.
@@ -67,20 +85,50 @@ internal data class HanziProfile(
         val habit = note?.takeIf { mistakes.take(5).any { it.issue == note.issue && it.skill == skill } }
         val logged = mistake ?: note
         val previous = skill(skill)
-        return copy(skills = skills + (skill to previous.rate(mistake == null, now)),
+        val graded = skill != HanziSkill.Structure
+        val history = if (graded) (recent + (mistake == null)).takeLast(8) else recent
+        // Confident before this check: its due date has usually come, so the level counts, not the status.
+        val lapse = graded && mistake != null && previous.successes >= 2
+        val updated = copy(skills = skills + (skill to previous.rate(mistake == null, now)),
             mistakes = if (logged != null) (listOf(logged) + mistakes).take(24) else mistakes,
-            correction = mistake ?: habit ?: correction?.takeUnless { it.skill == skill })
+            correction = mistake ?: habit ?: correction?.takeUnless { it.skill == skill },
+            recent = history, lapses = lapses + if (lapse) 1 else 0)
+        return if (updated.streak()) updated.copy(lapses = 0) else updated
     }
 
     fun toggleGoal(target: HanziGoal) = copy(goal = if (goal == target) null else target)
 }
 
+/**
+ * A component (氵, 攵, 青) across all signs: its own interval and the signs where it was forgotten.
+ * A sign written correctly later leaves [misses]; a weak component gets its own exercises.
+ */
+internal data class HanziPartProgress(val progress: HanziSkillProgress = HanziSkillProgress(), val misses: List<String> = emptyList()) {
+    fun record(passed: Boolean, sign: String?, now: Long) = HanziPartProgress(progress.rate(passed, now),
+        if (passed) misses - sign.orEmpty() else (listOfNotNull(sign) + misses).distinct().take(8))
+
+    fun written(sign: String) = if (sign in misses) copy(misses = misses - sign) else this
+
+    fun weak(now: Long) = misses.isNotEmpty() && progress.status(now) != HanziStatus.Confident
+}
+
 /** Character progress and the last handwriting of each sign, as stored: one JSON text per sign. */
-data class HanziBackup(val profiles: Map<String, String>, val ink: Map<String, String>)
+data class HanziBackup(val profiles: Map<String, String>, val ink: Map<String, String>, val parts: Map<String, String> = emptyMap())
 
 internal class HanziProgressStore(context: Context) {
     private val storage = context.getSharedPreferences("hanzi_character_progress", Context.MODE_PRIVATE)
+    private val partStorage = context.getSharedPreferences("hanzi_component_progress", Context.MODE_PRIVATE)
     private val inkDir = File(context.filesDir, "hanzi-ink")
+
+    fun parts(): Map<String, HanziPartProgress> = partStorage.all.mapNotNull { (part, value) ->
+        (value as? String)?.let { decodePart(it) }?.let { part to it }
+    }.toMap()
+
+    fun savePart(part: String, value: HanziPartProgress) {
+        val json = JSONObject().put("skill", JSONArray().put(value.progress.successes).put(value.progress.attempts).put(value.progress.due))
+            .put("misses", JSONArray(value.misses))
+        partStorage.edit().putString(part, json.toString()).apply()
+    }
 
     fun all(): Map<String, HanziProfile> = storage.all.mapNotNull { (sign, value) ->
         (value as? String)?.let { decode(it) }?.let { sign to it }
@@ -93,6 +141,8 @@ internal class HanziProgressStore(context: Context) {
             } })
             .put("mistakes", JSONArray(profile.mistakes.map(::encodeMistake)))
             .put("correction", profile.correction?.let(::encodeMistake))
+            .put("hard", profile.hard).put("recent", profile.recent.joinToString("") { if (it) "1" else "0" })
+            .put("lapses", profile.lapses)
         storage.edit().putString(sign, json.toString()).apply()
     }
 
@@ -128,7 +178,8 @@ internal class HanziProgressStore(context: Context) {
                 ?.takeIf(Character::isValidCodePoint) ?: return@mapNotNull null
             runCatching { String(Character.toChars(code)) to AtomicFile(file).readFully().decodeToString() }.getOrNull()
         }.toMap()
-        HanziBackup(storage.all.mapNotNull { (sign, value) -> (value as? String)?.let { sign to it } }.toMap(), ink)
+        HanziBackup(storage.all.mapNotNull { (sign, value) -> (value as? String)?.let { sign to it } }.toMap(), ink,
+            partStorage.all.mapNotNull { (part, value) -> (value as? String)?.let { part to it } }.toMap())
     }
 
     /** Replaces everything with the copy; entries that do not parse are skipped. */
@@ -136,6 +187,9 @@ internal class HanziProgressStore(context: Context) {
         val editor = storage.edit().clear()
         backup.profiles.forEach { (sign, json) -> if (sign.isNotEmpty() && decode(json) != null) editor.putString(sign, json) }
         editor.commit()
+        val parts = partStorage.edit().clear()
+        backup.parts.forEach { (part, json) -> if (part.isNotEmpty() && decodePart(json) != null) parts.putString(part, json) }
+        parts.commit()
         inkDir.deleteRecursively()
         backup.ink.forEach { (sign, json) ->
             val drawing = runCatching { JSONArray(json) }.getOrNull() ?: return@forEach
@@ -174,7 +228,16 @@ internal class HanziProgressStore(context: Context) {
         val history = json.optJSONArray("mistakes") ?: JSONArray()
         HanziProfile(HanziGoal.entries.firstOrNull { it.name == json.optString("goal") }, json.optBoolean("known"), skills,
             (0 until history.length()).mapNotNull { history.optJSONObject(it)?.let(::decodeMistake) },
-            json.optJSONObject("correction")?.let(::decodeMistake))
+            json.optJSONObject("correction")?.let(::decodeMistake), json.optBoolean("hard"),
+            json.optString("recent").takeLast(8).map { it == '1' }, json.optInt("lapses"))
+    }.getOrNull()
+
+    private fun decodePart(value: String): HanziPartProgress? = runCatching {
+        val json = JSONObject(value)
+        val data = json.getJSONArray("skill")
+        val misses = json.optJSONArray("misses") ?: JSONArray()
+        HanziPartProgress(HanziSkillProgress(data.optInt(0), data.optInt(1), data.optLong(2)),
+            (0 until misses.length()).mapNotNull { misses.optString(it).ifBlank { null } })
     }.getOrNull()
 
     private companion object {

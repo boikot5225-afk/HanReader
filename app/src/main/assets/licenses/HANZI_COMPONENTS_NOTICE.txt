@@ -16,3 +16,8 @@ unmodified copy of the input is available at the pinned revision above.
 The included MAKEMEAHANZI-LGPL-3.txt and MAKEMEAHANZI-GPL-3.txt contain the
 license terms. The existing graphics.txt-derived stroke archive retains its
 separate Arphic Public License.
+
+assets/hanzi/radicals.tsv is written for HanReader: the 214 Kangxi radical
+numbers (Unicode Kangxi Radicals block) with the radical forms used in
+components.tsv and traditional Russian radical names. The names are not
+taken from Make Me a Hanzi and are not etymologies.
