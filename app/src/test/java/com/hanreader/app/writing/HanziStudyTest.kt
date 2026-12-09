@@ -156,6 +156,31 @@ class HanziStudyTest {
         assertTrue(HandwritingIssue.Layout !in result.remarks)
     }
 
+    @Test fun aCompoundStrokeWithOtherProportionsIsStillTheSameStroke() {
+        // From a user's screenshot: 卷 with the 𠃌 of 㔾 narrow and tall was rejected as «Не та черта».
+        val model = medians("卷")
+        val parts = data["卷"]!!.strokeComponents
+        fun with(hook: List<Pair<Float, Float>>) = model.toMutableList().also { it[6] = hook.map { (x, y) -> StrokePoint(x, y) } }
+        assertTrue(WholeHanziMatcher.check(with(listOf(.5f to .575f, .545f to .575f, .545f to .8f, .5f to .78f)), model, components = parts).passed)
+        // A plain 竖 or 撇 in its place is another stroke.
+        assertFalse(WholeHanziMatcher.check(with(listOf(.545f to .575f, .545f to .8f)), model, components = parts).passed)
+        assertFalse(WholeHanziMatcher.check(with(listOf(.6f to .575f, .45f to .8f)), model, components = parts).passed)
+    }
+
+    @Test fun aMissingComponentMayBeWrittenTogetherWithTheShownPart() {
+        // From a user's screenshot: in 嘎 the user wrote 口 and also went over the shown 戛 — «Есть лишние черты».
+        val model = medians("嘎")
+        val components = data["嘎"]!!.strokeComponents
+        val mouth = model.indices.filter { components[it] == 0 }
+        val shifted = model.map { stroke -> stroke.map { it.copy(x = it.x + .02f, y = it.y - .015f) } }
+        assertTrue(WholeHanziMatcher.checkPart(mouth.map { shifted[it] }, model, mouth, components).passed)
+        assertTrue(WholeHanziMatcher.checkPart(shifted, model, mouth, components).passed)
+        val small = shifted.map { stroke -> stroke.map { StrokePoint(it.x * .7f + .1f, it.y * .7f + .1f) } }
+        assertTrue(WholeHanziMatcher.checkPart(small, model, mouth, components).passed)
+        val scribble = listOf(StrokePoint(.1f, .9f), StrokePoint(.3f, .95f))
+        assertEquals(HandwritingIssue.Extra, WholeHanziMatcher.checkPart(mouth.map { shifted[it] } + listOf(scribble), model, mouth, components).issue)
+    }
+
     @Test fun swappedComponentsAndAnotherSignAreRejected() {
         val model = medians("明")
         val parts = data["明"]!!.strokeComponents

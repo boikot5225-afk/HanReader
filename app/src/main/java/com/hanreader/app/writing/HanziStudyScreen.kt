@@ -908,9 +908,9 @@ private fun ColumnScope.DrillView(task: HanziDrill, resources: StudyResources, s
             scope.launch {
                 val comparisons = withContext(Dispatchers.Default) {
                     prepared.answers.mapIndexed { i, model ->
-                        val genuine = WholeHanziMatcher.check(handwriting[i],
-                            if (layoutPart != null) strokes.map { model.medians[it] } else model.medians, anchored = layoutPart != null,
-                            components = if (layoutPart == null) resources.graph[model.character]?.strokeComponents.orEmpty() else emptyList())
+                        val components = resources.graph[model.character]?.strokeComponents.orEmpty()
+                        val genuine = if (layoutPart != null) WholeHanziMatcher.checkPart(handwriting[i], model.medians, strokes, components)
+                            else WholeHanziMatcher.check(handwriting[i], model.medians, components = components)
                         val similar = WholeHanziMatcher.closerAlternative(handwriting[i], genuine, prepared.similar[model.character].orEmpty())
                         DrillOutcome(if (similar != null) genuine.copy(issue = HandwritingIssue.Confusion, remarks = emptyList()) else genuine, similar)
                     }

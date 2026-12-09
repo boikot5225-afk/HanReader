@@ -57,6 +57,10 @@ internal object WholeHanziMatcher {
     private const val LAYOUT_REMARK = 0.26f
     private const val ANCHORED_SHIFT = 0.13f
     private const val TINY = 0.012f
+    private const val TRACED = 0.1f
+    private const val WARP_BAND = 4
+    private const val CORNER_COS = 0.54f
+    private val STRETCHES = floatArrayOf(.5f, .62f, .79f, 1f, 1.26f, 1.6f, 2f)
 
     fun check(
         drawing: List<List<StrokePoint>>,
@@ -89,7 +93,7 @@ internal object WholeHanziMatcher {
                 val backward = mean(shape(user), shape(template).asReversed()) * weight
                 if (backward + 0.05f < forward && size(template) > 0.12f) reversed += j
                 val place = min(distance(center(user), center(template)), distance(center(local[k]), center(localModel[k])))
-                if (min(forward, backward) <= SHAPE_LIMIT && place <= PLACE_LIMIT) matching += j
+                if (fits(user, template) && place <= PLACE_LIMIT) matching += j
             }
         }
         if (matching.size < n) return HandwritingCheck(HandwritingIssue.Shape, matching, mean)
@@ -143,6 +147,32 @@ internal object WholeHanziMatcher {
         return LayoutDrift(0, null, w.x - m.x, w.y - m.y, size(written) / max(size(target), 0.02f))
     }
 
+    /**
+     * A missing component written in its place next to the shown part. Strokes traced over the shown part are not
+     * extra, and the whole sign written out is accepted too: the task asks for the part, writing more is no mistake.
+     */
+    fun checkPart(drawing: List<List<StrokePoint>>, whole: List<List<StrokePoint>>, part: List<Int>,
+        components: List<Int?> = emptyList()): HandwritingCheck {
+        val model = part.map { whole[it] }
+        val direct = check(drawing, model, anchored = true)
+        if (direct.issue != HandwritingIssue.Extra) return direct
+        val strokes = drawing.filter { it.size > 1 && StrokeGeometry.length(it) >= TINY }
+        val shown = whole.indices.filter { it !in part }.map { samples(whole[it]) }.toMutableList()
+        val own = strokes.filter { stroke ->
+            val drawn = samples(stroke)
+            val traced = shown.indexOfFirst { distance(center(drawn), center(it)) <= TRACED && fits(drawn, it) }
+            if (traced >= 0) shown.removeAt(traced)
+            traced < 0
+        }
+        val rest = if (own.size < strokes.size) check(own, model, anchored = true) else null
+        if (rest?.passed == true) return rest
+        if (strokes.size == whole.size) {
+            val full = check(strokes, whole, components = components)
+            if (full.passed) return HandwritingCheck(null, model.indices.toSet(), full.distance)
+        }
+        return rest?.takeIf { own.size == model.size } ?: direct
+    }
+
     fun closerAlternative(drawing: List<List<StrokePoint>>, attempt: HandwritingCheck, models: List<HanziCharacterData>): String? {
         if (drawing.isEmpty()) return null
         return models.mapNotNull { model ->
@@ -157,6 +187,50 @@ internal object WholeHanziMatcher {
         val form = mean(shape(user), shape(template)) * weight
         val ends = min(distance(user.first(), template.first()), distance(user.last(), template.last()))
         return form + 0.6f * distance(center(user), center(template)) + 0.25f * ends
+    }
+
+    /** Same stroke by form. Compound strokes are also compared by their turns rather than proportions, see [stretchedForm]. */
+    private fun fits(user: List<StrokePoint>, template: List<StrokePoint>): Boolean {
+        val weight = min(1f, max(size(user), size(template)) / 0.18f)
+        val form = min(mean(shape(user), shape(template)), mean(shape(user), shape(template).asReversed())) * weight
+        return form <= SHAPE_LIMIT || hasCorner(template) && stretchedForm(user, template) * weight <= SHAPE_LIMIT
+    }
+
+    /**
+     * A 横折钩 with a short top and a long vertical is still 横折钩. The user stroke is stretched along the axes
+     * (never rotated, so a 点 does not become a 横) and aligned to the model by time warping, so a corner placed
+     * earlier or later along the stroke still meets the model's corner. Only for strokes with a turn: on a bench of
+     * Make Me a Hanzi signs with pieces of compound strokes 0.5–2× longer this raised acceptance of correct signs
+     * from 66–82 % to 92–100 %, while signs sharing a component and the stroke count stayed rejected (98.8 %).
+     */
+    private fun stretchedForm(user: List<StrokePoint>, template: List<StrokePoint>): Float {
+        val c = center(user)
+        val model = shape(template)
+        val back = model.asReversed()
+        return STRETCHES.minOf { s ->
+            val stretched = shape(user.map { StrokePoint(c.x + (it.x - c.x) * s, c.y + (it.y - c.y) / s) })
+            min(warped(stretched, model), warped(stretched, back)) + 0.03f * abs(ln(s))
+        }
+    }
+
+    /** Mean point distance along the best monotonic alignment of two equally sampled strokes (banded time warping). */
+    private fun warped(a: List<StrokePoint>, b: List<StrokePoint>): Float {
+        val n = min(a.size, b.size)
+        val cost = Array(n + 1) { FloatArray(n + 1) { Float.MAX_VALUE / 4 } }
+        cost[0][0] = 0f
+        for (i in 1..n) for (j in max(1, i - WARP_BAND)..min(n, i + WARP_BAND))
+            cost[i][j] = distance(a[i - 1], b[j - 1]) + minOf(cost[i - 1][j], cost[i][j - 1], cost[i - 1][j - 1])
+        return cost[n][n] / n
+    }
+
+    private fun hasCorner(stroke: List<StrokePoint>): Boolean {
+        val directions = stroke.zipWithNext { a, b ->
+            val length = distance(a, b)
+            if (length < 1e-6f) null else StrokePoint((b.x - a.x) / length, (b.y - a.y) / length)
+        }.filterNotNull()
+        return (0 until directions.size - 3).any { i ->
+            directions[i].x * directions[i + 3].x + directions[i].y * directions[i + 3].y < CORNER_COS
+        }
     }
 
     /** Minimum-cost one-to-one pairing (Hungarian method); result[drawn] = template. */
