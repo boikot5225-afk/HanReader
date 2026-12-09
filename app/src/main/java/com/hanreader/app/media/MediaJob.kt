@@ -11,7 +11,8 @@ import java.io.File
  */
 class MediaJob(val dir: File) {
 
-    data class Spec(val uri: String, val title: String, val language: String, val sentenceEnd: String)
+    data class Spec(val uri: String, val title: String, val language: String, val sentenceEnd: String,
+                    val reviewText: Boolean = false)
 
     /** The decoded sound and its cuts: samples [from, to) of each piece. */
     data class Layout(val samples: Long, val durationMs: Long, val video: Boolean, val pieces: List<Pair<Long, Long>>)
@@ -27,14 +28,22 @@ class MediaJob(val dir: File) {
     fun create(spec: Spec) {
         delete()
         dir.mkdirs()
+        saveSpec(spec)
+    }
+
+    private fun saveSpec(spec: Spec) {
         write(specFile, JSONObject().put("uri", spec.uri).put("title", spec.title).put("language", spec.language)
-            .put("sentenceEnd", spec.sentenceEnd).toString())
+            .put("sentenceEnd", spec.sentenceEnd).put("reviewText", spec.reviewText).toString())
     }
 
     fun spec(): Spec? = runCatching {
         val o = JSONObject(specFile.readText())
-        Spec(o.getString("uri"), o.getString("title"), o.getString("language"), o.getString("sentenceEnd"))
+        Spec(o.getString("uri"), o.getString("title"), o.getString("language"), o.getString("sentenceEnd"), o.optBoolean("reviewText"))
     }.getOrNull()
+
+    fun skipReview() {
+        spec()?.let { saveSpec(it.copy(reviewText = false)) }
+    }
 
     fun saveLayout(layout: Layout) {
         write(layoutFile, JSONObject().put("samples", layout.samples).put("duration", layout.durationMs).put("video", layout.video)
@@ -55,6 +64,7 @@ class MediaJob(val dir: File) {
         val o = JSONObject().put("text", r.text).put("words", words)
         r.seconds?.let { o.put("seconds", it) }
         r.cost?.let { o.put("cost", it) }
+        reviewFile(index).delete()
         write(pieceFile(index), o.toString())
     }
 
@@ -67,6 +77,13 @@ class MediaJob(val dir: File) {
 
     fun doneCount(total: Int): Int = (0 until total).count { pieceFile(it).isFile }
 
+    fun canSkipReview(): Boolean = spec()?.reviewText == true &&
+        layout()?.pieces?.size?.let { doneCount(it) == it } == true
+
+    fun review(index: Int): String? = reviewFile(index).takeIf { it.isFile }?.readText()
+
+    fun saveReview(index: Int, content: String) = write(reviewFile(index), content)
+
     /** Why it stopped last time (shown with «Продолжить»); null: it was not stopped by an error. */
     fun failure(): String? = if (failureFile.isFile) runCatching { failureFile.readText() }.getOrNull() else null
 
@@ -77,6 +94,7 @@ class MediaJob(val dir: File) {
     fun delete() { dir.deleteRecursively() }
 
     private fun pieceFile(index: Int) = File(dir, "piece-$index.json")
+    private fun reviewFile(index: Int) = File(dir, "review-$index.json")
 
     /** Through a temporary file: a piece is either whole on disk or missing. */
     private fun write(target: File, text: String) {

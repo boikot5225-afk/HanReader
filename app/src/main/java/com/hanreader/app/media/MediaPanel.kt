@@ -13,6 +13,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -35,7 +39,19 @@ import com.hanreader.app.LexiconIcons
 /** The recording above the text: the picture for a video, then the time line and the phrase buttons. */
 @Composable
 fun MediaPanel(playback: MediaPlayback, video: Boolean, maxVideoHeight: androidx.compose.ui.unit.Dp,
-               onRelink: () -> Unit, onUserSeek: () -> Unit, modifier: Modifier = Modifier) {
+               onRelink: () -> Unit, onUserSeek: () -> Unit, modifier: Modifier = Modifier,
+               originalTranscript: String? = null) {
+    var showOriginal by remember(originalTranscript) { mutableStateOf(false) }
+    if (showOriginal && originalTranscript != null) {
+        val pieces = remember(originalTranscript) { originalTranscript.split("\n\n") }
+        AlertDialog(onDismissRequest = { showOriginal = false }, title = { Text("Исходная расшифровка") }, text = {
+            SelectionContainer {
+                LazyColumn(Modifier.heightIn(max = 440.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(pieces) { Text(it) }
+                }
+            }
+        }, confirmButton = { TextButton(onClick = { showOriginal = false }) { Text("Закрыть") } })
+    }
     Surface(modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surface, tonalElevation = 3.dp, shadowElevation = 3.dp) {
         Column {
             if (video && playback.error == null) {
@@ -92,6 +108,9 @@ fun MediaPanel(playback: MediaPlayback, video: Boolean, maxVideoHeight: androidx
                 }, modifier = Modifier.width(64.dp)) {
                     Text(playback.speed.toString().removeSuffix(".0") + "×")
                 }
+            }
+            if (originalTranscript != null) TextButton(onClick = { showOriginal = true }, modifier = Modifier.align(Alignment.End)) {
+                Text("Исходная расшифровка", style = MaterialTheme.typography.labelSmall)
             }
         }
     }

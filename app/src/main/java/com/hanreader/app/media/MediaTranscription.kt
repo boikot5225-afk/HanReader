@@ -61,23 +61,33 @@ object MediaTranscription {
 
     fun job(context: Context) = MediaJob(File(context.applicationContext.noBackupFilesDir, "media-job"))
 
-    fun start(context: Context, uri: Uri, title: String, language: LanguageInfo) {
+    fun start(context: Context, uri: Uri, title: String, language: LanguageInfo, reviewText: Boolean = false) {
         if (running) return
         val app = context.applicationContext
         // The player opens the same file later, after restarts: keep the permission to read it.
         runCatching { app.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-        job(app).create(MediaJob.Spec(uri.toString(), title, language.tag, language.sentenceEnd))
+        job(app).create(MediaJob.Spec(uri.toString(), title, language.tag, language.sentenceEnd, reviewText))
         _state.value = MediaImportState.Working("Готовлю запись…", null, title)
         MediaTranscribeService.start(app)
     }
 
     /** Goes on with a stopped job: only the pieces not recognised yet are sent. */
-    fun resume(context: Context) {
+    fun resume(context: Context, skipReview: Boolean = false) {
         val app = context.applicationContext
         val j = job(app)
         if (running || !j.exists) return
+        val reviewing = j.canSkipReview()
+        if (skipReview) {
+            if (!reviewing) return
+            j.skipReview()
+        }
         j.clearFailure()
-        _state.value = MediaImportState.Working("Продолжаю распознавание…", null, j.spec()?.title.orEmpty())
+        val stage = when {
+            skipReview -> "Собираю текст…"
+            reviewing -> "Продолжаю проверку текста…"
+            else -> "Продолжаю распознавание…"
+        }
+        _state.value = MediaImportState.Working(stage, null, j.spec()?.title.orEmpty())
         MediaTranscribeService.start(app)
     }
 
@@ -91,7 +101,7 @@ object MediaTranscription {
         if (running || !j.exists || _state.value is MediaImportState.Working) return
         val failure = j.failure()
         if (failure == null) runCatching { resume(app) }
-        else _state.value = MediaImportState.Failed(failure, true, j.spec()?.title.orEmpty())
+        else _state.value = MediaImportState.Failed(failure, true, j.spec()?.title.orEmpty(), j.canSkipReview())
     }
 
     /** «Отменить» / «Удалить»: stops and forgets the job and its recognised pieces. */
@@ -117,9 +127,10 @@ object MediaTranscription {
         val r = run ?: return
         if (r.job.isCompleted || r.discard) return
         r.stopReason = reason
-        job(context).markFailed(reason)
+        val j = job(context)
+        j.markFailed(reason)
         r.job.cancel()
-        _state.value = MediaImportState.Failed(reason, job(context).exists, (_state.value as? MediaImportState.Working)?.title.orEmpty())
+        _state.value = MediaImportState.Failed(reason, j.exists, (_state.value as? MediaImportState.Working)?.title.orEmpty(), j.canSkipReview())
     }
 
     /**
@@ -131,7 +142,7 @@ object MediaTranscription {
         val j = job(context)
         val spec = j.spec()
         if (spec == null) { j.delete(); _state.value = MediaImportState.Idle; return }
-        _state.value = MediaImportState.Failed(j.failure() ?: message, true, spec.title)
+        _state.value = MediaImportState.Failed(j.failure() ?: message, true, spec.title, j.canSkipReview())
     }
 
     /** Starts the saved job in [scope] unless it is running already; false: nothing to run. */
@@ -156,7 +167,8 @@ object MediaTranscription {
                 perform(app, j, spec, report)
             } catch (e: CancellationException) {
                 if (self.discard) { j.delete(); MediaImportState.Idle }
-                else MediaImportState.Failed(self.stopReason ?: "Распознавание прервано. Готовые части сохранены.", j.exists, spec.title)
+                else MediaImportState.Failed(self.stopReason ?: "Обработка записи прервана. Готовые части сохранены.",
+                    j.exists, spec.title, j.canSkipReview())
             } catch (e: AiFailure) {
                 ended(j, e.userMessage, spec.title)
             } catch (e: com.hanreader.app.epub.EpubException) {
@@ -179,14 +191,12 @@ object MediaTranscription {
     private fun ended(j: MediaJob, message: String, title: String): MediaImportState.Failed {
         val canResume = j.layout() != null
         if (canResume) j.markFailed(message) else j.delete()
-        return MediaImportState.Failed(message, canResume, title)
+        return MediaImportState.Failed(message, canResume, title, canResume && j.canSkipReview())
     }
 
     private suspend fun perform(app: Context, j: MediaJob, spec: MediaJob.Spec, report: (MediaImportState.Working) -> Unit): MediaImportState.Done {
-        val key = withContext(Dispatchers.IO) { OpenRouterTranscriber.vault(app).read() }
-            ?: throw AiFailure("Сначала сохрани ключ OpenRouter.")
         val importer = MediaImporter(app, online = { awaitOnline(app, report) })
-        val result = withContext(Dispatchers.Default) { importer.run(j, key, report) }
+        val result = withContext(Dispatchers.IO) { importer.run(j, report) }
         val id = withContext(Dispatchers.IO + NonCancellable) { saveBook(app, result.book).also { j.delete() } }
         return MediaImportState.Done(id, (result.book.durationMs / 60_000).toInt(), result.costUsd, spec.title, spec.language)
     }
@@ -324,7 +334,7 @@ class MediaTranscribeService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         return Notification.Builder(this, PROGRESS_CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_upload)
-            .setContentTitle("Распознаю: " + (w?.title?.ifBlank { null } ?: "запись"))
+            .setContentTitle(w?.title?.ifBlank { null } ?: "Обработка записи")
             .setContentText(w?.stage ?: "Готовлю запись…")
             .setProgress(100, ((w?.progress ?: 0f) * 100).toInt(), w?.progress == null)
             .setContentIntent(openApp())
@@ -339,7 +349,7 @@ class MediaTranscribeService : Service() {
     private fun resultNotification(s: MediaImportState): Notification? {
         val (title, text) = when (s) {
             is MediaImportState.Done -> "Текст готов: ${s.title}" to "Запись ${s.minutes} мин стала книгой. Нажми, чтобы открыть библиотеку."
-            is MediaImportState.Failed -> "Распознавание остановлено" to s.message
+            is MediaImportState.Failed -> (if (s.canSkipReview) "Проверка текста остановлена" else "Распознавание остановлено") to s.message
             else -> return null
         }
         return Notification.Builder(this, RESULT_CHANNEL)

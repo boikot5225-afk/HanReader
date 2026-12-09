@@ -2,7 +2,10 @@ package com.hanreader.app.media
 
 import android.content.Context
 import android.net.Uri
+import com.hanreader.app.ai.AiClient
 import com.hanreader.app.ai.AiFailure
+import com.hanreader.app.ai.AiKeyVault
+import com.hanreader.app.ai.DeepSeekClient
 import kotlinx.coroutines.delay
 
 sealed interface MediaImportState {
@@ -12,7 +15,8 @@ sealed interface MediaImportState {
     /** [language]: the tag of the library the book went to. */
     data class Done(val bookId: Long, val minutes: Int, val costUsd: Double?, val title: String = "", val language: String = "") : MediaImportState
     /** [canResume]: the recognised pieces are kept, «Продолжить» sends only the rest. */
-    data class Failed(val message: String, val canResume: Boolean = false, val title: String = "") : MediaImportState
+    data class Failed(val message: String, val canResume: Boolean = false, val title: String = "",
+                      val canSkipReview: Boolean = false) : MediaImportState
 }
 
 /**
@@ -24,31 +28,67 @@ class MediaImporter(
     private val context: Context,
     private val transcriber: OpenRouterTranscriber = OpenRouterTranscriber(),
     private val online: suspend () -> Boolean = { true },
-    private val sleep: suspend (Long) -> Unit = { delay(it) }
+    private val sleep: suspend (Long) -> Unit = { delay(it) },
+    private val ai: AiClient = DeepSeekClient()
 ) {
 
     class Result(val book: MediaBook, val costUsd: Double?)
 
-    suspend fun run(job: MediaJob, key: String, report: (MediaImportState.Working) -> Unit): Result {
+    suspend fun run(job: MediaJob, report: (MediaImportState.Working) -> Unit): Result {
         val spec = job.spec() ?: throw AiFailure("Данные распознавания повреждены. Начни заново.")
         val uri = Uri.parse(spec.uri)
+        val key by lazy {
+            OpenRouterTranscriber.vault(context).read() ?: throw AiFailure("Сначала сохрани ключ OpenRouter.")
+        }
         val layout = job.layout() ?: decode(job, uri, report)
         val recognized = recognize(job, layout.pieces, report,
             encode = { MediaAudio.encodeAac(job.pcm, it.first, it.second) },
             send = { transcriber.transcribe(key, it, "aac", spec.language) })
-        val paragraphs = ArrayList<MediaParagraph>()
-        var cost = 0.0
-        var costKnown = true
-        for ((piece, r) in layout.pieces.zip(recognized)) {
-            r.cost?.let { cost += it } ?: run { costKnown = false }
-            val offset = piece.first * 1000 / MediaAudio.RATE
-            val words = r.words.map { it.copy(startMs = it.startMs + offset, endMs = it.endMs + offset) }
-            paragraphs += Transcript.paragraphs(r.text, words, spec.sentenceEnd)
+        val paragraphs = prepareText(job, spec, layout, recognized, report) {
+            AiKeyVault(context).read() ?: throw AiFailure("Сохрани ключ DeepSeek в настройках и продолжи проверку текста.")
         }
         if (paragraphs.isEmpty()) throw AiFailure("В записи не нашлось речи.")
         report(MediaImportState.Working("Собираю текст…", null))
-        return Result(MediaBook(spec.title, spec.language, spec.uri, layout.video, layout.durationMs, Transcript.chapters(paragraphs)),
-            cost.takeIf { costKnown })
+        val original = if (spec.reviewText) layout.pieces.zip(recognized)
+            .filter { (_, r) -> r.text.isNotBlank() }.joinToString("\n\n") { (piece, r) ->
+                "${Transcript.clock(piece.first * 1000 / MediaAudio.RATE)}\n${r.text.trim()}"
+            } else null
+        val costs = recognized.mapNotNull { it.cost }
+        return Result(MediaBook(spec.title, spec.language, spec.uri, layout.video, layout.durationMs,
+            Transcript.chapters(paragraphs), originalTranscript = original), costs.sum().takeIf { costs.size == recognized.size })
+    }
+
+    internal suspend fun prepareText(job: MediaJob, spec: MediaJob.Spec, layout: MediaJob.Layout,
+                                     recognized: List<Recognized>, report: (MediaImportState.Working) -> Unit,
+                                     reviewKey: () -> String): List<MediaParagraph> {
+        val paragraphs = ArrayList<MediaParagraph>()
+        val normalized = recognized.map { Transcript.normalize(it.text) }
+        val key by lazy(reviewKey)
+        for ((i, r) in recognized.withIndex()) {
+            val piece = layout.pieces[i]
+            val offset = piece.first * 1000 / MediaAudio.RATE
+            val words = r.words.map { it.copy(startMs = it.startMs + offset, endMs = it.endMs + offset) }
+            val text = normalized[i]
+            if (text.isBlank()) continue
+            val placed = Transcript.align(text, words)
+            if (!spec.reviewText) {
+                paragraphs += Transcript.paragraphsWithTimings(text, placed, spec.sentenceEnd)
+                continue
+            }
+            val cached = job.review(i)
+            val content = if (cached != null) cached else {
+                report(MediaImportState.Working("Проверяю текст в DeepSeek: часть ${i + 1} из ${recognized.size}…",
+                    i.toFloat() / recognized.size))
+                val reply = ai.complete(key, MediaTextReview.MODEL, MediaTextReview.payload(spec.language, text,
+                    normalized.getOrNull(i - 1).orEmpty(), normalized.getOrNull(i + 1).orEmpty()))
+                if (!reply.finished) throw MediaTextReview.invalidReply()
+                reply.content
+            }
+            val reviewed = MediaTextReview.apply(text, placed, content)
+            if (cached == null) job.saveReview(i, content)
+            paragraphs += Transcript.paragraphsWithTimings(reviewed.text, reviewed.words, spec.sentenceEnd, reviewed.breaks)
+        }
+        return paragraphs
     }
 
     private suspend fun decode(job: MediaJob, uri: Uri, report: (MediaImportState.Working) -> Unit): MediaJob.Layout {

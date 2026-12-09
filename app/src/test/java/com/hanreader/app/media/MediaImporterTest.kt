@@ -2,6 +2,8 @@ package com.hanreader.app.media
 
 import androidx.test.core.app.ApplicationProvider
 import com.hanreader.app.ai.AiFailure
+import com.hanreader.app.ai.AiClient
+import com.hanreader.app.ai.AiReply
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -89,5 +91,70 @@ class MediaImporterTest {
         assertNull(job.layout())
         job.pcm.writeBytes(ByteArray(96_000))
         assertEquals(layout, job.layout())
+    }
+
+    @Test fun contextCorrectionsAndDialogueBreaksKeepWordTimes() {
+        val text = "明天有其中考试。好，我知道了。"
+        val words = listOf(TimedWord("明天", 100, 250), TimedWord("其中", 500, 680),
+            TimedWord("考试", 680, 880), TimedWord("好", 920, 1000), TimedWord("知道", 1130, 1320))
+        val review = MediaTextReview.apply(text, Transcript.align(text, words), """{
+            "edits":[{"from":"其中","to":"期中"},{"from":"好","to":"— 好"}],
+            "break_before":["好，我知道"]
+        }""")
+        val paragraphs = Transcript.paragraphsWithTimings(review.text, review.words, "。", review.breaks)
+        assertEquals(listOf("明天有期中考试。", "— 好，我知道了。"), paragraphs.map { it.text })
+        assertEquals(listOf(100L, 920L), paragraphs.map { it.sentences.single().t0 })
+        assertEquals(MediaSpan(3, 5, 500, 680), paragraphs.first().words[1])
+        assertEquals(MediaSpan(2, 3, 920, 1000), paragraphs.last().words.first())
+    }
+
+    @Test fun ambiguousEditsAndChangesToNumbersLeaveTheSourceIntact() {
+        val text = "Yes, yes. Yes, 27."
+        val words = Transcript.align(text, listOf(TimedWord("Yes", 0, 100), TimedWord("27", 500, 600)))
+        val review = MediaTextReview.apply(text, words, """{
+            "edits":[{"from":"Yes","to":"No"},{"from":"27","to":"72"}], "break_before":["Yes"]
+        }""")
+        assertEquals(text, review.text)
+        assertEquals(words, review.words)
+        assertTrue(review.breaks.isEmpty())
+    }
+    private val ja = "。！？!?…\n"
+    private val en = ".!?…;\n"
+
+    @Test fun interruptedReviewReusesSavedTextAndCanAlsoBeSkipped() = runBlocking {
+        val job = job()
+        val spec = requireNotNull(job.spec()).copy(reviewText = true)
+        job.create(spec)
+        val layout = MediaJob.Layout(48_000, 3_000, false, pieces)
+        job.saveLayout(layout)
+        job.pcm.writeBytes(ByteArray(96_000))
+        val recognized = pieces.indices.map(::recognized)
+        recognized.forEachIndexed(job::savePiece)
+        val sent = ArrayList<String>()
+        val empty = AiReply("""{"edits":[],"break_before":[]}""", null, true)
+        val importer = MediaImporter(ApplicationProvider.getApplicationContext(), ai = AiClient { _, model, payload ->
+            assertEquals("deepseek-flash", model)
+            val text = payload.getString("text")
+            sent += text
+            if (text == recognized[1].text && sent.size == 2) throw AiFailure("Connection interrupted")
+            if (text == recognized[0].text) assertEquals(recognized[1].text, payload.getString("after"))
+            empty
+        })
+        try {
+            importer.prepareText(job, spec, layout, recognized, {}) { "key" }
+            fail("expected the failure")
+        } catch (_: AiFailure) {
+            assertEquals(empty.content, job.review(0))
+            assertNull(job.review(1))
+        }
+        val reopened = MediaJob(job.dir)
+        assertTrue(reopened.canSkipReview())
+        val paragraphs = importer.prepareText(reopened, requireNotNull(reopened.spec()), layout, recognized, {}) { "key" }
+        assertEquals(listOf(recognized[0].text, recognized[1].text, recognized[1].text, recognized[2].text), sent)
+        assertEquals(listOf(0L, 1000L, 2000L), paragraphs.map { it.words.single().t0 })
+        reopened.skipReview()
+        assertEquals(recognized.map { it.text }, importer.prepareText(reopened, requireNotNull(reopened.spec()), layout, recognized, {}) {
+            error("No DeepSeek key needed to create the original book")
+        }.map { it.text })
     }
 }

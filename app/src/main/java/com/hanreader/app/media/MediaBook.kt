@@ -23,7 +23,8 @@ data class MediaBook(
     val video: Boolean,
     val durationMs: Long,
     val chapters: List<MediaChapter>,
-    val id: String = UUID.randomUUID().toString()
+    val id: String = UUID.randomUUID().toString(),
+    val originalTranscript: String? = null
 ) {
     init { require(chapters.isNotEmpty() && UUID.fromString(id).toString() == id) }
 
@@ -78,6 +79,7 @@ data class MediaBook(
                 put("OEBPS/chapter-${i + 1}.xhtml", xhtml(c.title, c.paragraphs.joinToString("\n") { "<p>${xml(it.text)}</p>" }))
             }
             put(METADATA, metadata.toString())
+            originalTranscript?.let { put(ORIGINAL, it) }
         }
     }
 
@@ -87,6 +89,7 @@ data class MediaBook(
 
     companion object {
         private const val METADATA = "META-INF/amauta-media.json"
+        private const val ORIGINAL = "META-INF/amauta-transcript.txt"
         private val filename = Regex("media-[a-f0-9-]{36}\\.epub")
 
         fun isMedia(name: String): Boolean = filename.matches(name)
@@ -108,7 +111,9 @@ data class MediaBook(
                         val p = ps.getJSONObject(k)
                         MediaParagraph(p.getString("text"), spans(p.getJSONArray("s")), spans(p.getJSONArray("w")))
                     })
-                }, json.getString("id"))
+                }, json.getString("id"), zip.getEntry(ORIGINAL)?.let { original ->
+                    zip.getInputStream(original).use { BookLimits.read(it, 16L * 1024 * 1024, "Исходная расшифровка").toString(Charsets.UTF_8) }
+                })
         }
 
         private fun flat(spans: List<MediaSpan>) = JSONArray().apply {

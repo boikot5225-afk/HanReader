@@ -884,6 +884,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
                 maxVideoHeight = screenHeight * 0.35f,
                 onRelink = { relinkMedia.launch(arrayOf("audio/*", "video/*")) },
                 onUserSeek = { chrome = false },
+                originalTranscript = timeline.book.originalTranscript,
                 modifier = Modifier.align(Alignment.TopCenter).padding(top = bars.calculateTopPadding())
                     .onSizeChanged { size -> with(density) { size.height.toDp() }.let { if (it != mediaPanelHeight) mediaPanelHeight = it } }
             )

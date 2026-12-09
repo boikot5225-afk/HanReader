@@ -1,5 +1,6 @@
 package com.hanreader.app.ai
 
+import com.hanreader.app.media.MediaTextReview
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.json.JSONArray
 import org.json.JSONObject
@@ -40,6 +41,7 @@ class DeepSeekClient : AiClient {
                             HanziAi.EXPLAIN -> HANZI_EXPLAIN
                             HanziAi.SENTENCES -> HANZI_SENTENCES
                             GeneratedText.TASK -> READING_TEXT
+                            MediaTextReview.TASK -> MediaTextReview.prompt
                             else -> SYSTEM
                         }))
                         .put(JSONObject().put("role", "user").put("content", payload.toString())))

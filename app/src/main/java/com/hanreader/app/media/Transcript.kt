@@ -24,14 +24,23 @@ object Transcript {
     const val WORD_PAUSE_MS = 600L
 
     fun paragraphs(rawText: String, words: List<TimedWord>, sentenceEnd: String): List<MediaParagraph> {
-        val text = rawText.replace(Regex("\\s+"), " ").trim()
+        val text = normalize(rawText)
+        return paragraphsWithTimings(text, align(text, words), sentenceEnd)
+    }
+
+    internal fun normalize(text: String): String = text.replace(Regex("\\s+"), " ").trim()
+
+    internal fun paragraphsWithTimings(text: String, placed: List<MediaSpan>, sentenceEnd: String,
+                                       breaks: List<Int> = emptyList()): List<MediaParagraph> {
         if (text.isEmpty()) return emptyList()
-        val placed = align(text, words)
-        val sentences = sentences(text, sentenceEnd.replace("\n", ""))
+        val endings = sentenceEnd.replace("\n", "")
+        val sentences = (listOf(0) + breaks + text.length).zipWithNext().flatMap { (from, to) ->
+            sentences(text.substring(from, to), endings).map { (from + it.first)..(from + it.last) }
+        }
             .flatMap { splitLong(text, it, placed) }
             .map { r -> timed(r, placed) }
         fillTimes(sentences)
-        return group(text, sentences, placed)
+        return group(text, sentences, placed, breaks)
     }
 
     /** Words found in [text] in order; a word the text does not contain keeps no place. */
@@ -121,12 +130,13 @@ object Transcript {
         }
     }
 
-    private fun group(text: String, sentences: List<Timed>, words: List<MediaSpan>): List<MediaParagraph> {
+    private fun group(text: String, sentences: List<Timed>, words: List<MediaSpan>, breaks: List<Int>): List<MediaParagraph> {
         val groups = ArrayList<MutableList<Timed>>()
         for (s in sentences) {
             val current = groups.lastOrNull()
             val gap = current?.let { s.t0 - it.last().t1 } ?: 0L
-            if (current == null || current.size >= PARAGRAPH_SENTENCES || gap >= PARAGRAPH_PAUSE_MS) groups += mutableListOf(s)
+            if (current == null || current.size >= PARAGRAPH_SENTENCES || gap >= PARAGRAPH_PAUSE_MS ||
+                breaks.any { it > current.last().range.last && it <= s.range.first }) groups += mutableListOf(s)
             else current += s
         }
         return groups.map { g ->

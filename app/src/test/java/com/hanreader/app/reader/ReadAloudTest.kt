@@ -304,6 +304,44 @@ class ReadAloudTest {
 
     @Test
     @Config(shadows = [ManualTtsShadow::class])
+    fun synthesisErrorDuringPrefetchLetsTheCurrentSentenceFinishAndDoesNotRecordAgain() {
+        val (reader, recording) = newManualReader(trackAudio = true)
+        val looper = shadowOf(Looper.getMainLooper())
+        val sentences = Sentences.of(chapter, Languages.CHINESE)
+        val first = sentences[0]
+        val second = sentences[1]
+        try {
+            reader.startSentence(chapter, first.block, first.start)
+            val firstFile = recording.lastSynthesizeToFile
+            ShadowMediaPlayer.addMediaInfo(DataSource.toDataSource(firstFile.absolutePath),
+                ShadowMediaPlayer.MediaInfo(500, 0))
+            finishCurrent(reader, recording)
+            looper.idleFor(Duration.ofMillis(100))
+            val prefetchedFile = recording.lastSynthesizeToFile
+            assertTrue(firstFile != prefetchedFile)
+
+            recording.utteranceProgressListener.onError("rec-2-1", TextToSpeech.ERROR_SYNTHESIS)
+            looper.idle()
+            assertEquals(0, reader.position)
+            assertEquals(first, reader.audible)
+            assertTrue(reader.playing)
+            assertFalse(prefetchedFile.exists())
+
+            looper.idleFor(Duration.ofMillis(600))
+            assertEquals(1, reader.position)
+            assertEquals(prefetchedFile, recording.lastSynthesizeToFile)
+            val live = initializeLatestEngine()
+            assertTrue(live !== recording)
+            assertEquals(listOf(second.text), live.spokenTextList)
+            finishCurrent(reader, live)
+            assertEquals(sentences[2].text, live.lastSpokenText)
+        } finally {
+            reader.close()
+        }
+    }
+
+    @Test
+    @Config(shadows = [ManualTtsShadow::class])
     fun missingInitializationPausesAndALateCallbackDoesNotRestartPlayback() {
         ShadowTextToSpeech.addLanguageAvailability(Locale.SIMPLIFIED_CHINESE)
         val reader = ReadAloud(app, trackAudio = false)

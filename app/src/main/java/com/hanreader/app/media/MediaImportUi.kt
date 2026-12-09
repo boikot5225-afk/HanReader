@@ -6,6 +6,8 @@ import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -13,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -26,10 +29,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.hanreader.app.ai.AiKeyVault
 import com.hanreader.app.reader.ReaderViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -69,7 +74,7 @@ fun MediaImportSection(vm: ReaderViewModel, onOpen: (Long) -> Unit) {
                 val other = com.hanreader.app.lang.Languages.AVAILABLE.firstOrNull { it.tag == s.language }
                     ?.takeIf { it != com.hanreader.app.lang.Languages.current }
                 Text("Запись ${s.minutes} мин стала книгой. Сверху плеер, текст подсвечивается вслед за речью; нажми на слово — перевод." +
-                    (s.costUsd?.let { "\nСтоимость: " + usd(it) } ?: "") +
+                    (s.costUsd?.let { "\nСтоимость распознавания: " + usd(it) } ?: "") +
                     (other?.let { "\nКнига в библиотеке языка «${it.title.lowercase()}»." } ?: ""))
             },
             confirmButton = {
@@ -81,9 +86,12 @@ fun MediaImportSection(vm: ReaderViewModel, onOpen: (Long) -> Unit) {
         )
         is MediaImportState.Failed -> if (s.canResume) MediaCard(s.title.ifBlank { "Распознавание остановлено" }) {
             Text(s.message, color = MaterialTheme.colorScheme.error)
-            Text("Уже распознанные части сохранены: «Продолжить» отправит только оставшиеся.",
+            Text(if (s.canSkipReview) "Распознавание завершено. Можно продолжить проверку DeepSeek или создать книгу из исходного текста."
+                else "Уже распознанные части сохранены. «Продолжить» отправит оставшиеся.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            ReplaceKey()
+            if (s.canSkipReview) TextButton(onClick = { MediaTranscription.resume(context, skipReview = true) }) {
+                Text("Создать книгу без правок")
+            } else ReplaceKey()
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 TextButton(onClick = { askCancel = true }) { Text("Удалить") }
                 TextButton(onClick = { MediaTranscription.resume(context) }) { Text("Продолжить") }
@@ -95,9 +103,9 @@ fun MediaImportSection(vm: ReaderViewModel, onOpen: (Long) -> Unit) {
             confirmButton = { TextButton(onClick = MediaTranscription::clear) { Text("Закрыть") } }
         )
         MediaImportState.Idle -> picked?.let { uri ->
-            MediaImportDialog(vm, uri, onStart = { title ->
+            MediaImportDialog(vm, uri, onStart = { title, reviewText ->
                 picked = null
-                MediaTranscription.start(context, uri, title, com.hanreader.app.lang.Languages.current)
+                MediaTranscription.start(context, uri, title, com.hanreader.app.lang.Languages.current, reviewText)
             }, onClose = { picked = null })
         }
     }
@@ -145,17 +153,21 @@ private fun MediaCard(title: String, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun MediaImportDialog(vm: ReaderViewModel, uri: Uri, onStart: (String) -> Unit, onClose: () -> Unit) {
+private fun MediaImportDialog(vm: ReaderViewModel, uri: Uri, onStart: (String, Boolean) -> Unit, onClose: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val vault = remember(context) { OpenRouterTranscriber.vault(context) }
     var hasKey by remember { mutableStateOf<Boolean?>(null) }
+    var hasDeepSeek by remember(uri) { mutableStateOf(false) }
+    var reviewText by remember(uri) { mutableStateOf(false) }
     var secret by remember { mutableStateOf("") }
     var keyMessage by remember { mutableStateOf<String?>(null) }
     var info by remember(uri) { mutableStateOf<MediaAudio.Info?>(null) }
     var problem by remember(uri) { mutableStateOf<String?>(null) }
     var title by remember(uri) { mutableStateOf(vm.mediaName(uri) ?: "Запись") }
     LaunchedEffect(uri) {
+        hasDeepSeek = withContext(Dispatchers.IO) { AiKeyVault(context).exists() }
+        reviewText = hasDeepSeek
         hasKey = withContext(Dispatchers.IO) { vault.exists() }
         runCatching { withContext(Dispatchers.IO) { MediaAudio.info(context, uri) } }
             .onSuccess { info = it }
@@ -163,12 +175,12 @@ private fun MediaImportDialog(vm: ReaderViewModel, uri: Uri, onStart: (String) -
     }
     val language = com.hanreader.app.lang.Languages.current
     // Android 13+: the progress and «Текст готов» notifications need a permission; recognition runs either way.
-    val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { onStart(title.trim()) }
+    val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { onStart(title.trim(), reviewText) }
     AlertDialog(
         onDismissRequest = onClose,
         title = { Text("Распознать запись") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(title, { title = it }, label = { Text("Название книги") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 val i = info
                 when {
@@ -176,12 +188,20 @@ private fun MediaImportDialog(vm: ReaderViewModel, uri: Uri, onStart: (String) -
                     i == null -> Text("Читаю файл…")
                     else -> {
                         Text((if (i.video) "Видео" else "Аудио") + " · " + Transcript.clock(i.durationMs) + " · язык: ${language.title.lowercase()}")
-                        Text("Примерная стоимость: " + usd(MediaImporter.estimateUsd(i.durationMs)) + " (MAI-Transcribe через OpenRouter, с твоего баланса).",
+                        Text("Примерная стоимость распознавания: " + usd(MediaImporter.estimateUsd(i.durationMs)) + " (MAI-Transcribe через OpenRouter).",
                             style = MaterialTheme.typography.bodySmall)
                     }
                 }
                 Text("Звук записи будет отправлен в OpenRouter для распознавания. Файл остаётся на телефоне; плеер играет его отсюда. Распознавание идёт в фоне — можно сразу читать.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(reviewText, { reviewText = it }, enabled = hasDeepSeek)
+                    Text("Исправить текст и оформить диалоги через DeepSeek")
+                }
+                if (reviewText) Text("Перед созданием книги DeepSeek Flash получит текст записи. Проверка оплачивается отдельно с баланса DeepSeek.",
+                    style = MaterialTheme.typography.bodySmall)
+                else if (!hasDeepSeek) Text("Для проверки текста сохрани ключ DeepSeek в настройках.",
+                    style = MaterialTheme.typography.bodySmall)
                 if (hasKey == false) {
                     OutlinedTextField(secret, { secret = it }, label = { Text("API-ключ OpenRouter") }, singleLine = true,
                         visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
@@ -208,7 +228,7 @@ private fun MediaImportDialog(vm: ReaderViewModel, uri: Uri, onStart: (String) -
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                         context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
                         notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    else onStart(title.trim())
+                    else onStart(title.trim(), reviewText)
                 }) { Text("Распознать") }
         },
         dismissButton = { TextButton(onClick = onClose) { Text("Отмена") } }

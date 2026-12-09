@@ -1001,7 +1001,16 @@ class ReadAloud internal constructor(
             main.post {
                 val clip = clips[utteranceId]
                 if (clip != null) {
-                    if (clip === currentClip) trackedAudioFailed(utteranceId, why = "движок: ошибка записи $code") else forget(clip)
+                    if (clip === currentClip) {
+                        trackedAudioFailed(utteranceId, why = "движок: ошибка записи $code")
+                    } else {
+                        forget(clip)
+                        // Let the current recording finish and reconnect before the next speech request.
+                        recordingFailed = true
+                        canTrackAudio = false
+                        reconnectOnResume = true
+                        log("сбой предварительной записи $utteranceId: $code → следующая речь после переподключения")
+                    }
                     return@post
                 }
                 if (!playing || !isCurrent(utteranceId)) return@post

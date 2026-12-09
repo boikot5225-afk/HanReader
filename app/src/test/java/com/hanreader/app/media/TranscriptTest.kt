@@ -70,7 +70,8 @@ class TranscriptTest {
         val paragraphs = Transcript.paragraphs("A b. C d.", listOf(
             TimedWord("A", 0, 100), TimedWord("b.", 100, 300), TimedWord("C", 2000, 2100), TimedWord("d.", 2100, 2500)), en)
         assertEquals(2, paragraphs.size)
-        val book = MediaBook("Test", "en", "content://x/1", true, 3000, Transcript.chapters(paragraphs))
+        val book = MediaBook("Test", "en", "content://x/1", true, 3000, Transcript.chapters(paragraphs),
+            originalTranscript = "0:00\nA bee. C d.")
         val file = File.createTempFile("media", ".epub")
         try {
             book.write(file)
