@@ -43,16 +43,19 @@ internal class ReadAloudMedia(context: Context, private val reader: ReadAloud) {
         .build()
     private val session = MediaSession(app, "AmautaReadAloud").apply {
         setCallback(object : MediaSession.Callback() {
-            override fun onPlay() = reader.resume()
-            override fun onPause() = reader.pause()
-            override fun onSkipToNext() = reader.next()
-            override fun onSkipToPrevious() = reader.previous()
-            override fun onStop() = reader.stop()
+            override fun onPlay() { log("кнопка гарнитуры/экрана блокировки: ▶"); reader.resume() }
+            override fun onPause() { log("кнопка гарнитуры/экрана блокировки: пауза"); reader.pause() }
+            override fun onSkipToNext() { log("кнопка гарнитуры/экрана блокировки: ⏭"); reader.next() }
+            override fun onSkipToPrevious() { log("кнопка гарнитуры/экрана блокировки: ⏮"); reader.previous() }
+            override fun onStop() { log("кнопка гарнитуры/экрана блокировки: стоп"); reader.stop() }
         }, main)
     }
     private val noisy = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && reader.playing) reader.pause()
+            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && reader.playing) {
+                log("наушники отключены — пауза")
+                reader.pause()
+            }
         }
     }
     private var noisyRegistered = false
@@ -63,8 +66,14 @@ internal class ReadAloudMedia(context: Context, private val reader: ReadAloud) {
 
     fun requestFocus(): Boolean {
         if (hasFocus) return true
-        hasFocus = runCatching { audio?.requestAudioFocus(focusRequest) }.getOrNull()
-            .let { it == null || it == AudioManager.AUDIOFOCUS_REQUEST_GRANTED }
+        val result = runCatching { audio?.requestAudioFocus(focusRequest) }.getOrNull()
+        hasFocus = result == null || result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        log("запрос аудиофокуса: ${when (result) {
+            AudioManager.AUDIOFOCUS_REQUEST_GRANTED -> "выдан"
+            AudioManager.AUDIOFOCUS_REQUEST_DELAYED -> "отложен"
+            AudioManager.AUDIOFOCUS_REQUEST_FAILED -> "отказ"
+            else -> "нет ответа ($result)"
+        }}")
         return hasFocus
     }
 
@@ -72,6 +81,13 @@ internal class ReadAloudMedia(context: Context, private val reader: ReadAloud) {
     fun paused() { resumeOnGain = false }
 
     private fun onFocusChange(change: Int) {
+        log("аудиофокус: ${when (change) {
+            AudioManager.AUDIOFOCUS_LOSS -> "потерян"
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> "временно потерян"
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> "временно приглушить"
+            AudioManager.AUDIOFOCUS_GAIN -> "вернулся"
+            else -> "код $change"
+        }}, играет=${reader.playing}, продолжить после=$resumeOnGain")
         when (change) {
             AudioManager.AUDIOFOCUS_LOSS -> {
                 hasFocus = false
@@ -97,6 +113,7 @@ internal class ReadAloudMedia(context: Context, private val reader: ReadAloud) {
             setNoisy(false)
             if (wakeLock?.isHeld == true) wakeLock.release()
             if (serviceStarted) {
+                log("фоновый сервис остановлен")
                 serviceStarted = false
                 if (current === this) current = null
                 runCatching { app.stopService(Intent(app, ReadAloudService::class.java)) }
@@ -119,9 +136,12 @@ internal class ReadAloudMedia(context: Context, private val reader: ReadAloud) {
         // While reading, the screen may go off: keep the processor awake for the next sentence.
         if (reader.playing) wakeLock?.acquire(30 * 60_000L) else if (wakeLock?.isHeld == true) wakeLock.release()
         if (!serviceStarted) {
-            serviceStarted = runCatching {
+            val started = runCatching {
                 app.startForegroundService(Intent(app, ReadAloudService::class.java))
-            }.isSuccess
+            }
+            serviceStarted = started.isSuccess
+            log(started.exceptionOrNull()?.let { "фоновый сервис не запущен: ${it.javaClass.simpleName} ${it.message}" }
+                ?: "фоновый сервис запущен")
         } else postNotification()
     }
 
@@ -167,6 +187,7 @@ internal class ReadAloudMedia(context: Context, private val reader: ReadAloud) {
     }
 
     fun handle(command: String?) {
+        if (command != null) log("уведомление: ${command.substringAfterLast('.')}")
         when (command) {
             ReadAloudService.TOGGLE -> reader.toggle()
             ReadAloudService.NEXT -> reader.next()
@@ -176,6 +197,8 @@ internal class ReadAloudMedia(context: Context, private val reader: ReadAloud) {
     }
 
     val readerActive: Boolean get() = reader.active
+
+    private fun log(event: String) = com.hanreader.app.TtsLog.add("MEDIA", event)
 
     fun release() {
         update()
@@ -216,13 +239,20 @@ class ReadAloudService : Service() {
         else startForeground(ReadAloudMedia.NOTIFICATION_ID, notification)
         media?.handle(intent?.action)
         if (media == null || !media.readerActive) {
+            com.hanreader.app.TtsLog.add("MEDIA", "сервис: чтения нет (${if (media == null) "экран закрыт" else "остановлено"}) — сервис закрыт")
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
         }
         return START_NOT_STICKY
     }
 
+    override fun onDestroy() {
+        com.hanreader.app.TtsLog.add("MEDIA", "сервис уничтожен")
+        super.onDestroy()
+    }
+
     override fun onTaskRemoved(rootIntent: Intent?) {
+        com.hanreader.app.TtsLog.add("MEDIA", "приложение смахнуто из недавних")
         ReadAloudMedia.current?.handle(STOP)
         stopSelf()
     }

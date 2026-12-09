@@ -799,6 +799,7 @@ class ReaderViewModel @JvmOverloads constructor(app: Application,
         if (generation != loadGeneration || index !in current.epub.chapters.indices) return
         _open.value = current.copy(loading = true, error = null)
         val keepContent = current.chapter?.index == index
+        val loadStarted = android.os.SystemClock.uptimeMillis()
         loadingStage(ReaderLoadStage.DICTIONARY, generation, keepContent)
         var cacheKey: PreparedChapterKey? = null
         val result = runCatching {
@@ -816,6 +817,12 @@ class ReaderViewModel @JvmOverloads constructor(app: Application,
             }
         }
         val failure = result.exceptionOrNull()
+        com.hanreader.app.TtsLog.add("BOOK", "глава $index: " + when {
+            failure == null -> "загружена"
+            failure is kotlinx.coroutines.TimeoutCancellationException -> "таймаут загрузки"
+            failure is kotlinx.coroutines.CancellationException -> "загрузка отменена"
+            else -> "ошибка ${failure.javaClass.simpleName}"
+        } + " за ${android.os.SystemClock.uptimeMillis() - loadStarted} мс")
         if (failure is kotlinx.coroutines.CancellationException && failure !is kotlinx.coroutines.TimeoutCancellationException) throw failure
         if (generation != loadGeneration) return
         val now = _open.value?.takeIf { it.epub === current.epub } ?: return

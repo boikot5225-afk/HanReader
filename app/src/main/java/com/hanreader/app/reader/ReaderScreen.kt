@@ -259,6 +259,16 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     // Reading aloud: one sentence at a time, the page follows the voice.
     val readAloud = remember(context, language) { ReadAloud(context, language = language) }
     DisposableEffect(readAloud) { onDispose { readAloud.close() } }
+    // The journal shows whether the screen was stopped (off, another app) while reading went on.
+    val readerLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(readerLifecycle, readAloud) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (readAloud.active && event != androidx.lifecycle.Lifecycle.Event.ON_ANY)
+                com.hanreader.app.TtsLog.add("SCREEN", "экран чтения ${event.name}, играет=${readAloud.playing}")
+        }
+        readerLifecycle.addObserver(observer)
+        onDispose { readerLifecycle.removeObserver(observer) }
+    }
     val playback = remember(book.entity.id) { com.hanreader.app.media.MediaPlayback(context) }
     DisposableEffect(playback) { onDispose { playback.release() } }
     readAloud.title = book.entity.title
@@ -731,12 +741,16 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     // ---- reading aloud: next chapter, following the voice, stopping in the background ----
     readAloud.onChapterEnd = {
         val c = chapter
+        com.hanreader.app.TtsLog.add("SCREEN", "конец главы: на экране глава ${c?.index} из $chapterCount" +
+            if (c != null && c.index < chapterCount - 1) ", загружаю ${c.index + 1}" else ", книга кончилась")
         if (c != null && c.index < chapterCount - 1) vm.goToChapter(c.index + 1) else readAloud.stop()
     }
     // A new chapter on screen while reading (the previous one ended, or the reader went there): read it from its position.
     LaunchedEffect(chapter?.index) {
         val c = chapter ?: return@LaunchedEffect
         if (readAloud.active && readAloud.chapterIndex != c.index) {
+            com.hanreader.app.TtsLog.add("SCREEN", "на экране глава ${c.index}, читалась ${readAloud.chapterIndex}: " +
+                if (readAloud.playing) "читаю новую" else "стоп (на паузе)")
             if (!readAloud.playing) readAloud.stop()
             else {
                 val here = book.entity.chapterIndex == c.index
@@ -966,7 +980,12 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
                     .padding(horizontal = 8.dp).height(HEADER_H)
             )
             if (readAloud.message.isNotEmpty()) {
-                Snackbar(Modifier.align(Alignment.BottomCenter).padding(bars)) { Text(readAloud.message) }
+                val messageContext = LocalContext.current
+                Snackbar(Modifier.align(Alignment.BottomCenter).padding(bars), action = {
+                    TextButton(onClick = { readAloud.logState("ОТЧЁТ после сообщения"); com.hanreader.app.shareTtsLog(messageContext) }) {
+                        Text("Журнал")
+                    }
+                }) { Text(readAloud.message) }
             }
         }
     }

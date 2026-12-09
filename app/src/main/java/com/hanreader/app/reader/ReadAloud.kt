@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.hanreader.app.lang.LanguageInfo
 import com.hanreader.app.lang.Languages
+import com.hanreader.app.TtsLog
 import com.hanreader.app.useSpeechLanguage
 import com.hanreader.app.zh.TokenKind
 import java.io.File
@@ -128,6 +129,7 @@ class ReadAloud internal constructor(
         val markers = ArrayList<SpeechMarker>()
         var usableMarkers = true
         var ready = false
+        var reportedStuck = false
     }
     private val clips = LinkedHashMap<String, Clip>()
     private var clipSerial = 0
@@ -154,8 +156,13 @@ class ReadAloud internal constructor(
     internal var estimatedTracking by mutableStateOf(false)
         private set
     internal val estimatesSpeechWords = language != Languages.ENGLISH && language != Languages.SPANISH
-    var message by mutableStateOf("")
-        private set
+    private var shownMessage by mutableStateOf("")
+    var message: String
+        get() = shownMessage
+        private set(value) {
+            if (value.isNotEmpty() && value != shownMessage) log("СООБЩЕНИЕ: $value")
+            shownMessage = value
+        }
     var rate by mutableFloatStateOf(prefs.getFloat("rate", legacyPrefs.getFloat("rate", 1.0f)))
         private set
     internal var mode by mutableStateOf(SpeechMode.entries.firstOrNull { it.name == prefs.getString("mode", legacyMode) }
@@ -223,8 +230,21 @@ class ReadAloud internal constructor(
 
     private fun openEngine(): TextToSpeech {
         val connection = ++engineGeneration
+        val openedAt = SystemClock.uptimeMillis()
+        var answered = false
+        log("движок #$connection: подключение")
+        main.postDelayed({
+            if (!answered && connection == engineGeneration && tts != null)
+                log("движок #$connection: нет ответа на подключение за ${ENGINE_SILENT_LOG_MS / 1000} с ${state()}")
+        }, ENGINE_SILENT_LOG_MS)
         return TextToSpeech(app) { status ->
             main.post {
+                answered = true
+                val engine = tts
+                log("движок #$connection: подключён за ${SystemClock.uptimeMillis() - openedAt} мс, " +
+                    "статус ${if (status == TextToSpeech.SUCCESS) "SUCCESS" else TtsLog.errorName(status)}" +
+                    (if (connection != engineGeneration || engine == null) " — устарел, пропущен" else
+                        ", ${runCatching { engine.defaultEngine }.getOrNull()}, ${TtsLog.voice(engine)}, ждёт речи=$pendingSpeak"))
                 if (tts == null || connection != engineGeneration) return@post
                 ready = status == TextToSpeech.SUCCESS
                 if (!ready) {
@@ -255,6 +275,8 @@ class ReadAloud internal constructor(
         total = sentences.size
         index = Sentences.startAt(sentences, block, char)
         offset = char.takeIf { fromWord && sentences.getOrNull(index)?.block == block }
+        log("старт: глава ${chapter.index}, предложение $index/$total, запись=$canTrackAudio" +
+            (if (recordingFailed) " (запись отключена после сбоя)" else ""))
         active = true
         message = ""
         if (!takeFocus()) return
@@ -263,6 +285,7 @@ class ReadAloud internal constructor(
     }
 
     fun pause() {
+        log("пауза ${state()}")
         main.removeCallbacksAndMessages(practiceCallbacks)
         practicePause = false
         offset = restartOffset()
@@ -286,6 +309,7 @@ class ReadAloud internal constructor(
     }
 
     fun resume() {
+        log("продолжить ${state()}")
         if (!active || playing) return
         message = ""
         if (!takeFocus()) return
@@ -314,6 +338,7 @@ class ReadAloud internal constructor(
     fun previous() = move(-1)
 
     private fun move(by: Int) {
+        log(if (by > 0) "следующее предложение" else "предыдущее предложение")
         if (!active || index !in sentences.indices) return
         val next = index + by
         if (next !in sentences.indices) return
@@ -332,6 +357,7 @@ class ReadAloud internal constructor(
     }
 
     fun stop() {
+        if (active) log("стоп ${state()}")
         clearPractice()
         setSleep(0)
         active = false
@@ -354,6 +380,7 @@ class ReadAloud internal constructor(
     /** Speech rate, 0.5..2 (1 = the engine's normal speed); a recorded sentence changes speed at once. */
     fun changeRate(value: Float) {
         rate = value.coerceIn(0.5f, 2f)
+        log("скорость $rate")
         prefs.edit().putFloat("rate", rate).apply()
         val player = audioPlayer
         val clip = currentClip
@@ -392,6 +419,7 @@ class ReadAloud internal constructor(
 
     internal fun replaySentence() {
         if (!active || index !in sentences.indices) return
+        log("предложение с начала")
         clearPractice()
         offset = null
         message = ""
@@ -412,6 +440,7 @@ class ReadAloud internal constructor(
             main.postAtTime({
                 sleepAt = null
                 sleepMinutes = 0
+                log("таймер сна сработал")
                 if (playing) {
                     val next = pendingIndex
                     if (practicePause && next != null) finishPractice(next) else stopAfterSentence = true
@@ -468,6 +497,7 @@ class ReadAloud internal constructor(
 
     /** The sentence was heard to its end once more. */
     private fun finishPass() {
+        log("предложение $index дочитано")
         if (currentClip == null) generation++
         resetMarkerTiming()
         completedPasses++
@@ -490,6 +520,7 @@ class ReadAloud internal constructor(
     private fun shouldRepeat() = repeat && (repetitions == 0 || completedPasses < repetitions)
 
     fun close() {
+        log("закрыт экран чтения")
         stop()
         media.release()
         tts?.shutdown()
@@ -498,6 +529,7 @@ class ReadAloud internal constructor(
 
     private fun takeFocus(): Boolean {
         if (media.requestFocus()) return true
+        log("аудиофокус не выдан")
         message = "Звук занят другим приложением"
         playing = false
         publish()
@@ -506,7 +538,28 @@ class ReadAloud internal constructor(
 
     private fun publish() = media.update()
 
+    private fun log(event: String) = TtsLog.add("RA", event)
+
+    /** Everything that decides what happens next, in one line of the journal. */
+    private fun state(): String {
+        val now = SystemClock.uptimeMillis()
+        val clip = currentClip
+        return "{активно=$active играет=$playing готов=$ready ждёт=$pendingSpeak переподкл=$reconnectOnResume " +
+            "движок#$engineGeneration предл=$index/$total отступ=$offset повтор=$retriedDirectSpeech " +
+            "запись=$canTrackAudio сбойЗаписи=$recordingFailed " +
+            "клип=${clip?.let { "${it.id}${if (it.ready) " готов" else " ждёт ${(now - it.requestedAt) / 1000} с"}" } ?: "∅"} " +
+            "клипы=[${clips.values.joinToString { "${it.id}:${if (it.ready) "ok" else "${(now - it.requestedAt) / 1000}с"}" }}] " +
+            "плеер=${if (audioPlayer != null) "есть" else "∅"} звучит=${audible != null} начато=${startedAt?.let { "${(now - it) / 1000} с назад" } ?: "∅"} " +
+            "паузаПрактики=$practicePause следующее=$pendingIndex}"
+    }
+
+    /** The reader marks the moment something went wrong: the journal gets the whole state and the voice in use. */
+    fun logState(reason: String) {
+        log("$reason ${state()} ${TtsLog.voice(tts)}")
+    }
+
     private fun reconnectEngine() {
+        log("переподключение движка #$engineGeneration")
         ready = false
         reconnectOnResume = false
         tts?.shutdown()
@@ -533,16 +586,20 @@ class ReadAloud internal constructor(
                 finishPractice(index)
                 return
             }
+            log("конец главы ${chapterIndex}, следующая глава: ${if (onChapterEnd != null) "запрошена у экрана" else "нет обработчика, стоп"}")
             onChapterEnd?.invoke() ?: stop()
             return
         }
         current = s
+        log("озвучить $index/$total ${TtsLog.snippet(s.text)}" + (if (retrying) " повтор" else "") +
+            (if (!ready) " — движок не готов" else "") + (if (reconnectOnResume) " — сначала переподключение" else ""))
         publish()
         if (reconnectOnResume) reconnectEngine()
         val engine = tts ?: return
         if (!ready) {
             pendingSpeak = true
             watchSpeech(SPEECH_START_TIMEOUT_MS) {
+                log("сторож: движок не подключился за ${SPEECH_START_TIMEOUT_MS / 1000} с, ждёт речи=$pendingSpeak")
                 if (pendingSpeak) pauseUnresponsiveSpeech()
             }
             return
@@ -553,17 +610,25 @@ class ReadAloud internal constructor(
             val clip = clips.values.firstOrNull { it.index == index && it.speech == s }
                 ?: run {
                     // Jumped elsewhere: recordings still queued for other sentences only delay this one.
-                    if (clips.values.any { !it.ready }) { dropUnfinishedClips(); engine.stop() }
+                    if (clips.values.any { !it.ready }) {
+                        log("сброс незаконченных записей: ${clips.values.filter { !it.ready }.joinToString { it.id }}")
+                        dropUnfinishedClips(); engine.stop()
+                    }
                     record(index, s)
                 }
             if (clip != null) {
                 currentClip = clip
                 if (clip.ready) playClip(clip)
-                else main.postAtTime({
-                    if (playing && currentClip === clip && audioPlayer == null) trackedAudioFailed(clip.id)
-                }, audioCallbacks, clip.requestedAt + RECORDING_TIMEOUT_MS)
+                else {
+                    log("жду запись ${clip.id} (заказана ${SystemClock.uptimeMillis() - clip.requestedAt} мс назад)")
+                    main.postAtTime({
+                        if (playing && currentClip === clip && audioPlayer == null)
+                            trackedAudioFailed(clip.id, why = "запись не готова за ${RECORDING_TIMEOUT_MS / 1000} с")
+                    }, audioCallbacks, clip.requestedAt + RECORDING_TIMEOUT_MS)
+                }
                 return
             }
+            log("запись не удалась — прямая речь")
             canTrackAudio = false
         }
         currentClip = null
@@ -587,10 +652,15 @@ class ReadAloud internal constructor(
         }
         directWords = speechWords(part, tokensFor(part))
         val id = utteranceId
-        if (engine.speak(part.text, TextToSpeech.QUEUE_FLUSH, null, id) == TextToSpeech.ERROR) {
+        val result = engine.speak(part.text, TextToSpeech.QUEUE_FLUSH, null, id)
+        log("прямая речь $id ${TtsLog.snippet(part.text)}: speak=${if (result == TextToSpeech.SUCCESS) "SUCCESS" else TtsLog.errorName(result)}")
+        if (result == TextToSpeech.ERROR) {
             retryUnresponsiveSpeech(id)
         } else {
-            watchSpeech(SPEECH_START_TIMEOUT_MS) { retryUnresponsiveSpeech(id) }
+            watchSpeech(SPEECH_START_TIMEOUT_MS) {
+                log("сторож: $id не начался за ${SPEECH_START_TIMEOUT_MS / 1000} с")
+                retryUnresponsiveSpeech(id)
+            }
         }
     }
 
@@ -602,9 +672,11 @@ class ReadAloud internal constructor(
     private fun retryUnresponsiveSpeech(id: String?) {
         if (!playing || !isCurrent(id) || currentClip != null) return
         if (retriedDirectSpeech) {
+            log("повтор $id уже был — сдаюсь")
             pauseUnresponsiveSpeech()
             return
         }
+        log("повтор $id с новым движком")
         offset = restartOffset()
         if (language == Languages.CHINESE) {
             val remaining = current?.let { it.end - (offset ?: it.start) } ?: 0
@@ -629,6 +701,7 @@ class ReadAloud internal constructor(
 
     private fun setVoice(engine: TextToSpeech): Boolean {
         if (!engine.useSpeechLanguage(language.locale)) {
+            log("нет голоса для ${language.locale.toLanguageTag()}: ${TtsLog.voice(engine)}")
             message = language.voiceMissing
             pause()
             return false
@@ -642,10 +715,13 @@ class ReadAloud internal constructor(
         if (speech.text.length > TextToSpeech.getMaxSpeechInputLength()) return null
         val engine = tts ?: return null
         engine.setSpeechRate(rate)
-        val file = runCatching { File.createTempFile("amauta-speech-", ".wav", cacheDir) }.getOrNull() ?: return null
+        val file = runCatching { File.createTempFile("amauta-speech-", ".wav", cacheDir) }
+            .onFailure { log("не создать файл записи: ${it.javaClass.simpleName} ${it.message}") }.getOrNull() ?: return null
         val clip = Clip(at, speech, "rec-${++clipSerial}-$at", file, rate, speechWords(speech, tokensFor(speech)))
         clips[clip.id] = clip
-        if (engine.synthesizeToFile(speech.text, null, file, clip.id) == TextToSpeech.SUCCESS) return clip
+        val result = engine.synthesizeToFile(speech.text, null, file, clip.id)
+        log("заказ записи ${clip.id} ${TtsLog.snippet(speech.text)}: ${if (result == TextToSpeech.SUCCESS) "SUCCESS" else TtsLog.errorName(result)}")
+        if (result == TextToSpeech.SUCCESS) return clip
         clips.remove(clip.id)
         file.delete()
         return null
@@ -658,7 +734,14 @@ class ReadAloud internal constructor(
         for (clip in clips.values.toList()) {
             if (clip.index !in keep && clip !== currentClip && clip.ready) forget(clip)
         }
-        if (clips.values.any { !it.ready }) return
+        clips.values.firstOrNull { !it.ready }?.let { waiting ->
+            val age = SystemClock.uptimeMillis() - waiting.requestedAt
+            if (age >= RECORDING_TIMEOUT_MS && !waiting.reportedStuck) {
+                waiting.reportedStuck = true
+                log("запись ${waiting.id} не готова уже ${age / 1000} с — следующие не заказываются")
+            }
+            return
+        }
         for (i in (index + 1)..(index + PREFETCH)) {
             val s = sentences.getOrNull(i) ?: return
             if (clips.values.none { it.index == i && it.speech == s }) {
@@ -695,9 +778,11 @@ class ReadAloud internal constructor(
         audioTimeline = null
     }
 
-    private fun trackedAudioFailed(id: String?, keepDirect: Boolean = true) {
+    private fun trackedAudioFailed(id: String?, keepDirect: Boolean = true, why: String) {
         if (!playing || !isCurrent(id)) return
         val waitingForRecording = clips.values.any { !it.ready }
+        log("сбой записи $id: $why → прямая речь${if (keepDirect) " до конца сеанса" else " (только это предложение)"}" +
+            (if (waitingForRecording) ", движок будет переподключён" else ""))
         if (keepDirect) recordingFailed = true
         canTrackAudio = false
         releasePlayer()
@@ -734,8 +819,10 @@ class ReadAloud internal constructor(
                 main.removeCallbacksAndMessages(audioCallbacks)
                 try {
                     val analysis = WavPauses.read(clip.file)
+                    log("плеер готов ${clip.id}: ${it.duration} мс, файл ${clip.file.length()} байт, " +
+                        "${if (analysis == WavAnalysis.Silent) "тишина" else "звук"}, ${clip.sampleRate} Гц, меток ${clip.markers.size}")
                     if (analysis == WavAnalysis.Silent) {
-                        trackedAudioFailed(clip.id)
+                        trackedAudioFailed(clip.id, why = "в записи тишина")
                         return@setOnPreparedListener
                     }
                     val timeline = SpeechTimeline.create(speech, tokensFor(speech), clip.sampleRate,
@@ -743,7 +830,7 @@ class ReadAloud internal constructor(
                         pauses = (analysis as? WavAnalysis.Sound)?.pauses, estimateWords = estimatesSpeechWords)
                     if (!estimatesSpeechWords && timeline.estimated && nextSpeechPageStart?.invoke(speech) != null) {
                         // Without word timings, use the page-sized direct requests to follow long sentences.
-                        trackedAudioFailed(clip.id, keepDirect = false)
+                        trackedAudioFailed(clip.id, keepDirect = false, why = "нет меток слов для длинного предложения")
                         return@setOnPreparedListener
                     }
                     estimatedTracking = timeline.estimated
@@ -751,24 +838,26 @@ class ReadAloud internal constructor(
                     it.start()
                     audioTimeline = timeline
                     followPlayer(it, clip, timeline)
-                } catch (_: IllegalStateException) {
-                    trackedAudioFailed(clip.id)
+                } catch (e: IllegalStateException) {
+                    trackedAudioFailed(clip.id, why = "плеер: ${e.message}")
                 }
                 prefetch()
             }
             player.setOnCompletionListener {
+                log("плеер доиграл ${clip.id}")
                 if (playing && currentClip === clip && it === audioPlayer) {
                     releasePlayer()
                     finishPass()
                 }
             }
-            player.setOnErrorListener { _, _, _ -> trackedAudioFailed(clip.id); true }
+            player.setOnErrorListener { _, what, extra -> trackedAudioFailed(clip.id, why = "ошибка плеера what=$what extra=$extra"); true }
             player.prepareAsync()
             main.postAtTime({
-                if (playing && currentClip === clip && audible == null) trackedAudioFailed(clip.id)
+                if (playing && currentClip === clip && audible == null)
+                    trackedAudioFailed(clip.id, why = "плеер не зазвучал за ${PLAYER_STALL_TIMEOUT_MS / 1000} с")
             }, audioCallbacks, SystemClock.uptimeMillis() + PLAYER_STALL_TIMEOUT_MS)
-        } catch (_: Exception) {
-            trackedAudioFailed(clip.id)
+        } catch (e: Exception) {
+            trackedAudioFailed(clip.id, why = "плеер не открыл файл: ${e.javaClass.simpleName} ${e.message}")
         }
     }
 
@@ -780,14 +869,14 @@ class ReadAloud internal constructor(
         lastAdvance: Long = SystemClock.uptimeMillis(),
     ) {
         if (!playing || currentClip !== clip || player !== audioPlayer) return
-        val position = try { player.currentPosition } catch (_: IllegalStateException) {
-            trackedAudioFailed(clip.id)
+        val position = try { player.currentPosition } catch (e: IllegalStateException) {
+            trackedAudioFailed(clip.id, why = "позиция плеера: ${e.message}")
             return
         }
         val now = SystemClock.uptimeMillis()
         val advancedAt = if (position > lastPosition) now else lastAdvance
         if (now - advancedAt >= PLAYER_STALL_TIMEOUT_MS) {
-            trackedAudioFailed(clip.id)
+            trackedAudioFailed(clip.id, why = "плеер стоит на $position мс ${PLAYER_STALL_TIMEOUT_MS / 1000} с")
             return
         }
         if (position > 0) {
@@ -844,6 +933,7 @@ class ReadAloud internal constructor(
 
     private val listener = object : UtteranceProgressListener() {
         override fun onBeginSynthesis(utteranceId: String?, sampleRateInHz: Int, audioFormat: Int, channelCount: Int) {
+            log("← синтез начат $utteranceId $sampleRateInHz Гц")
             main.post {
                 if (sampleRateInHz <= 0) return@post
                 clips[utteranceId]?.let { it.sampleRate = sampleRateInHz; return@post }
@@ -854,6 +944,7 @@ class ReadAloud internal constructor(
         }
 
         override fun onStart(utteranceId: String?) {
+            log("← onStart $utteranceId")
             val at = SystemClock.uptimeMillis()
             main.post {
                 if (!playing || !isCurrent(utteranceId) || startedAt != null || currentClip != null) return@post
@@ -874,15 +965,18 @@ class ReadAloud internal constructor(
         }
 
         override fun onDone(utteranceId: String?) {
+            log("← onDone $utteranceId")
             main.post {
                 val clip = clips[utteranceId]
                 if (clip != null) {
+                    log("запись ${clip.id} готова за ${SystemClock.uptimeMillis() - clip.requestedAt} мс, ${clip.file.length()} байт")
                     clip.ready = true
                     if (playing && currentClip === clip && audioPlayer == null) playClip(clip) else prefetch()
                     return@post
                 }
                 if (!playing || !isCurrent(utteranceId)) return@post
                 if (startedAt == null) {
+                    log("$utteranceId закончился, не начавшись")
                     retryUnresponsiveSpeech(utteranceId)
                     return@post
                 }
@@ -892,12 +986,22 @@ class ReadAloud internal constructor(
             }
         }
 
+        override fun onError(utteranceId: String?, errorCode: Int) {
+            log("← onError $utteranceId ${TtsLog.errorName(errorCode)}")
+            handleError(utteranceId, TtsLog.errorName(errorCode))
+        }
+
         @Deprecated("Deprecated in Java")
         override fun onError(utteranceId: String?) {
+            log("← onError $utteranceId (без кода)")
+            handleError(utteranceId, "без кода")
+        }
+
+        private fun handleError(utteranceId: String?, code: String) {
             main.post {
                 val clip = clips[utteranceId]
                 if (clip != null) {
-                    if (clip === currentClip) trackedAudioFailed(utteranceId) else forget(clip)
+                    if (clip === currentClip) trackedAudioFailed(utteranceId, why = "движок: ошибка записи $code") else forget(clip)
                     return@post
                 }
                 if (!playing || !isCurrent(utteranceId)) return@post
@@ -906,11 +1010,12 @@ class ReadAloud internal constructor(
         }
 
         override fun onStop(utteranceId: String?, interrupted: Boolean) {
+            log("← onStop $utteranceId прерван=$interrupted")
             main.post {
                 val clip = clips[utteranceId]
                 if (clip != null) {
                     if (!clip.ready) {
-                        if (clip === currentClip && playing) trackedAudioFailed(utteranceId) else forget(clip)
+                        if (clip === currentClip && playing) trackedAudioFailed(utteranceId, why = "движок остановил запись") else forget(clip)
                     }
                     return@post
                 }
@@ -974,6 +1079,7 @@ class ReadAloud internal constructor(
         private const val RECORDING_TIMEOUT_MS = 15_000L
         private const val SPEECH_START_TIMEOUT_MS = 12_000L
         private const val PLAYER_STALL_TIMEOUT_MS = 5_000L
+        private const val ENGINE_SILENT_LOG_MS = 10_000L
     }
 }
 

@@ -1,7 +1,9 @@
 package com.hanreader.app
 
 import android.content.Context
+import android.os.SystemClock
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -14,21 +16,39 @@ class Speaker(context: Context) : TextToSpeech.OnInitListener {
     var message by mutableStateOf("")
         private set
     var rate: Float = 1.0f
+    private val openedAt = SystemClock.uptimeMillis()
 
-    init { tts = TextToSpeech(context.applicationContext, this) }
+    init {
+        log("подключение")
+        tts = TextToSpeech(context.applicationContext, this)
+    }
 
     override fun onInit(status: Int) {
         ready = status == TextToSpeech.SUCCESS
+        log("подключён за ${SystemClock.uptimeMillis() - openedAt} мс: " +
+            if (ready) "SUCCESS ${runCatching { tts?.defaultEngine }.getOrNull()}" else TtsLog.errorName(status))
         if (!ready) message = "Озвучка Android недоступна"
+        else tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(utteranceId: String?) = log("← onStart $utteranceId")
+            override fun onDone(utteranceId: String?) = log("← onDone $utteranceId")
+            override fun onError(utteranceId: String?, errorCode: Int) = log("← onError $utteranceId ${TtsLog.errorName(errorCode)}")
+            @Deprecated("Deprecated in Java")
+            override fun onError(utteranceId: String?) = log("← onError $utteranceId (без кода)")
+            override fun onStop(utteranceId: String?, interrupted: Boolean) = log("← onStop $utteranceId прерван=$interrupted")
+        })
     }
+
+    private fun log(event: String) = TtsLog.add("SPK", event)
 
     private fun prepare(tag: String): TextToSpeech? {
         val engine = tts
         if (!ready || engine == null) {
+            log("не готов: готов=$ready движок=${engine != null}")
             message = "Озвучка ещё не готова"
             return null
         }
         if (!engine.useSpeechLanguage(Locale.forLanguageTag(tag))) {
+            log("нет голоса для $tag: ${TtsLog.voice(engine)}")
             message = "Нет голоса для этого языка. Установи его в настройках Android"
             return null
         }
@@ -39,9 +59,9 @@ class Speaker(context: Context) : TextToSpeech.OnInitListener {
 
     fun speak(text: String, tag: String) {
         val engine = prepare(tag) ?: return
-        if (engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "lexicon-manual") ==
-            TextToSpeech.ERROR
-        ) {
+        val result = engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "lexicon-manual")
+        log("speak ${TtsLog.snippet(text)}: ${if (result == TextToSpeech.SUCCESS) "SUCCESS" else TtsLog.errorName(result)}")
+        if (result == TextToSpeech.ERROR) {
             message = "Ошибка воспроизведения"
         }
     }
@@ -58,17 +78,20 @@ class Speaker(context: Context) : TextToSpeech.OnInitListener {
             AutoSpeechMode.BOTH -> listOf(word, example)
         }.filter { it.isNotBlank() }
         items.forEachIndexed { index, item ->
-            if (engine.speak(
+            val result = engine.speak(
                 item,
                 if (index == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD,
                 null, "lexicon-auto-" + index
-            ) == TextToSpeech.ERROR) message = "Ошибка автоозвучки"
+            )
+            log("автоозвучка ${TtsLog.snippet(item)}: ${if (result == TextToSpeech.SUCCESS) "SUCCESS" else TtsLog.errorName(result)}")
+            if (result == TextToSpeech.ERROR) message = "Ошибка автоозвучки"
         }
     }
 
     fun stop() { tts?.stop() }
 
     fun close() {
+        log("закрыт")
         tts?.stop()
         tts?.shutdown()
         tts = null

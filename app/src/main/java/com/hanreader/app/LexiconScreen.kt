@@ -514,6 +514,8 @@ private fun LearningSettingsDialog(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 CrashReportsSection()
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                TtsLogSection()
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 AboutSection()
             }
         },

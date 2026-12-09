@@ -76,6 +76,64 @@ fun CrashReportsSection() {
     }
 }
 
+/** Opens the system share sheet with the speech journal as a file (a long text would be cut by messengers). */
+fun shareTtsLog(context: Context) {
+    val text = TtsLog.text(context)
+    val send = runCatching {
+        val dir = java.io.File(context.cacheDir, "shared").apply { mkdirs() }
+        val file = java.io.File(dir, "amauta-tts-log.txt").apply { writeText(text) }
+        val uri = androidx.core.content.FileProvider.getUriForFile(context, context.packageName + ".files", file)
+        Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            clipData = android.content.ClipData.newRawUri("", uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    }.getOrElse {
+        Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, text.takeLast(100_000)) }
+    }.apply {
+        putExtra(Intent.EXTRA_SUBJECT, "${BuildConfig.APP_NAME}: журнал озвучки")
+        putExtra(Intent.EXTRA_EMAIL, arrayOf(DEVELOPER_EMAIL))
+    }
+    runCatching { context.startActivity(Intent.createChooser(send, "Отправить журнал озвучки").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+}
+
+/** Settings: the speech journal, to send when reading aloud hangs or fails. */
+@Composable
+fun TtsLogSection() {
+    val context = LocalContext.current
+    var count by remember { mutableIntStateOf(TtsLog.lines().size) }
+    var showing by remember { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Overline("Журнал озвучки")
+        Text(
+            "Что делали голос Android, запись и плеер: помогает найти, почему озвучка зависла. " +
+                "Если зависло — сразу отправь журнал. Из текста книги в нём только первые символы предложений. Записей: $count.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodySmall
+        )
+        Row {
+            TextButton(onClick = { showing = true }) { Text("Посмотреть") }
+            TextButton(onClick = { shareTtsLog(context) }) { Text("Отправить") }
+            TextButton(onClick = { TtsLog.clear(); count = 0 }) { Text("Очистить") }
+        }
+    }
+    if (showing) {
+        AlertDialog(
+            onDismissRequest = { showing = false },
+            title = { Text("Журнал озвучки") },
+            text = {
+                Text(
+                    TtsLog.lines().takeLast(300).joinToString("\n"),
+                    fontFamily = FontFamily.Monospace, fontSize = 10.sp,
+                    modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState(Int.MAX_VALUE))
+                )
+            },
+            confirmButton = { TextButton(onClick = { showing = false }) { Text("Закрыть") } }
+        )
+    }
+}
+
 /** After a crash: once, on the next start, offer to send the report. */
 @Composable
 fun CrashPrompt() {

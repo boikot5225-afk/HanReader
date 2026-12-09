@@ -106,6 +106,11 @@ internal fun ReadAloudPracticeDialog(reader: ReadAloud, onDismiss: () -> Unit, o
                 }
                 TextButton(onClick = { reader.replaySentence(); onDismiss() }) { Text("Прослушать предложение с начала") }
                 TextButton(onClick = onVoice) { Text("Выбрать голос") }
+                val context = androidx.compose.ui.platform.LocalContext.current
+                TextButton(onClick = {
+                    reader.logState("ОТЧЁТ из настроек озвучки")
+                    com.hanreader.app.shareTtsLog(context)
+                }) { Text("Озвучка зависла? Отправить журнал") }
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Готово") } }
