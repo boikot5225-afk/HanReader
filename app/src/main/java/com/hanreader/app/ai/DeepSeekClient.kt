@@ -1,5 +1,6 @@
 package com.hanreader.app.ai
 
+import com.hanreader.app.diary.DiaryAi
 import com.hanreader.app.media.MediaTextReview
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.json.JSONArray
@@ -26,7 +27,7 @@ class DeepSeekClient : AiClient {
                 connection.requestMethod = "POST"
                 connection.instanceFollowRedirects = false
                 connection.connectTimeout = 15_000
-                connection.readTimeout = if (task == GeneratedText.TASK) 150_000 else 45_000
+                connection.readTimeout = if (task == GeneratedText.TASK || task == DiaryAi.REVIEW) 150_000 else 45_000
                 connection.doOutput = true
                 connection.setRequestProperty("Authorization", "Bearer $key")
                 connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
@@ -42,6 +43,8 @@ class DeepSeekClient : AiClient {
                             HanziAi.SENTENCES -> HANZI_SENTENCES
                             GeneratedText.TASK -> READING_TEXT
                             MediaTextReview.TASK -> MediaTextReview.prompt
+                            DiaryAi.TRANSLATE -> DiaryAi.translatePrompt
+                            DiaryAi.REVIEW -> DiaryAi.reviewPrompt
                             else -> SYSTEM
                         }))
                         .put(JSONObject().put("role", "user").put("content", payload.toString())))

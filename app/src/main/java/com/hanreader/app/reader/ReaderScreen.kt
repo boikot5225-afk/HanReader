@@ -353,6 +353,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     val aiFlow = remember(book.entity.id, chapter?.index) { ai.repository.observeChapter(book.entity.id, chapter?.index ?: -1) }
     val aiRows by aiFlow.collectAsState(initial = emptyList())
     val aiBusy by ai.repository.busy.collectAsState()
+    val automaticAi = aiConfig.automatic && !com.hanreader.app.diary.DiaryEntry.isDiaryReading(book.entity.fileName)
     val supportedAi = AiContext.supports(com.hanreader.app.lang.Languages.current.tag)
     val allBookAiTerms by ai.repository.bookTerms.collectAsState()
     // Names and split words DeepSeek identified anywhere in this book: shown in every chapter, never asked again.
@@ -582,7 +583,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     }
     LaunchedEffect(book.entity.id, chapter, aiSpans, mediaAiSpans.firstOrNull(), matcher, saved, names, aiConfig,
         userMeanings, appearance.esVariant, appearance.markContextSenses, aiLifecycle, aiObscured, aiReady, bookAiTerms, pendingProposals) {
-        if (!supportedAi || !aiConfig.enabled || !aiConfig.automatic || !aiConfig.hasKey || !aiReady ||
+        if (!supportedAi || !aiConfig.enabled || !automaticAi || !aiConfig.hasKey || !aiReady ||
             chapter == null || aiEngine == null || aiObscured ||
             aiSpans.isEmpty() || !aiLifecycle.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return@LaunchedEffect
         if (mediaAiSpans.isEmpty()) kotlinx.coroutines.delay(300)
@@ -1174,7 +1175,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
                     AiWordControls(row, enabled, aiBusy || checking || !aiReady || manualAiJob != null, limited, manual,
                         onCheck = { checkManualAi(sel) },
                         onState = { check, state -> scope.launch { ai.repository.setState(check.cacheKey, state) } },
-                        status = aiWordStatus(row, enabled, checking, feedback.error(location), aiConfig.automatic, limited, manual))
+                        status = aiWordStatus(row, enabled, checking, feedback.error(location), automaticAi, limited, manual))
                 }
                 com.hanreader.app.ai.AiExplainPanel(com.hanreader.app.lang.Languages.current.tag, appearance.esVariant.name,
                     text, block.shown, contextAi = ai)
@@ -1282,7 +1283,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
             aiBusy = aiBusy || manualAiJob != null || !aiReady,
             aiChecking = feedback.isChecking(wordLocation),
             aiMessage = feedback.error(wordLocation),
-            aiAutomatic = aiConfig.automatic,
+            aiAutomatic = automaticAi,
             aiLimitReached = usage.requests >= aiConfig.limit,
             onAiCheck = { checkManualAi(sel) },
             onAiState = { row, state -> scope.launch { ai.repository.setState(row.cacheKey, state) } },

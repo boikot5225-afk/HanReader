@@ -519,6 +519,9 @@ interface BookDao {
     @Query("UPDATE books SET chapterIndex = :chapter, blockIndex = :block, charOffset = :char, lastOpenedAt = :at WHERE id = :id")
     suspend fun savePosition(id: Long, chapter: Int, block: Int, char: Int = 0, at: Long = System.currentTimeMillis())
 
+    @Query("UPDATE books SET title = :title, analyzedTokens = CASE WHEN :textChanged THEN 0 ELSE analyzedTokens END WHERE id = :id")
+    suspend fun updateDiaryBook(id: Long, title: String, textChanged: Boolean)
+
     @Query("DELETE FROM books WHERE id = :id")
     suspend fun delete(id: Long)
 

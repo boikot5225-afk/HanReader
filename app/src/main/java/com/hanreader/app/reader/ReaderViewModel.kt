@@ -164,7 +164,8 @@ class ReaderViewModel @JvmOverloads constructor(app: Application,
     val library: StateFlow<List<BookEntity>> =
         books.observeAll().combine(com.hanreader.app.lang.BookLanguages.changes) { all, _ ->
             val tag = com.hanreader.app.lang.Languages.current.tag
-            all.filter { com.hanreader.app.lang.BookLanguages.of(app, it.id) == tag }
+            all.filter { !com.hanreader.app.diary.DiaryEntry.isDiaryReading(it.fileName) &&
+                BookLanguages.of(app, it.id) == tag }
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val studyCards = cards.observeByLanguage(STUDY_LANGUAGE)

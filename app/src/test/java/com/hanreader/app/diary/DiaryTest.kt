@@ -1,0 +1,108 @@
+package com.hanreader.app.diary
+
+import com.hanreader.app.ai.AiFailure
+import com.hanreader.app.ai.AiReply
+import com.hanreader.app.epub.BookFiles
+import com.hanreader.app.epub.EpubBlock
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class DiaryTest {
+    @get:Rule val folder = TemporaryFolder()
+
+    @Test fun onlyTargetedCorrectionsChangeTheReadingVersion() {
+        val original = "I goes home. I goes out."
+        val result = DiaryAi.review(reply("""
+            {"corrections":[{"quote":"I goes","occurrence":2,"replacement":"I go","explanation":"После I нужна форма go."}],
+             "style":["Второе предложение можно уточнить."],
+             "words":[{"text":"go out","reading":"","meaning":"выходить"},{"text":"yesterday","reading":"","meaning":"вчера"}]}
+        """), original)
+        val corrected = result.render()
+        assertEquals("I goes home. I go out.", corrected.text)
+        assertEquals("I go", corrected.text.substring(corrected.highlights.single()))
+        assertEquals(listOf("go out"), result.words.map { it.text })
+        assertEquals(listOf("Второе предложение можно уточнить."), result.style)
+    }
+
+    @Test fun rejectsAmbiguousOrOverlappingCorrections() {
+        val original = "ここに行く。ここに座る。"
+        val ambiguous = """{"quote":"ここ","replacement":"そこ","explanation":"Смысл."}"""
+        assertThrows(AiFailure::class.java) {
+            DiaryAi.review(reply("""{"corrections":[$ambiguous],"style":[],"words":[]}"""), original)
+        }
+        assertThrows(AiFailure::class.java) {
+            DiaryAi.review(reply("""{"corrections":[
+                {"quote":"ここに行く","replacement":"そこに行く","explanation":"Смысл."},
+                {"quote":"に行く","replacement":"へ行く","explanation":"Частица."}
+            ], "style":[],"words":[]}"""), original)
+        }
+    }
+
+    @Test fun diaryArchivePreservesDraftHistoryAndTheCorrectedTextOpensInTheReader() {
+        val original = "我昨天去店。${'\n'}我买了一个苹果。"
+        val translation = DiaryAi.translation(reply("""
+            {"text":"我去了商店","reading":"wǒ qù le shāngdiàn","explanation":"了 показывает завершённое действие.","alternatives":["我去过商店"]}
+        """), "Я сходил в магазин")
+        val review = DiaryAi.review(reply("""
+            {"corrections":[{"quote":"去店","replacement":"去了商店","explanation":"Уточняем место и завершённость."}],
+             "style":[],"words":[{"text":"商店","reading":"shāngdiàn","meaning":"магазин"}]}
+        """), original)
+        val entry = DiaryEntry("zh-CN", title = "Запись & слова", original = original, query = translation.source,
+            translations = listOf(translation), review = review)
+        val file = File(folder.root, entry.fileName)
+        entry.write(file)
+        assertEquals(entry, DiaryEntry.read(file))
+        BookFiles.open(file).use { book ->
+            assertEquals(entry.displayTitle, book.title)
+            assertEquals(listOf("我昨天去了商店。", "我买了一个苹果。"), book.blocks(0).filterIsInstance<EpubBlock.Text>().map { it.text })
+        }
+
+        val changed = entry.copy(original = "我今天在家。")
+        changed.write(file)
+        val restored = DiaryEntry.read(file)
+        assertNull(restored.currentReview)
+        assertEquals(changed.original, restored.readingText)
+        assertEquals(review, restored.review)
+        assertEquals(original, restored.review?.source)
+        assertEquals("我昨天去了商店。\n我买了一个苹果。", restored.review?.render()?.text)
+        assertFalse(restored.isEmpty)
+    }
+
+    @Test fun nativeLanguageIsSentForBothRequestsAndPreservedInTheArchive() {
+        val nativeLanguage = DiaryLanguage.SPANISH
+        val source = "Hoy descanso."
+        val original = "I rests today."
+        val payload = DiaryAi.payload(DiaryAi.TRANSLATE, "en-US", nativeLanguage, source)
+        assertEquals("en-US", payload.getString("language"))
+        assertEquals("es", payload.getString("native_language"))
+        val checked = DiaryAi.payload(DiaryAi.REVIEW, "en-US", nativeLanguage, original)
+        assertEquals("es", checked.getString("native_language"))
+
+        val translation = DiaryAi.translation(reply("""
+            {"text":"I rest today.","reading":"","explanation":"Un hábito en presente.","alternatives":[]}
+        """), source, nativeLanguage)
+        val review = DiaryAi.review(reply("""
+            {"corrections":[{"quote":"I rests","replacement":"I rest","explanation":"Con I, el verbo va sin -s."}],
+             "style":[],"words":[]}
+        """), original, nativeLanguage)
+        val entry = DiaryEntry("en-US", original = original, translations = listOf(translation), review = review,
+            nativeLanguage = nativeLanguage)
+        val file = File(folder.root, entry.fileName)
+        entry.write(file)
+        assertEquals(entry, DiaryEntry.read(file))
+        assertEquals("I rest today.", DiaryEntry.read(file).readingText)
+    }
+
+    private fun reply(json: String) = AiReply(json.trimIndent(), null, true)
+}

@@ -62,12 +62,14 @@ import kotlinx.coroutines.delay
 
 private enum class Tab(val title: String) {
     READ("Читать"),
+    DIARY("Дневник"),
     TODAY("Учить"),
     WORDS("Слова"),
     IMPORT("Импорт")
 }
 
 private fun Tab.icon(): ImageVector = when (this) {
+    Tab.DIARY -> LexiconIcons.Pen
     Tab.READ -> LexiconIcons.Library
     Tab.TODAY -> LexiconIcons.Sun
     Tab.WORDS -> LexiconIcons.Book
@@ -255,6 +257,7 @@ fun LexiconScreen(vm: LexiconViewModel = viewModel(), reader: ReaderViewModel = 
                     when (tab) {
                         Tab.READ -> LibraryScreen(reader, padding, onOpen = { reading = it }, onStats = { bookStats = it }, onReadingStats = { readingStats = true },
                             onPaste = { pasteError = null; pasting = "" }, onGenerate = { generating = true })
+                        Tab.DIARY -> com.hanreader.app.diary.DiaryScreen(padding, onOpen = { reading = it })
                         Tab.TODAY -> TodayScreen(
                             cards = visibleCards,
                             settings = settings,

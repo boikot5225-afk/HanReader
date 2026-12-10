@@ -188,6 +188,11 @@ class AiRepository(
         withContext(Dispatchers.Default) { GeneratedText.parse(reply, spec) }
     }
 
+    internal suspend fun diaryRequest(task: String, language: String, nativeLanguage: com.hanreader.app.diary.DiaryLanguage,
+                                      text: String): AiReply = mutex.withLock {
+        request(com.hanreader.app.diary.DiaryAi.payload(task, language, nativeLanguage, text), config())
+    }
+
     suspend fun check(fragment: AiFragment, automatic: Boolean, stillValid: suspend () -> Boolean): List<AiCheck> =
         checkInternal(fragment, automatic, stillValid, stillValid)
 
