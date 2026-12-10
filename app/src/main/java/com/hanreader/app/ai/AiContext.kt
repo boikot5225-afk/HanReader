@@ -116,7 +116,8 @@ object AiContext {
                 ContextMeanings.inBook(book, ContextMeanings.keyOf(token, engine)), token.text,
                 ContextMeanings.keyOf(token, engine), engine.lemma(token.text))
             for (key in keys) meanings[key]?.let { manualValues[key] = it }
-            if (manual(book, chapter.index, blockIndex, token, engine, meanings) != null) protected += token.start until token.end
+            if ((chinese && token.text in fixedChineseGlosses) ||
+                manual(book, chapter.index, blockIndex, token, engine, meanings) != null) protected += token.start until token.end
         }
         // Preserve manually selected expressions even if the local engine has not grouped them.
         for ((key, value) in meanings) {
@@ -423,6 +424,7 @@ object AiContext {
     /** Keep only rows whose context, base value and model still match; manual values always win. */
     fun applicable(fragment: AiFragment, rows: List<AiCheck>, model: String): List<AiCheck> {
         val applicable = rows.filter { row ->
+            if (fragment.protected.any { it.first < row.end && it.last >= row.start }) return@filter false
             val term = fragment.terms.firstOrNull { it.start == row.termStart }
             val reading = if (fragment.language == "zh-CN" && term?.reading != null && row.termEnd != term.end) fragment.readings
                 .filterKeys { it >= row.termStart && it < row.termEnd }.toSortedMap().values.filter { it.isNotBlank() }.joinToString(" ")
@@ -439,6 +441,9 @@ object AiContext {
 
     /** Short, without spaces or punctuation: a name or a word, safe to apply everywhere in the book. */
     fun bookTerm(original: String) = original.length in 2..12 && original.none { it.isWhitespace() || !it.isLetter() }
+
+    // These dictionary compounds name a specific political alignment; the object is part of the word.
+    private val fixedChineseGlosses = setOf("亲西方", "亲俄", "亲中")
 
     /** Characters that are words of their own: never the start of a split name (的, 了, 我, 说 …). */
     private const val ALONE = "的了吗呢吧啊呀哦嘛哈啦是在和就都也不没我你他她它们这那哪谁个有很把被给让对说着过地得还又才再要会能去来到从向跟与及或而且但却之其所为以于"
@@ -466,6 +471,7 @@ object AiContext {
         if (terms.isEmpty()) return emptyList()
         val starts = block.tokens.filter { it.kind == TokenKind.HAN }.mapTo(HashSet()) { it.start }
         val ends = block.tokens.filter { it.kind == TokenKind.HAN }.mapTo(HashSet()) { it.end }
+        val fixed = block.tokens.filter { it.text in fixedChineseGlosses }
         val out = ArrayList<Pair<IntRange, String>>()
         for (original in terms.keys.sortedByDescending { it.length }) {
             var from = 0
@@ -474,7 +480,8 @@ object AiContext {
                 if (at < 0) break
                 from = at + 1
                 val range = at until at + original.length
-                if (at in starts && range.last + 1 in ends && out.none { it.first.first <= range.last && it.first.last >= at })
+                if (at in starts && range.last + 1 in ends && fixed.none { it.start <= range.last && it.end > at } &&
+                    out.none { it.first.first <= range.last && it.first.last >= at })
                     out += range to original
             }
         }

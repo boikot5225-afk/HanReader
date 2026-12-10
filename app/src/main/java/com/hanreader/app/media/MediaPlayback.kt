@@ -34,6 +34,7 @@ class MediaPlayback(private val context: Context) {
     /** The sentence being heard (an index into [MediaTimeline.sentences]), -1 before the first. */
     var sentence by mutableIntStateOf(-1); private set
     var word by mutableStateOf<MediaSpan?>(null); private set
+    internal var followOffset by mutableStateOf<Int?>(null); private set
 
     private var player: MediaPlayer? = null
     private var surface: Surface? = null
@@ -157,6 +158,7 @@ class MediaPlayback(private val context: Context) {
         // A loop or a stop keeps its sentence even if the next one has begun a little.
         if (!(playing && (loop || pauseAfter) && i == sentence + 1 && pos < endOf(sentence))) sentence = i
         word = tl.wordAt(sentence, pos)
+        followOffset = tl.followOffset(sentence, pos)
     }
 
     /** Where sentence [i] ends: a little after its last word, but not into the next one. */
@@ -170,6 +172,7 @@ class MediaPlayback(private val context: Context) {
     fun release() {
         playing = false
         ready = false
+        followOffset = null
         player?.let { p -> runCatching { p.stop() }; p.release() }
         player = null
     }

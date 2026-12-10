@@ -1,6 +1,8 @@
 package com.hanreader.app
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.PowerManager
 import android.speech.tts.TextToSpeech
@@ -138,4 +140,24 @@ object TtsLog {
         "голос ${v.name} ${v.locale.toLanguageTag()} сеть=${v.isNetworkConnectionRequired} " +
             "установлен=${TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in v.features.orEmpty()}"
     }.getOrElse { "голос ? (${it.javaClass.simpleName})" }
+
+    internal fun environment(context: Context): String {
+        val network = runCatching {
+            val manager = context.getSystemService(ConnectivityManager::class.java)
+            val active = manager?.activeNetwork ?: return@runCatching "сеть=∅"
+            val caps = manager.getNetworkCapabilities(active) ?: return@runCatching "сеть=?"
+            val types = listOf(NetworkCapabilities.TRANSPORT_WIFI to "Wi-Fi",
+                NetworkCapabilities.TRANSPORT_CELLULAR to "мобильная", NetworkCapabilities.TRANSPORT_VPN to "VPN",
+                NetworkCapabilities.TRANSPORT_ETHERNET to "Ethernet")
+            val transport = types.filter { caps.hasTransport(it.first) }.joinToString("+") { it.second }.ifEmpty { "другая" }
+            "сеть=$transport интернет=${caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)} " +
+                "проверенаAndroid=${caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)}"
+        }.getOrDefault("сеть=?")
+        val powerState = runCatching {
+            val power = context.getSystemService(PowerManager::class.java)
+            "энергосбережение=${power?.isPowerSaveMode} экранВключён=${power?.isInteractive} " +
+                "ограниченияБатареиОтключены=${power?.isIgnoringBatteryOptimizations(context.packageName)}"
+        }.getOrDefault("питание=?")
+        return "$network $powerState"
+    }
 }

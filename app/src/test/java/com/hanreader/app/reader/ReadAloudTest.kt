@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.os.Looper
 import android.speech.tts.TextToSpeech
 import androidx.test.core.app.ApplicationProvider
+import com.hanreader.app.TtsLog
 import com.hanreader.app.epub.TxtBook
 import com.hanreader.app.lang.LanguageInfo
 import com.hanreader.app.lang.Languages
@@ -280,7 +281,16 @@ class ReadAloudTest {
             assertTrue(stuckRecording.startsWith("rec-"))
 
             // The engine accepts the recording but never completes it. The same client cannot play it.
+            recording.lastSynthesizeToFile.writeBytes(ByteArray(44))
+            recording.utteranceProgressListener.onBeginSynthesis(stuckRecording, 44_100, 2, 1)
+            recording.utteranceProgressListener.onAudioAvailable(stuckRecording, ByteArray(80))
+            looper.idleFor(Duration.ofMillis(100))
+            recording.utteranceProgressListener.onAudioAvailable(stuckRecording, ByteArray(50))
             looper.idleFor(Duration.ofSeconds(16))
+            val diagnostic = TtsLog.lines().last { "диагностика $stuckRecording (запись не готова" in it }
+            assertTrue("аудиоблоков=2 байт=130" in diagnostic)
+            assertTrue("WAV=44 байт" in diagnostic)
+            assertTrue("первоеАудио=+" in diagnostic && "последнееАудио=+" in diagnostic && "конец=∅" in diagnostic)
             val live = shadowOf(ShadowTextToSpeech.getLastTextToSpeechInstance())
             assertTrue(live !== recording)
             assertTrue(recording.spokenTextList.isEmpty())

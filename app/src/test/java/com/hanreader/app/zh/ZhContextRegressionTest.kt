@@ -1,5 +1,6 @@
 package com.hanreader.app.zh
 
+import com.hanreader.app.ai.AiContext
 import com.hanreader.app.reader.*
 import com.hanreader.app.lang.TextOptions
 import org.junit.Assert.*
@@ -8,6 +9,23 @@ import java.io.File
 
 /** Original synthetic examples; no complete book or quoted prose is required by CI. */
 class ZhContextRegressionTest {
+    @Test fun politicalAlignmentsUseTheirOwnDictionaryGlosses() {
+        val text = "他们想扶植一个亲西方政府，而库奇马从2000年开始亲俄。另一派亲中。"
+        val prepared = engine.chapter(listOf(text), TextOptions())(text)
+        val block = ReaderBlock.Text(prepared.text, false, prepared.tokens, shown = prepared.shown)
+        val chapter = ChapterContent(0, "Test", listOf(block), 0, text.length)
+        val fragment = AiContext.build(7, chapter, 0, "chapter.xhtml", engine, emptyMap(), "ANY", includeMissing = true)!!
+        for ((word, expected) in mapOf("亲西方" to "прозападный", "亲俄" to "пророссийский", "亲中" to "прокитайский")) {
+            val token = prepared.tokens.single { it.text == word }
+            assertEquals(expected, engine.glossShort(token))
+            assertTrue(engine.cardTranslation(word).orEmpty().startsWith(expected))
+            assertTrue(token.start until token.end in fragment.protected)
+            assertFalse(fragment.terms.any { it.start == token.start })
+        }
+        assertTrue(AiContext.bookTermSpans(block, mapOf("亲西方政府" to "прокитайское правительство", "亲俄" to "прозападный")).isEmpty())
+        assertEquals("родной", engine.glossShort("亲"))
+    }
+
     @Test fun writingQuestionUsesAnOdourSenseAndPreservesAnExplicitTranslation() {
         val example = "第二天早上，他发现厨房里有一股难闻的味儿。"
         val card = com.hanreader.app.WordCard(language = "zh-CN", word = "一股", reading = "yī gǔ",

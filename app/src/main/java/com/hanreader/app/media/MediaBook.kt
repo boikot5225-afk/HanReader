@@ -157,6 +157,13 @@ class MediaTimeline(val book: MediaBook) {
         return words.lastOrNull { it.start >= cue.span.start && it.end <= cue.span.end && it.t0 <= ms && ms < maxOf(it.t1, it.t0 + 150) }
     }
 
+    /** Keeps the last spoken position during gaps so the reader stays on the new page. */
+    internal fun followOffset(index: Int, ms: Long): Int? {
+        val cue = sentences.getOrNull(index) ?: return null
+        val words = book.chapters[cue.chapter].paragraphs[cue.paragraph].words
+        return words.lastOrNull { it.start >= cue.span.start && it.end <= cue.span.end && it.t0 <= ms }?.start ?: cue.span.start
+    }
+
     /** The sentence holding character [char] of a paragraph, or the next one. */
     fun sentenceFor(chapter: Int, paragraph: Int, char: Int): Int {
         val i = sentences.indexOfFirst { it.chapter == chapter && it.paragraph == paragraph && it.span.end > char }

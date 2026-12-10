@@ -1,5 +1,8 @@
 package com.hanreader.app.media
 
+import com.hanreader.app.reader.Page
+import com.hanreader.app.reader.PageItem
+import com.hanreader.app.reader.Paginator
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -86,6 +89,23 @@ class TranscriptTest {
             assertEquals(1, tl.sentenceFor(0, 1, 0))
         } finally { file.delete() }
         assertTrue(MediaBook.isMedia(MediaBook.newFileName()))
+    }
+
+    @Test fun mediaFollowsAWordOntoTheNextPageBeforeTheSentenceEnds() {
+        val text = "2000年11月，一具无头尸体在森林中被发现。"
+        val paragraphs = Transcript.paragraphs(text, listOf(
+            TimedWord("2000年11", 0, 400), TimedWord("月", 400, 600), TimedWord("森林", 1800, 2000)), "。")
+        val timeline = MediaTimeline(MediaBook("Test", "zh-CN", "content://x/1", true, 3000, Transcript.chapters(paragraphs)))
+        val pageStart = text.indexOf('月')
+        val pages = listOf(Page(listOf(PageItem.Lines(0, 0..0, false)), 0, pageStart),
+            Page(listOf(PageItem.Lines(0, 1..1, false)), 0, text.length - pageStart, firstChar = pageStart))
+
+        assertEquals(0, timeline.sentenceAt(1300))
+        assertEquals(0, Paginator.pageFor(pages, 0, timeline.followOffset(0, 399)!!))
+        assertEquals(1, Paginator.pageFor(pages, 0, timeline.followOffset(0, 400)!!))
+        assertNull(timeline.wordAt(0, 1300))
+        assertEquals(1, Paginator.pageFor(pages, 0, timeline.followOffset(0, 1300)!!))
+        assertEquals(0, Paginator.pageFor(pages, 0, timeline.followOffset(0, 100)!!))
     }
 
     @Test fun parsesVerboseJson() {

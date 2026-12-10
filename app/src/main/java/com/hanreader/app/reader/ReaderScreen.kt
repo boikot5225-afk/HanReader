@@ -767,13 +767,21 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     LaunchedEffect(readAloud.audible, readAloud.confirmedOffset, readAloud.playing, scrollToSpeech) {
         if (readAloud.playing) followSpeech(readAloud.audible)
     }
-    // The text follows the recording, into the next chapter too.
+    val mediaCue = timeline?.sentences?.getOrNull(playback.sentence)
+    // Chapter loading follows sentence changes. Word updates only move within the loaded chapter.
     LaunchedEffect(playback.sentence, playback.playing, scrollToSpeech) {
         if (!playback.playing) return@LaunchedEffect
-        val cue = timeline?.sentences?.getOrNull(playback.sentence) ?: return@LaunchedEffect
+        val cue = mediaCue ?: return@LaunchedEffect
         val c = chapter ?: return@LaunchedEffect
         if (cue.chapter != c.index) vm.goToChapter(cue.chapter, block = cue.paragraph, char = cue.span.start)
-        else mediaBlocks.getOrNull(cue.paragraph)?.let { scrollToSpeech?.invoke(it, cue.span.start) }
+    }
+    LaunchedEffect(mediaCue, playback.followOffset, playback.playing, chapter, scrollToSpeech) {
+        if (!playback.playing) return@LaunchedEffect
+        val cue = mediaCue ?: return@LaunchedEffect
+        if (cue.chapter == chapter?.index) {
+            val char = playback.followOffset ?: cue.span.start
+            mediaBlocks.getOrNull(cue.paragraph)?.let { scrollToSpeech?.invoke(it, char) }
+        }
     }
     val pauseSpeechForNavigation = { if (readAloud.playing) readAloud.pause() }
 
