@@ -15,6 +15,7 @@ import com.hanreader.app.lang.Languages
 import com.hanreader.app.reader.ChapterBuilder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
@@ -22,6 +23,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -45,6 +49,13 @@ internal class DiaryViewModel(private val app: Application) : AndroidViewModel(a
         list.filter { DiaryEntry.isDiaryBook(it.fileName) && BookLanguages.of(app, it.id) == language }
             .sortedWith(compareByDescending<BookEntity> { it.addedAt }.thenByDescending { it.id })
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val mistakesVersion = MutableStateFlow(0L)
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val mistakes = combine(entries.map { rows -> rows.map { it.fileName } }.distinctUntilChanged(), mistakesVersion) { files, _ -> files }
+        .mapLatest { files -> withContext(Dispatchers.IO) {
+            diaryMistakeTrends(files.mapNotNull { name -> runCatching { DiaryEntry.read(File(directory, name)) }.getOrNull() })
+        } }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _draft = MutableStateFlow<DiaryEntry?>(null)
     val draft = _draft.asStateFlow()
@@ -129,6 +140,7 @@ internal class DiaryViewModel(private val app: Application) : AndroidViewModel(a
                 }
             }
             saved = entry to id
+            if (previous?.first?.mistakes.orEmpty() != entry.mistakes) mistakesVersion.value++
             id
         }
     }
@@ -157,9 +169,21 @@ internal class DiaryViewModel(private val app: Application) : AndroidViewModel(a
         if (entry.original.length > DiaryAi.MAX_TEXT) throw AiFailure("Проверка доступна для записей до ${DiaryAi.MAX_TEXT} символов.")
         val reply = ai.repository.diaryRequest(DiaryAi.REVIEW, entry.language, entry.nativeLanguage, entry.original)
         val review = withContext(Dispatchers.Default) { DiaryAi.review(reply, entry.original, entry.nativeLanguage) }
-        update { it.copy(review = review) }
+        update { it.withReview(review) }
         saveDraft()
         if (_draft.value?.original != entry.original) _message.value = "Текст изменился во время проверки. Ответ сохранён для предыдущей версии."
+    }
+
+    fun requestNatural() = action("Подбираю естественный вариант…") {
+        val entry = _draft.value ?: return@action
+        val review = entry.currentReview ?: return@action
+        if (review.naturalText != null) return@action
+        val text = review.render().text
+        if (text.length > DiaryAi.MAX_NATURAL_TEXT) throw AiFailure("Запись слишком длинная для естественного варианта.")
+        val reply = ai.repository.diaryRequest(DiaryAi.NATURAL, entry.language, entry.nativeLanguage, text)
+        val natural = withContext(Dispatchers.Default) { DiaryAi.natural(reply) }
+        update { latest -> if (latest.review == review) latest.copy(review = review.copy(naturalText = natural)) else latest }
+        saveDraft()
     }
 
     fun addTranslation(translation: DiaryTranslation, word: String = translation.text) = action("Сохраняю карточку…") {
@@ -185,6 +209,12 @@ internal class DiaryViewModel(private val app: Application) : AndroidViewModel(a
     fun readEntry(onOpen: (Long) -> Unit) = action("Открываю запись…") {
         if (_draft.value?.readingText.isNullOrBlank()) return@action
         saveDraft()?.let(onOpen)
+    }
+
+    fun readSaved(book: BookEntity, onOpen: (Long) -> Unit) = action("Открываю запись…") {
+        val entry = withContext(Dispatchers.IO) { DiaryEntry.read(File(directory, book.fileName)) }
+        if (entry.readingText.isBlank()) throw AiFailure("В этой записи пока нет текста для чтения.")
+        onOpen(book.id)
     }
 
     fun delete(book: BookEntity) = action("Удаляю запись…") {

@@ -8,6 +8,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -102,6 +103,63 @@ class DiaryTest {
         entry.write(file)
         assertEquals(entry, DiaryEntry.read(file))
         assertEquals("I rest today.", DiaryEntry.read(file).readingText)
+    }
+
+    @Test fun naturalVersionDoesNotReplaceMinimalCorrectionsInTheReader() {
+        val source = "I buyed bread."
+        val review = DiaryAi.review(reply("""
+            {"corrections":[{"quote":"buyed","replacement":"bought","explanation":"Неправильный глагол.","kind":"VERB_FORMS"}],
+             "style":["Можно уточнить, что это была буханка."],"words":[]}
+        """), source)
+        val natural = DiaryAi.natural(reply("""{"text":"I picked up some bread."}"""))
+        val entry = DiaryEntry("en-US", original = source).withReview(review.copy(naturalText = natural))
+        val file = File(folder.root, entry.fileName)
+        entry.write(file)
+        val saved = DiaryEntry.read(file)
+        assertEquals(natural, saved.review?.naturalText)
+        assertEquals("I bought bread.", saved.readingText)
+        assertEquals(DiaryMistakeSample("buyed", "bought"), saved.mistakes[DiaryMistakeKind.VERB_FORMS])
+        BookFiles.open(file).use { book ->
+            assertEquals("I bought bread.", book.blocks(0).filterIsInstance<EpubBlock.Text>().single().text)
+        }
+    }
+
+    @Test fun writingHintsSurviveReloadAndOmitCompleteTranslations() {
+        val source = "В целом я устал"
+        val translation = DiaryAi.translation(reply("""
+            {"text":"总的来说，我累了。","reading":"","explanation":"Усталость.","alternatives":["总体而言，我累了。"],
+             "is_sentence":true,"hints":[
+                {"text":"总的来说","reading":"zǒng de lái shuō","meaning":"в целом"},
+                {"text":"总的来说我累了","meaning":"В целом я устал"},
+                {"text":"总体而言，我累了","meaning":"В целом я устал"},
+                {"text":"我……","meaning":"я…"}
+             ]}
+        """), source)
+        assertTrue(translation.isSentence)
+        assertEquals(listOf("总的来说", "我……"), translation.hints.map { it.text })
+        val entry = DiaryEntry("zh-CN", query = source, translations = listOf(translation))
+        val file = File(folder.root, entry.fileName)
+        entry.write(file)
+        assertEquals(translation, DiaryEntry.read(file).translations.single())
+    }
+
+    @Test fun mistakeTrendsCountEntriesAndKeepEvidenceAfterRecheckingCorrectedText() {
+        val first = DiaryReview("in Sunday and in Monday", listOf(
+            DiaryCorrection(0, 2, "on", "День недели.", DiaryMistakeKind.PREPOSITIONS),
+            DiaryCorrection(14, 16, "on", "День недели.", DiaryMistakeKind.PREPOSITIONS)), emptyList(), emptyList())
+        val entry = DiaryEntry("en-US", original = first.source).withReview(first).withReview(first)
+        val fixedText = entry.readingText
+        val edited = entry.copy(original = fixedText).withReview(DiaryReview(fixedText, emptyList(), emptyList(), emptyList()))
+        val file = File(folder.root, edited.fileName)
+        edited.write(file)
+        val restored = DiaryEntry.read(file)
+        assertTrue(diaryMistakeTrends(listOf(restored, restored)).isEmpty())
+
+        val second = DiaryReview("at Tuesday", listOf(
+            DiaryCorrection(0, 2, "on", "День недели.", DiaryMistakeKind.PREPOSITIONS)), emptyList(), emptyList())
+        val other = DiaryEntry("en-US", original = second.source).withReview(second)
+        assertEquals(listOf(DiaryMistakeTrend(DiaryMistakeKind.PREPOSITIONS, 2, DiaryMistakeSample("at", "on"))),
+            diaryMistakeTrends(listOf(other, restored)))
     }
 
     private fun reply(json: String) = AiReply(json.trimIndent(), null, true)

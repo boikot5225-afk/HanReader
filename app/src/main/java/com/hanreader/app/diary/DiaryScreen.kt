@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
@@ -81,6 +80,7 @@ internal fun DiaryScreen(padding: PaddingValues, onOpen: (Long) -> Unit, vm: Dia
 private fun DiaryLibrary(books: List<BookEntity>, vm: DiaryViewModel, padding: PaddingValues,
                          busy: String?, message: String?, onOpen: (Long) -> Unit) {
     var removing by remember { mutableStateOf<BookEntity?>(null) }
+    var showMistakes by rememberSaveable { mutableStateOf(false) }
     LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
@@ -94,15 +94,23 @@ private fun DiaryLibrary(books: List<BookEntity>, vm: DiaryViewModel, padding: P
         }
         if (books.isEmpty()) item { Text("Здесь будут твои записи на изучаемом языке.") }
         (busy ?: message)?.let { item { Text(it, style = MaterialTheme.typography.bodySmall) } }
+        if (books.isNotEmpty()) item {
+            TextButton(onClick = { showMistakes = !showMistakes }) {
+                Text(if (showMistakes) "Скрыть статистику ошибок" else "Повторяющиеся ошибки")
+            }
+            if (showMistakes) {
+                val mistakes by vm.mistakes.collectAsState()
+                DiaryMistakeSummary(mistakes)
+            }
+        }
         items(books, key = { it.id }) { book ->
             HorizontalDivider()
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
-                    Text(book.title, style = MaterialTheme.typography.titleMedium)
-                    Text(remember(book.addedAt) { DateFormat.getDateInstance().format(Date(book.addedAt)) },
-                        style = MaterialTheme.typography.bodySmall)
-                }
-                TextButton(onClick = { vm.edit(book) }, enabled = busy == null) { Text("Открыть") }
+            Text(book.title, style = MaterialTheme.typography.titleMedium)
+            Text(remember(book.addedAt) { DateFormat.getDateInstance().format(Date(book.addedAt)) },
+                style = MaterialTheme.typography.bodySmall)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = { vm.readSaved(book, onOpen) }, enabled = busy == null) { Text("Читать") }
+                TextButton(onClick = { vm.edit(book) }, enabled = busy == null) { Text("Редактировать") }
                 TextButton(onClick = { removing = book }, enabled = busy == null) { Text("Удалить") }
             }
         }
@@ -112,6 +120,26 @@ private fun DiaryLibrary(books: List<BookEntity>, vm: DiaryViewModel, padding: P
             text = { Text(book.title) },
             confirmButton = { TextButton(onClick = { removing = null; vm.delete(book) }) { Text("Удалить") } },
             dismissButton = { TextButton(onClick = { removing = null }) { Text("Отмена") } })
+    }
+}
+
+@Composable
+private fun DiaryMistakeSummary(mistakes: List<DiaryMistakeTrend>) {
+    if (mistakes.isEmpty()) {
+        Text("Здесь появятся ошибки, которые встретились в двух или более проверенных записях.",
+            style = MaterialTheme.typography.bodySmall)
+        return
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        mistakes.forEach { trend ->
+            Column {
+                Text(trend.kind.label, style = MaterialTheme.typography.titleSmall)
+                Text("Записей с такой ошибкой: ${trend.entries}", style = MaterialTheme.typography.bodySmall)
+                val (before, after) = trend.sample
+                Text(if (after.isBlank()) "Убрать «$before»" else "«$before» → «$after»",
+                    style = MaterialTheme.typography.bodySmall)
+            }
+        }
     }
 }
 
@@ -139,7 +167,7 @@ private fun DiaryEditor(entry: DiaryEntry, vm: DiaryViewModel, padding: PaddingV
             supportingText = if (entry.query.trim().length > DiaryAi.MAX_QUERY) {
                 { Text("Для перевода сократи фрагмент до ${DiaryAi.MAX_QUERY} символов.") }
             } else null)
-        Text("Перевод и проверка отправляют введённый текст в DeepSeek.", style = MaterialTheme.typography.bodySmall)
+        Text("Перевод, проверка и запрос естественного варианта отправляют текст в DeepSeek.", style = MaterialTheme.typography.bodySmall)
         if (!canAsk) Text("Для запросов включи Контекстный ИИ и сохрани ключ в настройках.",
             style = MaterialTheme.typography.bodySmall)
         OutlinedButton(onClick = vm::translate, enabled = ready && canAsk && entry.query.trim().length in 1..DiaryAi.MAX_QUERY) { Text("Перевести") }
@@ -155,7 +183,7 @@ private fun DiaryEditor(entry: DiaryEntry, vm: DiaryViewModel, padding: PaddingV
         }
         (busy ?: message)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         if (review != null) {
-            ReviewResult(review, ready, vm::addWord)
+            ReviewResult(review, ready, vm::addWord, onNatural = if (canAsk) vm::requestNatural else null)
         } else if (entry.review != null) {
             TextButton(onClick = { showPreviousReview = !showPreviousReview }) {
                 Text(if (showPreviousReview) "Скрыть предыдущую проверку" else "Предыдущая проверка")
@@ -196,7 +224,23 @@ private fun NativeLanguagePicker(language: DiaryLanguage, enabled: Boolean, onSe
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TranslationResult(result: DiaryTranslation, ready: Boolean, onCopy: (String) -> Unit, onAdd: (String) -> Unit) {
+internal fun TranslationResult(result: DiaryTranslation, ready: Boolean, onCopy: (String) -> Unit, onAdd: (String) -> Unit) {
+    if (result.isSentence) {
+        if (result.hints.isNotEmpty()) {
+            Text("Подсказки для письма", style = MaterialTheme.typography.titleSmall)
+            result.hints.forEach { hint ->
+                Column {
+                    Text("${hint.text} — ${hint.meaning}")
+                    if (hint.reading.isNotBlank()) Text(hint.reading, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+        var showTranslation by rememberSaveable(result) { mutableStateOf(false) }
+        TextButton(onClick = { showTranslation = !showTranslation }) {
+            Text(if (showTranslation) "Скрыть полный перевод" else "Показать полный перевод")
+        }
+        if (!showTranslation) return
+    }
     (listOf(result.text) + result.alternatives).distinct().forEachIndexed { i, text ->
         SelectionContainer { Text(text, style = MaterialTheme.typography.titleMedium) }
         if (i == 0) {
@@ -205,18 +249,21 @@ private fun TranslationResult(result: DiaryTranslation, ready: Boolean, onCopy: 
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton(onClick = { onCopy(text) }) { Text("Скопировать") }
-            TextButton(onClick = { onAdd(text) }, enabled = ready) { Text("Добавить в словарь") }
+            if (!result.isSentence) {
+                TextButton(onClick = { onAdd(text) }, enabled = ready) { Text("Добавить в словарь") }
+            }
         }
     }
 }
 
 @Composable
-private fun ReviewResult(review: DiaryReview, ready: Boolean, onAdd: (DiaryWord) -> Unit) {
+private fun ReviewResult(review: DiaryReview, ready: Boolean, onAdd: (DiaryWord) -> Unit,
+                         onNatural: (() -> Unit)? = null) {
     HorizontalDivider()
     val rendered = remember(review) { review.render() }
     val highlight = MaterialTheme.colorScheme.secondaryContainer
     val highlightText = MaterialTheme.colorScheme.onSecondaryContainer
-    Text("Исправленная запись", style = MaterialTheme.typography.titleMedium)
+    Text("Минимальное исправление", style = MaterialTheme.typography.titleMedium)
     Text("Язык пояснений · ${review.nativeLanguage.label}", style = MaterialTheme.typography.bodySmall)
     SelectionContainer {
         Text(remember(rendered, highlight, highlightText) {
@@ -238,6 +285,21 @@ private fun ReviewResult(review: DiaryReview, ready: Boolean, onAdd: (DiaryWord)
             Text(if (after.isEmpty()) "Убрать «$before»" else "«$before» → «$after»",
                 style = MaterialTheme.typography.titleSmall)
             Text(correction.explanation)
+        }
+    }
+    val natural = review.naturalText
+    var showNatural by rememberSaveable(review.source) { mutableStateOf(false) }
+    if (natural == null) {
+        onNatural?.let {
+            OutlinedButton(onClick = { showNatural = true; it() }, enabled = ready) { Text("Запросить естественный вариант") }
+        }
+    } else {
+        TextButton(onClick = { showNatural = !showNatural }) {
+            Text(if (showNatural) "Скрыть естественный вариант" else "Естественный вариант")
+        }
+        if (showNatural) {
+            if (natural == rendered.text.trim()) Text("Естественный вариант совпадает с исправленной записью.")
+            else SelectionContainer { Text(natural) }
         }
     }
     if (review.style.isNotEmpty()) {

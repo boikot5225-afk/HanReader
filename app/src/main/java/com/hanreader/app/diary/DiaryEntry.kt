@@ -21,7 +21,8 @@ internal data class DiaryEntry(
     val query: String = "",
     val translations: List<DiaryTranslation> = emptyList(),
     val review: DiaryReview? = null,
-    val nativeLanguage: DiaryLanguage = DiaryLanguage.RUSSIAN
+    val nativeLanguage: DiaryLanguage = DiaryLanguage.RUSSIAN,
+    val mistakes: Map<DiaryMistakeKind, DiaryMistakeSample> = emptyMap()
 ) {
     init {
         require(language in Languages.ALL.map { it.tag } && UUID.fromString(id).toString() == id)
@@ -33,11 +34,25 @@ internal data class DiaryEntry(
     val readingText: String get() = currentReview?.render()?.text ?: original
     val isEmpty: Boolean get() = title.isBlank() && original.isBlank() && query.isBlank() && translations.isEmpty()
 
+    fun withReview(result: DiaryReview): DiaryEntry {
+        val found = result.corrections.mapNotNull { correction ->
+            val kind = correction.kind ?: return@mapNotNull null
+            kind to DiaryMistakeSample(result.source.substring(correction.start, correction.end).take(100),
+                correction.replacement.take(100))
+        }.toMap()
+        return copy(review = result, mistakes = mistakes + found)
+    }
+
     fun write(target: File) {
         val metadata = JSONObject().put("version", 1).put("id", id).put("language", language)
             .put("date", date).put("title", title).put("original", original).put("query", query)
             .put("native_language", nativeLanguage.tag)
             .put("translations", JSONArray(translations.map { it.json() })).put("review", review?.json())
+            .put("mistakes", JSONObject().apply {
+                mistakes.forEach { (kind, sample) ->
+                    put(kind.name, JSONObject().put("before", sample.before).put("after", sample.after))
+                }
+            })
         val paragraphs = readingText.lineSequence().map(String::trim).filter(String::isNotEmpty).toList()
         val tmp = File.createTempFile("diary-", ".part", target.parentFile)
         try {
@@ -68,8 +83,16 @@ internal data class DiaryEntry(
                 List(translations.length()) { i ->
                     val translation = translations.getJSONObject(i)
                     DiaryTranslation.read(translation, translation.getString("source"))
-                }, root.optJSONObject("review")?.let(DiaryReview::read), DiaryLanguage.fromTag(root.optString("native_language")))
+                }, root.optJSONObject("review")?.let(DiaryReview::read), DiaryLanguage.fromTag(root.optString("native_language")),
+                readMistakes(root.optJSONObject("mistakes")))
                 .also { require(it.fileName == file.name) }
         }
+
+        private fun readMistakes(root: JSONObject?): Map<DiaryMistakeKind, DiaryMistakeSample> =
+            DiaryMistakeKind.entries.mapNotNull { kind ->
+                root?.optJSONObject(kind.name)?.let {
+                    kind to DiaryMistakeSample(it.optString("before").take(100), it.optString("after").take(100))
+                }
+            }.toMap()
     }
 }
