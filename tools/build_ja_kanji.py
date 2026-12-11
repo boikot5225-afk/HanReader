@@ -27,6 +27,7 @@ import zipfile
 from pathlib import Path
 
 from shapely.geometry import LineString, MultiPolygon, Polygon
+from shapely.geometry.polygon import orient
 from svg.path import parse_path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -140,10 +141,16 @@ def outline(points):
     shape = shape.simplify(0.15)
     if isinstance(shape, MultiPolygon):
         shape = max(shape.geoms, key=lambda g: g.area)
-    ring = list(shape.exterior.coords)[:-1]
-    coords = [tuple(round(v) for v in point(x, y)) for x, y in ring]
-    dedup = [c for i, c in enumerate(coords) if i == 0 or c != coords[i - 1]]
-    return "M " + " L ".join(f"{x} {y}" for x, y in dedup) + " Z"
+    # A looping stroke (あ, の, ゆ) leaves a hole; it is drawn the other way round so non-zero filling keeps it open.
+    shape = orient(shape, sign=1.0)
+
+    def ring_path(ring):
+        coords = [tuple(round(v) for v in point(x, y)) for x, y in list(ring.coords)[:-1]]
+        dedup = [c for i, c in enumerate(coords) if i == 0 or c != coords[i - 1]]
+        return "M " + " L ".join(f"{x} {y}" for x, y in dedup) + " Z"
+
+    holes = [ring for ring in shape.interiors if Polygon(ring).area > 4]
+    return " ".join(ring_path(ring) for ring in [shape.exterior] + holes)
 
 
 def stroke_paths(root):
