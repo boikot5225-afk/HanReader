@@ -237,7 +237,7 @@ internal class HanziDrills(
         return when (mistake.issue) {
             HandwritingIssue.Missing -> listOfNotNull(parts.firstOrNull {
                 it.type == HanziDrillType.MissingPart && data[sign]?.parts?.getOrNull(it.part ?: -1)?.ids == mistake.component
-            } ?: parts.firstOrNull { it.type == HanziDrillType.MissingPart } ?: HanziDrill(HanziDrillType.Copy, sign))
+            } ?: HanziDrill(HanziDrillType.Copy, sign))
             HandwritingIssue.Layout -> listOfNotNull(positions(sign).firstOrNull() ?: layout(sign, mistake.component) ?: assemble(sign))
             HandwritingIssue.Confusion -> {
                 val group = contrast(sign)

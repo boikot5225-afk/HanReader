@@ -161,6 +161,19 @@ class HanziStudyTest {
         assertTrue(radicals["氵"]!!.name.startsWith("さんずい"))
     }
 
+    @Test fun newlyMappedKanjiHaveExercisesForBothComponents() {
+        val planner = HanziDrills(kanji, emptySet(), script = WritingScript.JAPANESE)
+        assertEquals(listOf("氵", "𦰩"), kanji["漢"]?.parts?.map { it.ids })
+        val firstComponentSizes = mapOf("漢" to 3, "難" to 10, "愛" to 4, "夢" to 10, "親" to 9, "新" to 9, "夏" to 7)
+        firstComponentSizes.forEach { (sign, firstSize) ->
+            val entry = kanji[sign]!!
+            val strokeCount = medians(sign, WritingScript.JAPANESE).size
+            assertEquals(sign, (0 until firstSize).toList(), entry.strokesFor(0))
+            assertEquals(sign, (firstSize until strokeCount).toList(), entry.strokesFor(1))
+            assertEquals(sign, listOf(0, 1), planner.components(sign).filter { it.inPlace }.map { it.part })
+        }
+    }
+
     private fun card(id: Long, word: String) = WordCard(id = id, language = "zh-CN", word = word,
         reading = "", translation = "перевод", example = "请问。", exampleTranslation = "")
 
@@ -179,17 +192,54 @@ class HanziStudyTest {
         assertEquals(listOf(HandwritingIssue.Order), reversed.remarks)
     }
 
-    private fun medians(sign: String): List<List<StrokePoint>> = ZipFile("src/main/assets/hanzi/hanzi-strokes.zip").use { zip ->
-        val entry = zip.getEntry("characters/${sign.codePointAt(0).toString(16).uppercase()}.json")
-        val raw = JSONObject(zip.getInputStream(entry).bufferedReader().readText()).getJSONArray("medians")
-        (0 until raw.length()).map { s ->
-            val stroke = raw.getJSONArray(s)
-            (0 until stroke.length()).map { p ->
-                val point = stroke.getJSONArray(p)
-                StrokePoint(point.getDouble(0).toFloat() / 1024f, (900f - point.getDouble(1).toFloat()) / 1024f)
+    @Test fun aMissingStrokeSelectsItsActualComponentInChineseAndJapanese() {
+        for ((script, graph) in listOf(WritingScript.CHINESE to data, WritingScript.JAPANESE to kanji)) {
+            val sign = "清"
+            val model = medians(sign, script)
+            val entry = graph[sign]!!
+            val planner = HanziDrills(graph, emptySet(), script = script)
+            val transformed = model.map { stroke -> stroke.map { StrokePoint(it.x * .85f + .07f, it.y * .85f + .08f) } }
+            assertTrue(WholeHanziMatcher.check(model, model, components = entry.strokeComponents).passed)
+            for (part in entry.parts.indices) {
+                val removed = entry.strokesFor(part).last()
+                for (drawing in listOf(model, transformed)) {
+                    val partial = drawing.filterIndexed { i, _ -> i != removed }
+                    val result = WholeHanziMatcher.check(partial, model, components = entry.strokeComponents)
+                    assertEquals("$script for part $part", HandwritingIssue.Missing, result.issue)
+                    assertEquals("$script for part $part", model.indices.toSet() - removed, result.matching)
+                    assertEquals("$script for part $part", part, result.missingComponent)
+                    val mistake = HanziMistake(HandwritingIssue.Missing, HanziSkill.Memory,
+                        entry.parts[result.missingComponent!!].ids, null, 0L)
+                    assertEquals(part, planner.corrections(sign, mistake, emptyList(), setOf(sign)).single().part)
+                }
             }
         }
     }
+
+    @Test fun anAmbiguousOmissionDoesNotSelectAComponent() {
+        fun horizontal(y: Float) = listOf(StrokePoint(.2f, y), StrokePoint(.8f, y))
+        val model = listOf(horizontal(.375f), horizontal(.625f))
+        val result = WholeHanziMatcher.check(listOf(horizontal(.5f)), model, components = listOf(0, 1))
+        assertEquals(HandwritingIssue.Missing, result.issue)
+        assertTrue(result.matching.isEmpty())
+        assertNull(result.missingComponent)
+        val planner = HanziDrills(data, emptySet())
+        val mistake = HanziMistake(HandwritingIssue.Missing, HanziSkill.Memory, null, null, 0L)
+        assertEquals(HanziDrill(HanziDrillType.Copy, "清"), planner.corrections("清", mistake, emptyList(), setOf("清")).single())
+    }
+
+    private fun medians(sign: String, script: WritingScript = WritingScript.CHINESE): List<List<StrokePoint>> =
+        ZipFile("src/main/assets/${script.strokeAsset}").use { zip ->
+            val entry = zip.getEntry("characters/${sign.codePointAt(0).toString(16).uppercase()}.json")
+            val raw = JSONObject(zip.getInputStream(entry).bufferedReader().readText()).getJSONArray("medians")
+            (0 until raw.length()).map { s ->
+                val stroke = raw.getJSONArray(s)
+                (0 until stroke.length()).map { p ->
+                    val point = stroke.getJSONArray(p)
+                    StrokePoint(point.getDouble(0).toFloat() / 1024f, (900f - point.getDouble(1).toFloat()) / 1024f)
+                }
+            }
+        }
 
     @Test fun aWellWrittenSignWithLooseProportionsIsAccepted() {
         // Traced from a user's screenshot: 会 with 云 shifted and smaller, once rejected as «Верх — низ».

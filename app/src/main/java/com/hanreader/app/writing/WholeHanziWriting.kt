@@ -37,6 +37,7 @@ internal data class HandwritingCheck(
     val distance: Float = Float.POSITIVE_INFINITY,
     val remarks: List<HandwritingIssue> = emptyList(),
     val drift: LayoutDrift? = null,
+    val missingComponent: Int? = null,
 ) {
     val passed: Boolean get() = issue == null
 }
@@ -58,6 +59,9 @@ internal object WholeHanziMatcher {
     private const val ANCHORED_SHIFT = 0.13f
     private const val TINY = 0.012f
     private const val TRACED = 0.1f
+    private const val PARTIAL_COST_LIMIT = 0.28f
+    private const val PARTIAL_MARGIN = 0.06f
+    private const val UNAVAILABLE_PAIR = 1000f
     private const val WARP_BAND = 4
     private const val CORNER_COS = 0.54f
     private val STRETCHES = floatArrayOf(.5f, .62f, .79f, 1f, 1.26f, 1.6f, 2f)
@@ -70,7 +74,7 @@ internal object WholeHanziMatcher {
     ): HandwritingCheck {
         val strokes = drawing.filter { it.size > 1 && StrokeGeometry.length(it) >= TINY }.ifEmpty { drawing.filter { it.isNotEmpty() } }
         if (strokes.isEmpty() || model.isEmpty()) return HandwritingCheck(HandwritingIssue.Recall)
-        if (strokes.size < model.size) return HandwritingCheck(HandwritingIssue.Missing)
+        if (strokes.size < model.size) return incomplete(strokes, model, anchored, components)
         if (strokes.size > model.size) return HandwritingCheck(HandwritingIssue.Extra)
         val actual = (if (anchored) strokes else normalize(strokes)).map(::samples)
         val expected = (if (anchored) model else normalize(model)).map(::samples)
@@ -111,6 +115,45 @@ internal object WholeHanziMatcher {
             if (reversed.isNotEmpty() || outOfOrder) add(HandwritingIssue.Order)
         }
         return HandwritingCheck(null, matching, mean, remarks, drift?.takeIf { HandwritingIssue.Layout in remarks })
+    }
+
+    private fun incomplete(strokes: List<List<StrokePoint>>, model: List<List<StrokePoint>>,
+        anchored: Boolean, components: List<Int?>): HandwritingCheck {
+        // A partial drawing can have a smaller bounding box simply because an outer stroke is missing.
+        val onPad = partialMatches(strokes.map(::samples), model.map(::samples))
+        val scaled = if (anchored) null else partialMatches(normalize(strokes).map(::samples), normalize(model).map(::samples))
+        val matching = when {
+            onPad == null -> scaled.orEmpty()
+            scaled == null || onPad == scaled -> onPad
+            else -> emptySet()
+        }
+        val missingComponent = if (matching.isEmpty()) null else
+            model.indices.filterNot { it in matching }.map { components.getOrNull(it) }.distinct().singleOrNull()
+        return HandwritingCheck(HandwritingIssue.Missing, matching, missingComponent = missingComponent)
+    }
+
+    private fun partialMatches(actual: List<List<StrokePoint>>, expected: List<List<StrokePoint>>): Set<Int>? {
+        // Unused model strokes are matched to dummy rows. They add no cost.
+        val costs = Array(expected.size) { i ->
+            FloatArray(expected.size) { j -> if (i in actual.indices) cost(actual[i], expected[j]) else 0f }
+        }
+        val pairing = assign(costs)
+        if (actual.indices.any { i ->
+                val j = pairing[i]
+                costs[i][j] > PARTIAL_COST_LIMIT || !fits(actual[i], expected[j])
+            }) return null
+
+        val matched = pairing.take(actual.size).toSet()
+        val score = actual.indices.sumOf { costs[it][pairing[it]].toDouble() }
+        for (missing in expected.indices.filterNot { it in matched }) {
+            // Force a real stroke into this slot. A near-tie means we cannot locate the omission.
+            for (i in actual.size until expected.size) costs[i][missing] = UNAVAILABLE_PAIR
+            val alternative = assign(costs)
+            val alternativeScore = alternative.indices.sumOf { costs[it][alternative[it]].toDouble() }
+            for (i in actual.size until expected.size) costs[i][missing] = 0f
+            if (alternativeScore <= score + PARTIAL_MARGIN) return null
+        }
+        return matched
     }
 
     /** The component pair that moved most against each other, and the component whose size changed most. */

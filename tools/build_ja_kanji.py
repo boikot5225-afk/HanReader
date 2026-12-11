@@ -179,6 +179,18 @@ OPEN_BELOW = set("門冂几風凡同鬥")
 OPEN_ABOVE = set("凵")
 OPEN_RIGHT = set("匚匸")
 
+# Unnamed groups checked against the element groups in KanjiVG r20260714.
+# Keep their source stroke numbers, and require the expected size before naming a group.
+CHECKED_GROUPS = {
+    "漢": {"right": ("𦰩", 10)},
+    "難": {"left": ("⿳艹口夫", 10)},
+    "愛": {"bottom": ("⿳冖心夂", 9)},
+    "夢": {"top": ("⿳艹罒冖", 10)},
+    "親": {"left": ("⿱立木", 9)},
+    "新": {"left": ("⿱立木", 9)},
+    "夏": {"top": ("⿱一自", 7)},
+}
+
 
 def components(sign, svg_root, radical_forms):
     paths = {}
@@ -203,7 +215,11 @@ def components(sign, svg_root, radical_forms):
             units.append({"element": None, "position": None, "phon": False, "radical": False, "strokes": child_strokes, "part": None})
             continue
         element, part = attr(child, "element"), attr(child, "part")
-        unit = {"element": element, "position": attr(child, "position"), "phon": attr(child, "phon") is not None,
+        position = attr(child, "position")
+        checked = CHECKED_GROUPS.get(sign, {}).get(position)
+        if not element and checked and len(child_strokes) == checked[1]:
+            element = checked[0]
+        unit = {"element": element, "position": position, "phon": attr(child, "phon") is not None,
                 "radical": attr(child, "radical") in ("general", "tradit", "nelson"), "strokes": child_strokes, "part": part}
         same = next((u for u in units if part and u["part"] and u["element"] == element), None)
         if same:

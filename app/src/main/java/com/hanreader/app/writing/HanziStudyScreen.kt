@@ -901,7 +901,8 @@ private fun ColumnScope.DrillView(task: HanziDrill, resources: StudyResources, s
         if (card != null) SavedWordAnswer(card, speaker, review?.autoSpeech ?: AutoSpeechMode.OFF)
         val entry = resources.graph[data.character]
         val targetParts = if (layoutPart != null) strokes else data.medians.indices.toList()
-        val missing = if (result.passed) emptySet() else targetParts.filterIndexed { i, _ -> i !in result.matching }.toSet()
+        val missing = if (result.passed || result.issue == HandwritingIssue.Missing && result.matching.isEmpty()) emptySet()
+            else targetParts.filterIndexed { i, _ -> i !in result.matching }.toSet()
         val scheme = MaterialTheme.colorScheme
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             HanziDiagram(data, Modifier.size(66.dp)) { index -> if (index in missing) scheme.error else scheme.onSurface }
@@ -932,23 +933,24 @@ private fun ColumnScope.DrillView(task: HanziDrill, resources: StudyResources, s
         if (task.contrast != null && result.issue != null) task.contrast.difference?.let {
             Text(it, style = MaterialTheme.typography.bodySmall)
         }
-        // A miss in one component is practised in that component, not by writing the whole sign again.
-        if (!result.passed && !task.type.component && layoutPart == null && entry != null) {
+        if (!result.passed && !task.type.component && layoutPart == null) {
             val sign = data.character
-            val weak = if (result.issue == HandwritingIssue.Missing) entry.parts.indices.firstOrNull { part ->
-                val expected = entry.strokesFor(part)
-                expected.isNotEmpty() && expected.none { it in result.matching }
-            } else null
-            val practice = remember(sign, weak, result) { when {
-                weak != null -> drills.partPractice(sign, weak)
-                result.issue == HandwritingIssue.Recall || result.issue == HandwritingIssue.Confusion -> ladder(sign)
-                else -> emptyList()
-            } }
+            val weak = entry?.parts?.getOrNull(result.missingComponent ?: -1)?.takeIf { it.isKnown }
+            val practice = remember(sign, weak, result) {
+                when (result.issue) {
+                    HandwritingIssue.Missing -> result.missingComponent?.takeIf { weak != null }
+                        ?.let { drills.partPractice(sign, it) }.orEmpty()
+                        .ifEmpty { listOf(HanziDrill(HanziDrillType.Copy, sign)) }
+                    HandwritingIssue.Recall, HandwritingIssue.Confusion -> if (entry != null) ladder(sign) else emptyList()
+                    else -> emptyList()
+                }
+            }
             var added by remember(sign, result) { mutableStateOf(false) }
             if (practice.isNotEmpty()) OutlinedButton(enabled = !added, onClick = { added = true; onPractice(practice) }) {
                 Text(when {
                     added -> "Добавлено после этого задания"
-                    weak != null -> "Потренировать ${entry.parts[weak].ids}"
+                    weak != null && practice.first().type != HanziDrillType.Copy -> "Потренировать ${weak.ids}"
+                    result.issue == HandwritingIssue.Missing -> "Повторить знак"
                     else -> "Разобрать $sign по шагам"
                 })
             }
@@ -989,7 +991,8 @@ private fun ColumnScope.DrillView(task: HanziDrill, resources: StudyResources, s
                         val genuine = if (layoutPart != null) WholeHanziMatcher.checkPart(handwriting[i], model.medians, strokes, components)
                             else WholeHanziMatcher.check(handwriting[i], model.medians, components = components)
                         val similar = WholeHanziMatcher.closerAlternative(handwriting[i], genuine, prepared.similar[model.character].orEmpty())
-                        DrillOutcome(if (similar != null) genuine.copy(issue = HandwritingIssue.Confusion, remarks = emptyList()) else genuine, similar)
+                        DrillOutcome(if (similar != null) genuine.copy(issue = HandwritingIssue.Confusion,
+                            remarks = emptyList(), missingComponent = null) else genuine, similar)
                     }
                 }
                 val bySign = comparisons.indices.groupBy {
@@ -1008,14 +1011,11 @@ private fun ColumnScope.DrillView(task: HanziDrill, resources: StudyResources, s
                     val (result, similar) = comparisons[i]
                     if (prompted && result.passed) continue
                     val entry = resources.graph[sign]
-                    val missingPart = task.part ?: if (result.issue == HandwritingIssue.Missing) entry?.parts?.indices?.firstOrNull { part ->
-                        val expected = entry.strokesFor(part)
-                        expected.isNotEmpty() && expected.none { it in result.matching }
-                    } else null
+                    val missingPart = if (result.issue == HandwritingIssue.Missing && layoutPart == null) result.missingComponent else task.part
                     val remark = result.remarks.firstOrNull()
                     val remarkPart = if (remark == HandwritingIssue.Layout && layoutPart == null) result.drift?.component else null
-                    onResult(sign, task.type.skill, result.issue, entry?.parts?.getOrNull(missingPart ?: remarkPart ?: -1)?.ids,
-                        similar, remark)
+                    val component = entry?.parts?.getOrNull(missingPart ?: remarkPart ?: -1)?.takeIf { it.isKnown }?.ids
+                    onResult(sign, task.type.skill, result.issue, component, similar, remark)
                 }
                 if (card != null) onWordResult(comparisons.all { it.check.passed })
                 inkFailed = !withContext(Dispatchers.IO) {
