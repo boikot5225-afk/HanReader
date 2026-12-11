@@ -41,8 +41,8 @@ internal sealed interface RecallData {
     data class Ready(val characters: List<HanziCharacterData>) : RecallData
 }
 
-internal suspend fun loadRecallData(word: String, load: suspend (String) -> HanziCharacterData?,
-    script: WritingScript = WritingScript.CHINESE): RecallData {
+internal suspend fun loadRecallData(word: String, script: WritingScript = WritingScript.CHINESE,
+    load: suspend (String) -> HanziCharacterData?): RecallData {
     val target = word.trim()
     if (!script.recallable(target)) return RecallData.Unavailable
     return try {
@@ -57,7 +57,7 @@ internal fun rememberRecallData(word: String, enabled: Boolean, script: WritingS
     val context = LocalContext.current
     return key(word, context, script) {
         val result by produceState<RecallData>(RecallData.Loading) {
-            value = loadRecallData(word, HanziStrokeDataRepository.get(context, script)::load, script)
+            value = loadRecallData(word, script, HanziStrokeDataRepository.get(context, script)::load)
         }
         result
     }
