@@ -1,0 +1,13 @@
+Kanji and kana stroke order (ja/kanji-strokes.zip) and their components (ja/kanji-components.tsv)
+are derived from KanjiVG, release 20260714 (https://kanjivg.tagaini.net,
+https://github.com/KanjiVG/kanjivg).
+
+Copyright (C) 2009-2026 Ulrich Apel and the KanjiVG contributors.
+KanjiVG is distributed under the Creative Commons Attribution-ShareAlike 3.0 licence:
+https://creativecommons.org/licenses/by-sa/3.0/
+
+Changes: the stroke centrelines were converted to the Make Me a Hanzi format (stroke outlines
+drawn around the centrelines, simplified medians, a 1024-unit square); the element groups were
+turned into an ideographic description, a radical and the stroke ranges of the parts. Built by
+tools/build_ja_kanji.py of the source repository. The derived data are distributed under the
+same licence (CC BY-SA 3.0).

@@ -20,11 +20,12 @@ data class HanziCharacterData(
 
 class HanziStrokeDataRepository private constructor(
     context: Context,
+    private val script: WritingScript,
 ) {
     private val applicationContext = context.applicationContext
     private val localArchive = File(
         applicationContext.noBackupFilesDir,
-        "hanzi-strokes-format-2.zip",
+        script.strokeArchive,
     )
     private val cache = object : LinkedHashMap<String, HanziCharacterData>(
         CACHE_SIZE,
@@ -68,11 +69,11 @@ class HanziStrokeDataRepository private constructor(
         }
         val temporary = File(localArchive.parentFile, "${localArchive.name}.tmp")
         try {
-            applicationContext.assets.open(ASSET_PATH).use { input ->
+            applicationContext.assets.open(script.strokeAsset).use { input ->
                 temporary.outputStream().buffered().use { output -> input.copyTo(output) }
             }
             ZipFile(temporary).use { check(it.size() > 0) }
-            check(temporary.renameTo(localArchive)) { "Could not install Hanzi stroke archive" }
+            check(temporary.renameTo(localArchive)) { "Could not install stroke archive ${script.strokeAsset}" }
             ZipFile(localArchive)
         } finally {
             temporary.delete()
@@ -124,18 +125,15 @@ class HanziStrokeDataRepository private constructor(
     }
 
     companion object {
-        private const val ASSET_PATH = "hanzi/hanzi-strokes.zip"
         private const val CACHE_SIZE = 96
         private const val SOURCE_SIZE = 1024f
         private const val SOURCE_TOP = 900f
         private val archiveLock = Any()
 
-        @Volatile
-        private var instance: HanziStrokeDataRepository? = null
+        private val instances = java.util.EnumMap<WritingScript, HanziStrokeDataRepository>(WritingScript::class.java)
 
-        fun get(context: Context): HanziStrokeDataRepository = instance
-            ?: synchronized(this) {
-                instance ?: HanziStrokeDataRepository(context).also { instance = it }
-            }
+        fun get(context: Context, script: WritingScript = WritingScript.CHINESE): HanziStrokeDataRepository = synchronized(this) {
+            instances.getOrPut(script) { HanziStrokeDataRepository(context, script) }
+        }
     }
 }

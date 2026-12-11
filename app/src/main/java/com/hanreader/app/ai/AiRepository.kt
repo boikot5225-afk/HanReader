@@ -531,14 +531,15 @@ class AiRepository(
     suspend fun hanziSentences(payload: JSONObject, sign: String, words: Collection<String>, known: Set<String>): List<HanziAiSentence> =
         mutex.withLock {
             val c = config()
+            val japanese = payload.optString("task") == HanziAi.KANJI_SENTENCES
             // The answer is checked against the current words and known signs each time it is shown.
             val key = HanziAi.key(c.model, payload)
             withContext(Dispatchers.IO) { explanations.get(key) }?.let { saved ->
-                runCatching { HanziAi.parseSentences(saved, sign, words, known) }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { return@withLock it }
+                runCatching { HanziAi.parseSentences(saved, sign, words, known, japanese) }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { return@withLock it }
             }
             val reply = request(payload, c)
             if (!reply.finished) throw AiFailure("Ответ DeepSeek обрезан. Попробуй ещё раз.")
-            val result = try { HanziAi.parseSentences(reply.content, sign, words, known) }
+            val result = try { HanziAi.parseSentences(reply.content, sign, words, known, japanese) }
                 catch (e: AiResponseFailure) {
                     journal.record(c.model, listOf(e.problem), payload.toString(), reply.content)
                     throw AiFailure("DeepSeek не дал понятного ответа. Попробуй ещё раз. [${e.problem.name}]")

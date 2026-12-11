@@ -1,0 +1,14 @@
+Kanji readings, English meanings, school grades, JLPT levels, stroke counts and frequencies
+(ja/kanji.tsv) come from KANJIDIC2 of the Electronic Dictionary Research and Development Group
+(EDRDG), via jmdict-simplified 3.6.2 (https://github.com/scriptin/jmdict-simplified).
+Russian meanings and example words in the same file come from ja/dict.tsv (JMdict, see
+ja/NOTICE.txt). Built by tools/build_ja_kanji.py of the source repository.
+
+KANJIDIC2 is the property of the Electronic Dictionary Research and Development Group and is
+used in conformance with the Group's licence: https://www.edrdg.org/edrdg/licence.html
+Creative Commons Attribution-ShareAlike 4.0 (CC BY-SA 4.0):
+https://creativecommons.org/licenses/by-sa/4.0/
+The derived data are distributed under the same licence.
+
+Japanese radical names in ja/radicals.tsv are the common Japanese names of the Kangxi radicals;
+the Russian names and the radical list come from hanzi/radicals.tsv (see HANZI_COMPONENTS_NOTICE.txt).

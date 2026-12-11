@@ -34,4 +34,16 @@ class HanziAiTest {
         assertEquals(listOf("我们明天去开会议。", "你有什么建议吗？"), sentences.map { it.sentence })
         assertEquals(sentences, HanziAi.parseSentences(HanziAi.json(sentences).toString(), "议", listOf("会议", "建议"), known))
     }
+
+    @Test fun japaneseDictationSentencesNeedFewerKanjiAndKeepTheirKana() {
+        val reply = """{"sentences":[
+            |{"sentence":"毎日パンを食べる。","word":"食べる","translation":"Каждый день ем хлеб."},
+            |{"sentence":"パンを食べる。","word":"食べる","translation":"один иероглиф"},
+            |{"sentence":"昨日パンを食べた。","word":"食べる","translation":"другая форма"}]}""".trimMargin()
+        val known = setOf("毎", "日", "昨")
+        val sentences = HanziAi.parseSentences(reply, "食", listOf("食べる"), known, japanese = true)
+        assertEquals(listOf("毎日パンを食べる。"), sentences.map { it.sentence })
+        assertTrue(HanziAi.parseSentences(reply, "食", listOf("食べる"), known).isEmpty())
+        assertTrue(HanziAi.sentencesPayload("食", listOf("食べる" to "есть"), known, language = "ja").toString().contains("kanji_sentences"))
+    }
 }

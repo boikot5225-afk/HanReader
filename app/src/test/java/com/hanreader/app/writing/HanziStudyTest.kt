@@ -115,6 +115,52 @@ class HanziStudyTest {
         assertEquals(0, soon.skill(HanziSkill.Dictation).attempts)
     }
 
+    private val kanji by lazy { File("src/main/assets/ja/kanji-components.tsv").useLines { HanziComponents.read(it, emptyMap()) } }
+
+    @Test fun japaneseWordsAskTheKanjiAndGiveTheOkurigana() {
+        assertEquals(listOf("食", "べ", "る") to setOf(1, 2), WritingScript.JAPANESE.wordAnswer("食べる"))
+        assertEquals(listOf("ひ", "ら", "が", "な") to emptySet<Int>(), WritingScript.JAPANESE.wordAnswer("ひらがな"))
+        assertNull(WritingScript.JAPANESE.wordAnswer("Tシャツ"))
+        assertNull(WritingScript.CHINESE.wordAnswer("食べる"))
+        val card = WordCard(id = 1, language = "ja-JP", word = "食べる", reading = "たべる", translation = "есть",
+            example = "毎日パンを食べる。", exampleTranslation = "")
+        val planner = HanziDrills(kanji, setOf("食"), script = WritingScript.JAPANESE)
+        val task = planner.writingSession(listOf(card), emptyMap(), listOf(card), 0L).first { it.card != null }
+        assertEquals("食", task.subject)
+        assertEquals(listOf("食", "べ", "る"), task.answer)
+        assertEquals(listOf(0), task.required)
+        val dictation = planner.dictation(listOf(card)).associateBy { it.type }
+        assertEquals("食べる", dictation[HanziDrillType.WordAudio]?.audio)
+        assertEquals("毎日パンを＿＿。", dictation[HanziDrillType.ContextAudio]?.clue)
+        val sentence = dictation.getValue(HanziDrillType.SentenceAudio)
+        assertEquals(listOf("毎", "日", "パ", "ン", "を", "食", "べ", "る"), sentence.answer)
+        assertEquals(listOf(0, 1, 5), sentence.required)
+    }
+
+    @Test fun aKanaWordIsWrittenInKana() {
+        val card = WordCard(id = 2, language = "ja-JP", word = "ありがとう", reading = "", translation = "спасибо",
+            example = "", exampleTranslation = "")
+        val task = HanziDrills(kanji, emptySet(), script = WritingScript.JAPANESE)
+            .writingSession(listOf(card), emptyMap(), listOf(card), 0L).single()
+        assertEquals("ありがとう".map(Char::toString), task.answer)
+        assertTrue(task.given.isEmpty())
+    }
+
+    @Test fun kanjiDataHasDecompositionsReadingsAndExamples() {
+        assertEquals(HanziStructure.LeftRight, kanji["清"]?.structure)
+        assertEquals(listOf("氵", "青"), kanji["清"]?.parts?.map { it.ids })
+        assertEquals("氵", kanji["清"]?.radical)
+        val table = File("src/main/assets/ja/kanji.tsv").useLines { KanjiTable.read(it) }
+        val water = table["水"]!!
+        assertEquals(listOf("スイ"), water.on)
+        assertEquals("вода", water.meaning)
+        assertEquals(4, water.jlpt)
+        assertTrue(water.examples.any { it.first == "水曜日" && it.second == "すいようび" })
+        assertTrue(table["清"]!!.meaning.isNotBlank())
+        val radicals = File("src/main/assets/ja/radicals.tsv").useLines { HanziRadicals.read(it) }
+        assertTrue(radicals["氵"]!!.name.startsWith("さんずい"))
+    }
+
     private fun card(id: Long, word: String) = WordCard(id = id, language = "zh-CN", word = word,
         reading = "", translation = "перевод", example = "请问。", exampleTranslation = "")
 

@@ -19,20 +19,22 @@ data class HanziAiSentence(val sentence: String, val word: String, val translati
 object HanziAi {
     const val EXPLAIN = "hanzi_explain"
     const val SENTENCES = "hanzi_sentences"
+    const val KANJI_EXPLAIN = "kanji_explain"
+    const val KANJI_SENTENCES = "kanji_sentences"
     private const val MAX_WORDS = 12
     private const val MAX_KNOWN = 800
 
     fun explainPayload(sign: String, reading: String, gloss: String, structure: String?, radical: String?,
-        parts: List<HanziAiPart>, words: List<String>, hint: Boolean): JSONObject =
-        JSONObject().put("task", EXPLAIN).put("target_language", "ru").put("sign", sign).put("reading", reading)
+        parts: List<HanziAiPart>, words: List<String>, hint: Boolean, language: String = "zh"): JSONObject =
+        JSONObject().put("task", if (language.startsWith("ja")) KANJI_EXPLAIN else EXPLAIN).put("target_language", "ru").put("sign", sign).put("reading", reading)
             .put("gloss", gloss).put("structure", structure ?: JSONObject.NULL).put("radical", radical ?: JSONObject.NULL)
             .put("parts", JSONArray(parts.map { part ->
                 JSONObject().put("ids", part.ids).put("role", part.role ?: JSONObject.NULL).put("meaning", part.meaning ?: JSONObject.NULL)
             }))
             .put("words", JSONArray(words.take(MAX_WORDS))).put("want_hint", hint)
 
-    fun sentencesPayload(sign: String, words: List<Pair<String, String>>, known: Set<String>): JSONObject =
-        JSONObject().put("task", SENTENCES).put("target_language", "ru").put("sign", sign)
+    fun sentencesPayload(sign: String, words: List<Pair<String, String>>, known: Set<String>, language: String = "zh"): JSONObject =
+        JSONObject().put("task", if (language.startsWith("ja")) KANJI_SENTENCES else SENTENCES).put("target_language", "ru").put("sign", sign)
             .put("words", JSONArray(words.take(MAX_WORDS).map { (word, translation) ->
                 JSONObject().put("word", word).put("translation", translation)
             }))
@@ -76,9 +78,11 @@ object HanziAi {
 
     /**
      * Only sentences with one of [words] containing [sign], made of [known] signs, without digits
-     * or Latin letters, and short enough to write by hand.
+     * or Latin letters, and short enough to write by hand. A [japanese] sentence is mostly kana:
+     * only its kanji are checked against [known], and two are enough.
      */
-    fun parseSentences(content: String, sign: String, words: Collection<String>, known: Set<String>): List<HanziAiSentence> {
+    fun parseSentences(content: String, sign: String, words: Collection<String>, known: Set<String>,
+        japanese: Boolean = false): List<HanziAiSentence> {
         val root = AiContext.strictObject(content)
         val array = root.opt("sentences") as? JSONArray ?: throw AiResponseFailure(AiResponseProblem.FORMAT)
         return (0 until minOf(array.length(), 5)).mapNotNull { i ->
@@ -90,7 +94,7 @@ object HanziAi {
                 val signs = sentence.han()
                 val allowed = known + word.han()
                 val clean = sentence.none { it.isDigit() || it in 'a'..'z' || it in 'A'..'Z' || it == '\n' }
-                if (word in words && sign in word && word in sentence && signs.size in 4..20 && clean && signs.all(allowed::contains))
+                if (word in words && sign in word && word in sentence && signs.size in (if (japanese) 2 else 4)..20 && clean && signs.all(allowed::contains))
                     HanziAiSentence(sentence, word, translation) else null
             } catch (_: AiResponseFailure) { null }
         }.distinctBy { it.sentence }

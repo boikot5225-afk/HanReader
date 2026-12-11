@@ -115,10 +115,10 @@ internal data class HanziPartProgress(val progress: HanziSkillProgress = HanziSk
 /** Character progress and the last handwriting of each sign, as stored: one JSON text per sign. */
 data class HanziBackup(val profiles: Map<String, String>, val ink: Map<String, String>, val parts: Map<String, String> = emptyMap())
 
-internal class HanziProgressStore(context: Context) {
-    private val storage = context.getSharedPreferences("hanzi_character_progress", Context.MODE_PRIVATE)
-    private val partStorage = context.getSharedPreferences("hanzi_component_progress", Context.MODE_PRIVATE)
-    private val inkDir = File(context.filesDir, "hanzi-ink")
+internal class HanziProgressStore(context: Context, script: WritingScript = WritingScript.CHINESE) {
+    private val storage = context.getSharedPreferences(script.progressPrefs, Context.MODE_PRIVATE)
+    private val partStorage = context.getSharedPreferences(script.partPrefs, Context.MODE_PRIVATE)
+    private val inkDir = File(context.filesDir, script.inkDir)
 
     fun parts(): Map<String, HanziPartProgress> = partStorage.all.mapNotNull { (part, value) ->
         (value as? String)?.let { decodePart(it) }?.let { part to it }

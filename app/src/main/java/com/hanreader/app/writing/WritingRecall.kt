@@ -31,7 +31,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.hanreader.app.WordFont
-import com.hanreader.app.zh.isHan
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
@@ -42,9 +41,10 @@ internal sealed interface RecallData {
     data class Ready(val characters: List<HanziCharacterData>) : RecallData
 }
 
-internal suspend fun loadRecallData(word: String, load: suspend (String) -> HanziCharacterData?): RecallData {
+internal suspend fun loadRecallData(word: String, load: suspend (String) -> HanziCharacterData?,
+    script: WritingScript = WritingScript.CHINESE): RecallData {
     val target = word.trim()
-    if (target.isEmpty() || !target.all { it.isHan() }) return RecallData.Unavailable
+    if (!script.recallable(target)) return RecallData.Unavailable
     return try {
         RecallData.Ready(target.map { load(it.toString()) ?: return RecallData.Unavailable })
     } catch (e: CancellationException) { throw e }
@@ -52,12 +52,12 @@ internal suspend fun loadRecallData(word: String, load: suspend (String) -> Hanz
 }
 
 @Composable
-internal fun rememberRecallData(word: String, enabled: Boolean): RecallData {
+internal fun rememberRecallData(word: String, enabled: Boolean, script: WritingScript = WritingScript.CHINESE): RecallData {
     if (!enabled) return RecallData.Typing
     val context = LocalContext.current
-    return key(word, context) {
+    return key(word, context, script) {
         val result by produceState<RecallData>(RecallData.Loading) {
-            value = loadRecallData(word, HanziStrokeDataRepository.get(context)::load)
+            value = loadRecallData(word, HanziStrokeDataRepository.get(context, script)::load, script)
         }
         result
     }

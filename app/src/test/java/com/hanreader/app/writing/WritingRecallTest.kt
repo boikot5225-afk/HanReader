@@ -14,4 +14,10 @@ class WritingRecallTest {
         })
         assertEquals(listOf("手", "杖"), requested)
     }
+
+    @Test fun japaneseWordsAreRecalledWithTheirKana() = runBlocking {
+        val loaded = loadRecallData("食べる", { HanziCharacterData(it, emptyList(), emptyList()) }, WritingScript.JAPANESE)
+        assertEquals(listOf("食", "べ", "る"), (loaded as RecallData.Ready).characters.map { it.character })
+        assertEquals(RecallData.Unavailable, loadRecallData("食べる", { HanziCharacterData(it, emptyList(), emptyList()) }))
+    }
 }

@@ -56,6 +56,8 @@ internal val CREDITS = listOf(
     Credit("Английский словарь", "Русский и английский Викисловарь (через kaikki.org)", "CC BY-SA 4.0", "en/NOTICE.txt"),
     Credit("Японский словарь", "JMdict, EDRDG (через jmdict-simplified)", "CC BY-SA 4.0", "ja/NOTICE.txt", "ja"),
     Credit("Японские слова, чтения и словарные формы", "Kuromoji 0.9.0, IPADIC", "Apache 2.0, лицензия IPADIC", "KUROMOJI_NOTICE.txt", "ja"),
+    Credit("Порядок черт кандзи и каны, компоненты", "KanjiVG, Ulrich Apel", "CC BY-SA 3.0", "KANJIVG_NOTICE.txt", "ja"),
+    Credit("Чтения и значения кандзи", "KANJIDIC2, EDRDG (через jmdict-simplified)", "CC BY-SA 4.0", "KANJIDIC_NOTICE.txt", "ja"),
     Credit("Машинный перевод значений на русский", "производная от CC-CEDICT и Викисловаря, перевод DeepSeek", "CC BY-SA 4.0", "RU_AI_NOTICE.txt", "zh"),
     Credit("Разбивка текста на слова", "Jieba 0.42.1", "MIT", "JIEBA_NOTICE.txt", "zh"),
     Credit("Имена собственные", "разметка словаря Jieba", "MIT", "NAMES_NOTICE.txt", "zh"),
@@ -192,7 +194,7 @@ fun AboutDialog(onClose: () -> Unit) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 Overline("Источники данных")
                 Text(
-                    "Словари под лицензией CC BY-SA 4.0 входят в приложение в изменённом виде (сжатый формат, русский перевод) и распространяются под той же лицензией.",
+                    "Словари под лицензиями CC BY-SA входят в приложение в изменённом виде (сжатый формат, русский перевод) и распространяются под той же лицензией.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 // Only the sources of the languages this app reads.
@@ -208,7 +210,7 @@ fun AboutDialog(onClose: () -> Unit) {
                     LinkRow(name, onClick = { shown = name to "licenses/$file" })
                 }
                 Text(
-                    "CC BY-SA 4.0: creativecommons.org/licenses/by-sa/4.0 · MIT: условия приведены в файлах источников.",
+                    "CC BY-SA 4.0: creativecommons.org/licenses/by-sa/4.0 · CC BY-SA 3.0: creativecommons.org/licenses/by-sa/3.0 · MIT: условия приведены в файлах источников.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(bottom = 24.dp)
                 )

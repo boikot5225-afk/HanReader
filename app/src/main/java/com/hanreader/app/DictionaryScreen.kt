@@ -119,7 +119,9 @@ fun DictionaryScreen(
             verticalAlignment = Alignment.Bottom
         ) {
             Text("Словарь", style = MaterialTheme.typography.headlineLarge, modifier = Modifier.weight(1f))
-            if (onHanziStudy != null) TextButton(onClick = onHanziStudy) { Text("Иероглифы") }
+            if (onHanziStudy != null) TextButton(onClick = onHanziStudy) {
+                Text(if (language.startsWith("ja")) "Кандзи и кана" else "Иероглифы")
+            }
             Text(
                 "${cards.size} " + RussianText.plural(cards.size, "слово", "слова", "слов"),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -194,19 +194,19 @@ internal class HanziComponents private constructor(private val entries: Map<Stri
         }
 
         private val loadLock = Mutex()
-        private var cached: HanziComponents? = null
+        private val cached = java.util.EnumMap<WritingScript, HanziComponents>(WritingScript::class.java)
 
-        suspend fun load(context: Context): HanziComponents = withContext(Dispatchers.IO) {
+        suspend fun load(context: Context, script: WritingScript = WritingScript.CHINESE): HanziComponents = withContext(Dispatchers.IO) {
             loadLock.withLock {
-                cached ?: context.applicationContext.assets.let { assets ->
-                    val chise = assets.open("hanzi/chise-components.tsv").bufferedReader().useLines { lines ->
+                cached[script] ?: context.applicationContext.assets.let { assets ->
+                    val chise = script.chiseAsset?.let { path -> assets.open(path).bufferedReader().useLines { lines ->
                         lines.filterNot { it.startsWith('#') }.mapNotNull {
                             val fields = it.split('\t', limit = 2)
                             if (fields.size == 2) fields[0] to fields[1] else null
                         }.toMap()
-                    }
-                    assets.open("hanzi/components.tsv").bufferedReader().use {
-                        read(it.lineSequence(), chise).also { data -> cached = data }
+                    } }.orEmpty()
+                    assets.open(script.componentsAsset).bufferedReader().use {
+                        read(it.lineSequence(), chise).also { data -> cached[script] = data }
                     }
                 }
             }

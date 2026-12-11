@@ -35,6 +35,8 @@ data class Backup(
     val wordHistory: WordHistoryBackup? = null,
     /** Per-character writing progress and last handwriting. Null in older copies: restoring keeps the current ones. */
     val hanzi: com.hanreader.app.writing.HanziBackup? = null,
+    /** The same for Japanese kanji and kana, kept apart from the hanzi. Null in older copies. */
+    val kanji: com.hanreader.app.writing.HanziBackup? = null,
 )
 
 /** Books with their reading positions, bookmarks, highlights and «Не учить» marks. */
@@ -213,8 +215,8 @@ object BackupFormat {
         }
         backup.wordHistory?.let { root.put("wordHistory", WordHistoryBackupFormat.encode(it)) }
         // An optional section: older versions ignore it, so the format version stays.
-        backup.hanzi?.let { hanzi ->
-            root.put("hanzi", JSONObject().apply {
+        fun writing(key: String, hanzi: com.hanreader.app.writing.HanziBackup) {
+            root.put(key, JSONObject().apply {
                 put("profiles", JSONObject().apply { hanzi.profiles.forEach { (sign, json) ->
                     runCatching { JSONObject(json) }.getOrNull()?.let { put(sign, it) } } })
                 put("ink", JSONObject().apply { hanzi.ink.forEach { (sign, json) ->
@@ -223,6 +225,8 @@ object BackupFormat {
                     runCatching { JSONObject(json) }.getOrNull()?.let { put(part, it) } } })
             })
         }
+        backup.hanzi?.let { writing("hanzi", it) }
+        backup.kanji?.let { writing("kanji", it) }
         return root.toString(2)
     }
 
@@ -350,14 +354,16 @@ object BackupFormat {
             validateAi(checks, library)
             val history = if (root.has("wordHistory")) WordHistoryBackupFormat.decode(root.getJSONObject("wordHistory")) else null
             WordHistoryBackupFormat.validate(history, library)
-            val hanzi = root.optJSONObject("hanzi")?.let { section ->
+            fun writing(name: String) = root.optJSONObject(name)?.let { section ->
                 fun texts(key: String) = section.optJSONObject(key)?.let { items ->
                     items.keys().asSequence().take(100_000).associateWith { items.get(it).toString() }
                 }.orEmpty()
                 com.hanreader.app.writing.HanziBackup(texts("profiles"), texts("ink"), texts("parts"))
             }
+            val hanzi = writing("hanzi")
+            val kanji = writing("kanji")
             return Backup(root.optLong("exportedAt", 0L), cards, examples, settings, known, names, sources, library, meanings, splits, activity,
-                aiChecks = checks, wordHistory = history, hanzi = hanzi)
+                aiChecks = checks, wordHistory = history, hanzi = hanzi, kanji = kanji)
         } catch (e: JSONException) {
             throw BackupFormatException("Файл копии повреждён: " + (e.message ?: "неверная структура"))
         }
