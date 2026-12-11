@@ -305,7 +305,8 @@ fun CharacterWritingPad(
     preparedData: HanziCharacterData? = null,
 ) {
     val context = LocalContext.current
-    val repository = remember(context) { HanziStrokeDataRepository.get(context) }
+    val script = LocalWritingScript.current
+    val repository = remember(context, script) { HanziStrokeDataRepository.get(context, script) }
     val snapProgress = remember { Animatable(1f) }
     val rejectedAlpha = remember { Animatable(0f) }
 

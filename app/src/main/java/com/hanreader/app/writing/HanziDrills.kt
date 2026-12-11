@@ -75,6 +75,7 @@ internal class HanziDrills(
     private val data: HanziComponents,
     private val familiar: Set<String>,
     private val radicals: HanziRadicals = HanziRadicals.EMPTY,
+    private val script: WritingScript = WritingScript.CHINESE,
     /** Reading and meaning of a sign for a clue: "hú · озеро". */
     private val gloss: (String) -> String = { "" },
 ) {
@@ -89,18 +90,22 @@ internal class HanziDrills(
             .take(if (long) MAX_EXTRAS / 2 else MAX_EXTRAS).iterator()
         return buildList {
             for ((i, card) in dueWords.withIndex()) {
-                val signs = card.word.studySigns()
-                val handwriting = signs.isNotEmpty() && signs.joinToString("") == card.word.trim()
-                val given = signs.indices.filter { profiles[signs[it]]?.goal == HanziGoal.Recognize }.toSet()
+                val written = script.wordAnswer(card.word)
+                val signs = written?.first ?: card.word.studySigns()
+                val handwriting = written != null
+                val given = written?.second.orEmpty() + signs.indices.filter { profiles[signs[it]]?.goal == HanziGoal.Recognize }
                 val drawable = handwriting && given.size < signs.size &&
-                    signs.indices.all { it in given || data[signs[it]] != null }
-                add(HanziDrill(HanziDrillType.SavedWord, signs.firstOrNull().orEmpty(),
+                    signs.indices.all { it in given || hasStrokes(signs[it]) }
+                add(HanziDrill(HanziDrillType.SavedWord, signs.firstOrNull { it.studySigns().isNotEmpty() } ?: signs.firstOrNull().orEmpty(),
                     answer = if (drawable) signs else emptyList(), card = card, given = if (drawable) given else emptySet()))
                 if (i % 2 == 1 && extras.hasNext()) add(extras.next())
             }
             while (extras.hasNext()) add(extras.next())
         }
     }
+
+    /** Kana have no component entry; their strokes are in the same archive. */
+    private fun hasStrokes(sign: String) = data[sign] != null || script == WritingScript.JAPANESE && Kana.clue(sign) != null
 
     fun afterWord(task: HanziDrill, upcoming: List<HanziDrill>, remembered: Boolean, corrections: List<HanziDrill>): List<HanziDrill> {
         if (remembered || task.recheck) return upcoming
@@ -153,7 +158,7 @@ internal class HanziDrills(
         val entry = data[sign] ?: return emptyList()
         for ((i, part) in entry.parts.withIndex()) {
             if (!part.isKnown || entry.strokesFor(i).isEmpty()) continue
-            val group = positionalForms.entries.firstOrNull { (base, forms) -> part.ids == base || part.ids in forms }
+            val group = script.positionalForms.entries.firstOrNull { (base, forms) -> part.ids == base || part.ids in forms }
             val forms = if (group == null) listOf(part.ids) else listOf(group.key) + group.value.keys
             val different = forms.flatMap { form ->
                 data.graphicFamily(form, familiar).mapNotNull { other ->
@@ -170,7 +175,7 @@ internal class HanziDrills(
         return emptyList()
     }
 
-    fun contrast(sign: String): List<HanziDrill> = hanziContrasts.firstOrNull { sign in it.signs }?.let { group ->
+    fun contrast(sign: String): List<HanziDrill> = script.contrasts.firstOrNull { sign in it.signs }?.let { group ->
         (listOf(sign) + group.signs.filter { it != sign }.sortedByDescending { it in familiar }).map {
             HanziDrill(HanziDrillType.Contrast, it, contrast = group)
         }
@@ -182,7 +187,8 @@ internal class HanziDrills(
         HanziDrill(HanziDrillType.WordUse, sign, clue = "${it.word.replaceFirst(sign, "□")} · ${it.translation}")
     }.toList()
 
-    fun dictation(cards: List<WordCard>): List<HanziDrill> = cards.distinctBy { it.word }.flatMap { card ->
+    fun dictation(cards: List<WordCard>): List<HanziDrill> = if (script == WritingScript.JAPANESE) japaneseDictation(cards)
+    else cards.distinctBy { it.word }.flatMap { card ->
         val signs = card.word.studySigns()
         if (signs.size !in 1..8 || signs.any { data[it] == null }) return@flatMap emptyList()
         val sentence = card.example.trim().split(Regex("(?<=[。！？!?])")).firstOrNull { card.word in it }.orEmpty()
@@ -198,9 +204,35 @@ internal class HanziDrills(
             })
     }
 
+    /**
+     * Japanese dictation: the kana of a word with kanji are given and only its kanji are written;
+     * a word in kana is written in kana. A sentence is short enough when it has 2–12 kanji.
+     */
+    private fun japaneseDictation(cards: List<WordCard>): List<HanziDrill> = cards.distinctBy { it.word }.flatMap { card ->
+        val (signs, given) = script.wordAnswer(card.word) ?: return@flatMap emptyList()
+        if (signs.size !in 1..10 || given.size == signs.size || signs.indices.any { it !in given && !hasStrokes(signs[it]) }) {
+            return@flatMap emptyList()
+        }
+        val subject = signs.firstOrNull { it.studySigns().isNotEmpty() } ?: signs.first()
+        val sentence = card.example.trim().split(Regex("(?<=[。！？!?])")).firstOrNull { card.word in it }.orEmpty()
+        val words = HanziDrill(HanziDrillType.WordAudio, subject, signs, clue = card.translation, audio = card.word,
+            contextAudio = sentence.ifBlank { null }, given = given)
+        val context = HanziDrill(HanziDrillType.ContextAudio, subject, signs,
+            clue = sentence.replace(card.word, "＿＿"), audio = sentence, given = given)
+        val full = script.signsOf(sentence)
+        val fullGiven = if (full.any { it.studySigns().isNotEmpty() }) full.indices.filter { full[it].studySigns().isEmpty() }.toSet()
+            else emptySet()
+        listOf(words) + listOfNotNull(context.takeIf { sentence.isNotBlank() },
+            HanziDrill(HanziDrillType.SentenceAudio, subject, full, audio = sentence, given = fullGiven).takeIf {
+                full.size - fullGiven.size in 2..12 && full.size <= 30 &&
+                    sentence.none { char -> char in '0'..'9' || char in 'a'..'z' || char in 'A'..'Z' } &&
+                    full.indices.all { i -> i in fullGiven || hasStrokes(full[i]) }
+            })
+    }
+
     fun corrections(sign: String, mistake: HanziMistake, cards: List<WordCard>, allowed: Set<String>): List<HanziDrill> {
         if (mistake.skill == HanziSkill.Dictation) return dictation(cards)
-            .filter { sign in it.answer && it.answer.all(allowed::contains) }.take(1)
+            .filter { sign in it.answer && it.required.all { i -> it.answer[i] in allowed } }.take(1)
         val parts = if (mistake.issue == HandwritingIssue.Missing) components(sign) else emptyList()
         return when (mistake.issue) {
             HandwritingIssue.Missing -> listOfNotNull(parts.firstOrNull {
@@ -306,7 +338,7 @@ internal class HanziDrills(
     fun daily(profiles: Map<String, HanziProfile>, cards: List<WordCard>, now: Long,
         parts: Map<String, HanziPartProgress> = emptyMap(), focus: Int = 2): List<HanziDrill> {
         val writing = writingTargets(profiles, cards)
-        val targets = profiles.filterKeys { it in writing && data[it] != null }
+        val targets = profiles.filterKeys { it in writing && hasStrokes(it) }
         val priority = savedSignOrder(cards, profiles).withIndex().associate { it.value to it.index }
         val byDue = targets.entries.sortedWith(compareBy<Map.Entry<String, HanziProfile>> { it.value.skill(HanziSkill.Memory).due }
             .thenBy { priority[it.key] })
@@ -336,7 +368,8 @@ internal class HanziDrills(
         result += overdue.take(2).flatMap { wordUse(it.key, cards).take(1) }
         val audio = dictation(cards.filter { card -> card.word.studySigns().any { it in targets } })
         result += audio.filter { task ->
-            task.answer.all { it in targets } && task.answer.any { targets.getValue(it).skill(HanziSkill.Dictation).due <= now }
+            val written = task.required.map { task.answer[it] }
+            written.all { it in targets } && written.any { targets.getValue(it).skill(HanziSkill.Dictation).due <= now }
         }.sortedByDescending { task -> task.answer.any { targets[it]?.correction?.skill == HanziSkill.Dictation } }
             .groupBy { it.type }.values.flatMap { it.take(2) }.take(5)
         return result.distinct().take(24)

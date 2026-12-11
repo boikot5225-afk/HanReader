@@ -151,6 +151,7 @@ class LexiconViewModel(app: Application) : AndroidViewModel(app) {
                     aiChecks = db.aiCheckDao().forBackup(),
                     wordHistory = db.wordHistoryDao().snapshot().copy(enabled = app.getSharedPreferences("word-history", 0).getBoolean("enabled", true)),
                     hanzi = com.hanreader.app.writing.HanziProgressStore(app).export(),
+                    kanji = com.hanreader.app.writing.HanziProgressStore(app, com.hanreader.app.writing.WritingScript.JAPANESE).export(),
                 ) }
                 withContext(Dispatchers.IO) {
                     val stream = app.contentResolver.openOutputStream(uri, "wt")
@@ -253,6 +254,9 @@ class LexiconViewModel(app: Application) : AndroidViewModel(app) {
                 withContext(Dispatchers.IO) { com.hanreader.app.images.CardImageStore.get(getApplication()).replaceAll(backup.cardImages) }
                 backup.wordHistory?.let { getApplication<Application>().getSharedPreferences("word-history", 0).edit().putBoolean("enabled", it.enabled).apply() }
                 backup.hanzi?.let { withContext(Dispatchers.IO) { com.hanreader.app.writing.HanziProgressStore(getApplication()).restore(it) } }
+                backup.kanji?.let { withContext(Dispatchers.IO) {
+                    com.hanreader.app.writing.HanziProgressStore(getApplication(), com.hanreader.app.writing.WritingScript.JAPANESE).restore(it)
+                } }
                 backup.settings
                     .filter { s -> com.hanreader.app.lang.Languages.ALL.any { it.tag == s.language } }
                     .forEach { settingsStore.save(it) }

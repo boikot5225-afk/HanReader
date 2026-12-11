@@ -2269,6 +2269,22 @@ internal fun WordSheet(
     val shownWord = block.shown.substring(first.start, titleEnd)
     val sourceWord = block.text.substring(first.start, titleEnd)
     var writing by remember(selection, shownWord) { mutableStateOf(false) }
+    // Japanese: kanji and kana are written with KanjiVG strokes, readings from KANJIDIC2.
+    val japaneseWriting = zh == null && com.hanreader.app.lang.Languages.current == com.hanreader.app.lang.Languages.JAPANESE &&
+        shownWord.any(com.hanreader.app.ja.JaScript::isJapanese)
+    if (writing && japaneseWriting) {
+        val writingChars = com.hanreader.app.writing.rememberJapaneseWritingChars(shownWord)
+        val writingExample = remember(shownWord, selection, translation, japaneseReading) {
+            com.hanreader.app.WordCard(
+                language = com.hanreader.app.lang.Languages.JAPANESE.tag, word = shownWord,
+                reading = japaneseReading.orEmpty(), translation = translation,
+                example = ChapterBuilder.sentence(block.shown, first.start, titleEnd), exampleTranslation = "",
+            )
+        }
+        val savedCards = remember(writingCards) { writingCards.values.flatten() }
+        com.hanreader.app.writing.WritingSheet(shownWord, writingChars, example = writingExample, savedCards = savedCards,
+            script = com.hanreader.app.writing.WritingScript.JAPANESE) { writing = false }
+    }
     if (writing && zh != null) {
         val writingChars = remember(shownWord, tokens, selection, aiCheck, zh) {
             val syllables = tokens.subList(selection.first, selection.last + 1).flatMap { raw ->
@@ -2346,7 +2362,7 @@ internal fun WordSheet(
             MeaningSummary(primaryMeaning, russian,
                 aiTranslation != null || selectedMeaning != null || es.firstOrNull()?.entry?.contextMeaning != null,
                 own?.first, userMeaning != null || aiTranslation != null || nameInRussian != null || russian.isNotEmpty())
-            if (zh != null && shownWord.any { it.isHan() }) {
+            if (zh != null && shownWord.any { it.isHan() } || japaneseWriting) {
                 TextButton(onClick = { writing = true }) {
                     Icon(LexiconIcons.Pen, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))

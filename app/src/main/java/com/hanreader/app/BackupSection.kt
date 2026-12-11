@@ -123,7 +123,9 @@ fun BackupSection(vm: LexiconViewModel) {
                         (backup.wordHistory?.let { " История слов: ${it.words.size} сохранённых встреч; она тоже будет заменена данными из копии." }
                             ?: if (backup.library != null) " В этой копии нет истории слов. История текущих книг будет удалена вместе с библиотекой." else "") +
                         (backup.hanzi?.let { " Прогресс письма: ${it.profiles.size} " + RussianText.plural(it.profiles.size, "иероглиф", "иероглифа", "иероглифов") + "." }
-                            ?: " Прогресс письма по иероглифам останется текущим.")
+                            ?: " Прогресс письма по иероглифам останется текущим.") +
+                        (backup.kanji?.let { " Прогресс письма по-японски: ${it.profiles.size} " + RussianText.plural(it.profiles.size, "знак", "знака", "знаков") + "." }
+                            ?: "")
                 )
             },
             confirmButton = {

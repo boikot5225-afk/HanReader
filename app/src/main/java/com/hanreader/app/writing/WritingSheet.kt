@@ -42,6 +42,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -69,6 +70,24 @@ import kotlinx.coroutines.CancellationException
 /** One character of the word the reader wants to write. */
 data class WritingChar(val char: String, val pinyin: String?, val gloss: String?)
 
+/** The kanji and kana of a Japanese word for [WritingSheet]: readings and meaning from KANJIDIC2, kana by their romaji. */
+@Composable
+internal fun rememberJapaneseWritingChars(word: String): List<WritingChar> {
+    val context = LocalContext.current
+    val table by produceState<KanjiTable?>(null, context) {
+        value = try { KanjiTable.load(context) } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+    }
+    return remember(word, table) {
+        word.filter(com.hanreader.app.ja.JaScript::isJapanese).map { c ->
+            val sign = c.toString()
+            val info = table?.get(sign)
+            val kana = Kana.clue(sign)
+            if (info != null) WritingChar(sign, info.readings, info.meaning)
+            else WritingChar(sign, kana?.substringBefore(" · "), kana?.substringAfter(" · ", ""))
+        }
+    }
+}
+
 enum class WritingMode(val label: String) { WATCH("Смотреть"), TRACE("Обвести"), RECALL("Сам") }
 
 /**
@@ -84,6 +103,7 @@ fun WritingSheet(
     chars: List<WritingChar>,
     example: com.hanreader.app.WordCard? = null,
     savedCards: List<com.hanreader.app.WordCard> = emptyList(),
+    script: WritingScript = WritingScript.CHINESE,
     onDismiss: () -> Unit,
 ) {
     if (chars.isEmpty()) return
@@ -94,68 +114,71 @@ fun WritingSheet(
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         if (study) {
             Surface(Modifier.fillMaxSize().safeDrawingPadding()) {
-                HanziStudyScreen(initialSign = current.char, cards = savedCards + listOfNotNull(example), onClose = { study = false })
+                HanziStudyScreen(initialSign = current.char, cards = savedCards + listOfNotNull(example), script = script,
+                    onClose = { study = false })
             }
             return@Dialog
         }
-        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-            Column(
-                Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp, vertical = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(word, fontFamily = WordFont, fontSize = 26.sp)
-                        val meaning = listOfNotNull(current.pinyin?.takeIf { it.isNotBlank() }, current.gloss?.takeIf { it.isNotBlank() })
-                            .joinToString(" · ")
-                        if (meaning.isNotEmpty()) Text(
-                            meaning, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2, overflow = TextOverflow.Ellipsis,
-                        )
+        CompositionLocalProvider(LocalWritingScript provides script) {
+            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+                Column(
+                    Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(word, fontFamily = WordFont, fontSize = 26.sp)
+                            val meaning = listOfNotNull(current.pinyin?.takeIf { it.isNotBlank() }, current.gloss?.takeIf { it.isNotBlank() })
+                                .joinToString(" · ")
+                            if (meaning.isNotEmpty()) Text(
+                                meaning, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        TextButton(onClick = { study = true }) { Text("Изучить знак") }
+                        IconButton(onClick = onDismiss) { Icon(LexiconIcons.Close, contentDescription = "Закрыть") }
                     }
-                    TextButton(onClick = { study = true }) { Text("Изучить знак") }
-                    IconButton(onClick = onDismiss) { Icon(LexiconIcons.Close, contentDescription = "Закрыть") }
-                }
-                if (chars.size > 1) {
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        chars.forEachIndexed { k, c ->
-                            FilterChip(
-                                selected = k == index,
-                                onClick = { index = k; mode = WritingMode.WATCH },
-                                label = { Text(c.char, fontFamily = WordFont, fontSize = 20.sp) },
+                    if (chars.size > 1) {
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            chars.forEachIndexed { k, c ->
+                                FilterChip(
+                                    selected = k == index,
+                                    onClick = { index = k; mode = WritingMode.WATCH },
+                                    label = { Text(c.char, fontFamily = WordFont, fontSize = 20.sp) },
+                                )
+                            }
+                        }
+                    }
+                    key(current.char, mode) {
+                        val area = Modifier.weight(1f).fillMaxWidth()
+                        when (mode) {
+                            WritingMode.WATCH -> WatchStrokes(current.char, area, onReady = { mode = WritingMode.TRACE })
+                            WritingMode.TRACE, WritingMode.RECALL -> WriteStrokes(
+                                char = current.char,
+                                guide = mode == WritingMode.TRACE,
+                                modifier = area,
+                                nextLabel = when {
+                                    mode == WritingMode.TRACE -> "Сам, без образца"
+                                    index < chars.lastIndex -> "Следующий: ${chars[index + 1].char}"
+                                    else -> null
+                                },
+                                onNext = {
+                                    if (mode == WritingMode.TRACE) mode = WritingMode.RECALL
+                                    else if (index < chars.lastIndex) { index++; mode = WritingMode.WATCH }
+                                },
                             )
                         }
                     }
-                }
-                key(current.char, mode) {
-                    val area = Modifier.weight(1f).fillMaxWidth()
-                    when (mode) {
-                        WritingMode.WATCH -> WatchStrokes(current.char, area, onReady = { mode = WritingMode.TRACE })
-                        WritingMode.TRACE, WritingMode.RECALL -> WriteStrokes(
-                            char = current.char,
-                            guide = mode == WritingMode.TRACE,
-                            modifier = area,
-                            nextLabel = when {
-                                mode == WritingMode.TRACE -> "Сам, без образца"
-                                index < chars.lastIndex -> "Следующий: ${chars[index + 1].char}"
-                                else -> null
-                            },
-                            onNext = {
-                                if (mode == WritingMode.TRACE) mode = WritingMode.RECALL
-                                else if (index < chars.lastIndex) { index++; mode = WritingMode.WATCH }
-                            },
-                        )
-                    }
-                }
-                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                    WritingMode.entries.forEachIndexed { k, m ->
-                        SegmentedButton(
-                            selected = m == mode,
-                            onClick = { mode = m },
-                            shape = SegmentedButtonDefaults.itemShape(k, WritingMode.entries.size),
-                            label = { Text(m.label) },
-                        )
+                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                        WritingMode.entries.forEachIndexed { k, m ->
+                            SegmentedButton(
+                                selected = m == mode,
+                                onClick = { mode = m },
+                                shape = SegmentedButtonDefaults.itemShape(k, WritingMode.entries.size),
+                                label = { Text(m.label) },
+                            )
+                        }
                     }
                 }
             }
@@ -276,8 +299,9 @@ internal fun gentleFeedback(state: WritingPadState, guide: Boolean): String = wh
 @Composable
 fun StrokeOrderAnimation(char: String, modifier: Modifier = Modifier, replay: Int = 0) {
     val context = LocalContext.current
-    val result by produceState<Result<HanziCharacterData?>?>(null, char) {
-        value = try { Result.success(HanziStrokeDataRepository.get(context).load(char)) }
+    val script = LocalWritingScript.current
+    val result by produceState<Result<HanziCharacterData?>?>(null, char, script) {
+        value = try { Result.success(HanziStrokeDataRepository.get(context, script).load(char)) }
         catch (e: CancellationException) { throw e }
         catch (e: Exception) { Result.failure(e) }
     }

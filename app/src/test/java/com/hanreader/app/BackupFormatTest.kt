@@ -36,6 +36,17 @@ class BackupFormatTest {
         assertEquals(null, BackupFormat.decode(BackupFormat.encode(Backup(1, emptyList(), emptyList(), emptyList()))).hanzi)
     }
 
+    @Test fun kanjiProgressIsKeptApartFromHanzi() {
+        val hanzi = com.hanreader.app.writing.HanziBackup(mapOf("请" to """{"skills":{}}"""), emptyMap())
+        val kanji = com.hanreader.app.writing.HanziBackup(mapOf("食" to """{"skills":{}}""", "あ" to """{"skills":{}}"""),
+            mapOf("食" to "[]"))
+        val decoded = BackupFormat.decode(BackupFormat.encode(Backup(1, emptyList(), emptyList(), emptyList(), hanzi = hanzi, kanji = kanji)))
+        assertEquals(setOf("请"), decoded.hanzi!!.profiles.keys)
+        assertEquals(setOf("食", "あ"), decoded.kanji!!.profiles.keys)
+        assertEquals("[]", decoded.kanji!!.ink["食"])
+        assertEquals(null, BackupFormat.decode(BackupFormat.encode(Backup(1, emptyList(), emptyList(), emptyList(), hanzi = hanzi))).kanji)
+    }
+
     @Test fun oldBackupsHaveNoAiSectionAndInvalidChecksAreRejected() {
         assertEquals(null, BackupFormat.decode(BackupFormat.encode(Backup(1, emptyList(), emptyList(), emptyList()))).aiChecks)
         val valid = BackupFormat.encode(Backup(1, emptyList(), emptyList(), emptyList(), library = aiLibrary, aiChecks = listOf(aiCheck)))

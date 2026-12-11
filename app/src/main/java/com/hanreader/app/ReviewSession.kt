@@ -30,6 +30,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -58,7 +59,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hanreader.app.writing.RecallData
+import com.hanreader.app.writing.LocalWritingScript
 import com.hanreader.app.writing.WritingRecallInput
+import com.hanreader.app.writing.WritingScript
+import com.hanreader.app.writing.japaneseWritingPrompt
 import com.hanreader.app.writing.WritingTraceInput
 import com.hanreader.app.writing.rememberRecallData
 import com.hanreader.app.reader.ZhEngine
@@ -107,7 +111,9 @@ fun ReviewSession(
     var handwritten by remember(current?.id) { mutableStateOf<Boolean?>(null) }
     var submitted by remember(language, current?.id) { mutableStateOf(false) }
     val writingAnswerShown = checked || skipped != null
-    val recall = rememberRecallData(current?.word.orEmpty(), writingMode && current != null && language.startsWith("zh"))
+    val writingScript = WritingScript.forLanguage(language)
+    val recall = rememberRecallData(current?.word.orEmpty(), writingMode && current != null && writingScript != null,
+        writingScript ?: WritingScript.CHINESE)
     val showRecallInput = !writingAnswerShown && (recall is RecallData.Ready || recall == RecallData.Loading)
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
@@ -215,8 +221,12 @@ fun ReviewSession(
             val exampleText = activeExample?.example ?: current.example
             val exampleTranslation = activeExample?.exampleTranslation ?: current.exampleTranslation
             val isNew = current.introducedAt == 0L
-            val writingPrompt = if (writingMode && language.startsWith("zh")) rememberChineseWritingPrompt(current, exampleText)
-                else current.translation
+            val writingPrompt = when {
+                !writingMode -> current.translation
+                writingScript == WritingScript.CHINESE -> rememberChineseWritingPrompt(current, exampleText)
+                writingScript == WritingScript.JAPANESE -> japaneseWritingPrompt(current)
+                else -> current.translation
+            }
             if (showRecallInput) HandwritingQuestion(current, language, writingPrompt, exampleText, isNew)
             Column(
                 Modifier.weight(1f).verticalScroll(rememberScrollState())
@@ -239,10 +249,13 @@ fun ReviewSession(
                 }
                 if (writingMode) {
                     if (showRecallInput) {
-                        if (recall is RecallData.Ready) WritingRecallInput(recall.characters) { remembered ->
-                            if (!checked && !submitted) {
-                                handwritten = remembered
-                                checked = true
+                        if (recall is RecallData.Ready) CompositionLocalProvider(LocalWritingScript provides
+                            (writingScript ?: WritingScript.CHINESE)) {
+                            WritingRecallInput(recall.characters) { remembered ->
+                                if (!checked && !submitted) {
+                                    handwritten = remembered
+                                    checked = true
+                                }
                             }
                         } else Text("Загружаю порядок черт…", style = MaterialTheme.typography.bodyMedium)
                     } else if (skipped == null && handwritten == null) {
@@ -295,7 +308,8 @@ fun ReviewSession(
                             onSpeakExample = { speaker.speak(exampleText, language) }
                         )
                         // «Не знаю»: trace the word to learn it; the card is already graded.
-                        if (skipped != null && recall is RecallData.Ready) WritingTraceInput(recall.characters)
+                        if (skipped != null && recall is RecallData.Ready) CompositionLocalProvider(LocalWritingScript provides
+                            (writingScript ?: WritingScript.CHINESE)) { WritingTraceInput(recall.characters) }
                     }
                 } else {
                     RecognitionCard(

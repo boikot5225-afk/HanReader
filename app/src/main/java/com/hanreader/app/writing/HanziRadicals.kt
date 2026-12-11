@@ -27,12 +27,12 @@ internal class HanziRadicals private constructor(private val byForm: Map<String,
         }.associateBy { it.form })
 
         private val loadLock = Mutex()
-        private var cached: HanziRadicals? = null
+        private val cached = java.util.EnumMap<WritingScript, HanziRadicals>(WritingScript::class.java)
 
-        suspend fun load(context: Context): HanziRadicals = withContext(Dispatchers.IO) {
+        suspend fun load(context: Context, script: WritingScript = WritingScript.CHINESE): HanziRadicals = withContext(Dispatchers.IO) {
             loadLock.withLock {
-                cached ?: context.applicationContext.assets.open("hanzi/radicals.tsv").bufferedReader()
-                    .use { read(it.lineSequence()) }.also { cached = it }
+                cached[script] ?: context.applicationContext.assets.open(script.radicalsAsset).bufferedReader()
+                    .use { read(it.lineSequence()) }.also { cached[script] = it }
             }
         }
     }
