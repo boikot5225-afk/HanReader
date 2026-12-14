@@ -269,8 +269,20 @@ class LexiconViewModel(app: Application) : AndroidViewModel(app) {
 
     fun markAlreadyKnown(card: WordCard, mode: ReviewMode) {
         viewModelScope.launch {
-            dao.update(ReviewSchedule.markAlreadyKnown(card, mode, System.currentTimeMillis()))
-            statsDao.addReview(com.hanreader.app.lang.LanguageDays.key(com.hanreader.app.reader.ReadingStats.today()))
+            LexiconDatabase.get(getApplication()).withTransaction {
+                val latest = dao.getById(card.id) ?: return@withTransaction
+                dao.update(ReviewSchedule.markAlreadyKnown(latest, mode, System.currentTimeMillis()))
+                statsDao.addReview(com.hanreader.app.lang.LanguageDays.key(com.hanreader.app.reader.ReadingStats.today()))
+            }
+        }
+    }
+
+    internal fun ratePractice(cardId: Long, skill: WordPracticeSkill, remembered: Boolean) {
+        viewModelScope.launch {
+            LexiconDatabase.get(getApplication()).withTransaction {
+                val latest = dao.getById(cardId) ?: return@withTransaction
+                dao.updatePractice(cardId, WordPractice.grade(latest.practiceResults, skill, remembered))
+            }
         }
     }
 

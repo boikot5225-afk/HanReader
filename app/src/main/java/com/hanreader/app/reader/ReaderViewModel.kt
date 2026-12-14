@@ -193,19 +193,23 @@ class ReaderViewModel @JvmOverloads constructor(app: Application,
     /** «Помню / Забыл» from the text: a recognition review of [card]. */
     fun gradeInText(card: WordCard, remembered: Boolean) {
         viewModelScope.launch {
-            val now = System.currentTimeMillis()
-            val fresh = cards.getById(card.id) ?: return@launch
-            if (remembered && !StudyStages.canConfirm(fresh, now)) return@launch
-            cards.update(com.hanreader.app.ReviewSchedule.rate(fresh, remembered, now, com.hanreader.app.ReviewMode.RECOGNITION))
-            db.statsDao().addReview(com.hanreader.app.lang.LanguageDays.key(ReadingStats.today()))
+            db.withTransaction {
+                val now = System.currentTimeMillis()
+                val fresh = cards.getById(card.id) ?: return@withTransaction
+                if (remembered && !StudyStages.canConfirm(fresh, now)) return@withTransaction
+                cards.update(com.hanreader.app.ReviewSchedule.rate(fresh, remembered, now, com.hanreader.app.ReviewMode.RECOGNITION))
+                db.statsDao().addReview(com.hanreader.app.lang.LanguageDays.key(ReadingStats.today()))
+            }
         }
     }
 
     /** The reader looked up a word whose hint is gone: its review comes within a day. */
     fun peekedInText(card: WordCard) {
         viewModelScope.launch {
-            val fresh = cards.getById(card.id) ?: return@launch
-            StudyStages.peeked(fresh, System.currentTimeMillis())?.let { cards.update(it) }
+            db.withTransaction {
+                val fresh = cards.getById(card.id) ?: return@withTransaction
+                StudyStages.peeked(fresh, System.currentTimeMillis())?.let { cards.update(it) }
+            }
         }
     }
 
@@ -735,10 +739,10 @@ class ReaderViewModel @JvmOverloads constructor(app: Application,
         _open.value = _open.value?.copy(loading = false, error = failure.label)
     }
 
-    fun openBook(id: Long, startChapter: Int? = null) {
+    fun openBook(id: Long, startChapter: Int? = null, passage: String? = null) {
         closeBook()
         val generation = ++loadGeneration
-        retryRequest = { openBook(id, startChapter) }
+        retryRequest = { openBook(id, startChapter, passage) }
         loadingStage(ReaderLoadStage.FILE, generation)
         _openingError.value = null
         openingJob = viewModelScope.launch {
@@ -760,7 +764,8 @@ class ReaderViewModel @JvmOverloads constructor(app: Application,
                         _open.value = OpenBook(entity, epub)
                         published = true
                         val chapter = (startChapter ?: entity.chapterIndex).coerceIn(0, epub.chapters.lastIndex)
-                        loadChapterLocked(chapter, block = if (startChapter != null) 0 else null, generation = generation)
+                        loadChapterLocked(chapter, block = if (startChapter != null) 0 else null, generation = generation,
+                            passage = passage)
                         if (generation == loadGeneration && _open.value?.error == null) {
                             if (entity.analyzedTokens == 0 || prefs.getInt("analysis_v_${entity.id}", 0) < BookAnalyzer.VERSION) analyzeBook(entity.id)
                             else snapshotProgress(entity.id)
@@ -795,7 +800,7 @@ class ReaderViewModel @JvmOverloads constructor(app: Application,
     }
 
     private suspend fun loadChapterLocked(index: Int, atEnd: Boolean = false, block: Int? = null, char: Int = 0,
-                                         generation: Long = loadGeneration) {
+                                         generation: Long = loadGeneration, passage: String? = null) {
         val current = _open.value ?: return
         if (generation != loadGeneration || index !in current.epub.chapters.indices) return
         _open.value = current.copy(loading = true, error = null)
@@ -836,7 +841,16 @@ class ReaderViewModel @JvmOverloads constructor(app: Application,
         _open.value = now.copy(chapter = content, loading = false)
         loadWatchdog?.cancel()
         _loadingState.value = null
-        if (index != now.entity.chapterIndex || atEnd || block != null) {
+        val target = passage?.takeIf(String::isNotBlank)?.let { text ->
+            content.blocks.withIndex().firstNotNullOfOrNull { (position, entry) ->
+                val paragraph = entry as? ReaderBlock.Text ?: return@firstNotNullOfOrNull null
+                val at = paragraph.shown.indexOf(text).takeIf { it >= 0 } ?: paragraph.text.indexOf(text)
+                if (at >= 0) position to at else null
+            }
+        }
+        if (target != null) {
+            savePosition(index, target.first, target.second)
+        } else if (index != now.entity.chapterIndex || atEnd || block != null) {
             savePosition(index, block ?: if (atEnd) END_OF_CHAPTER else 0, if (block != null) char else 0)
         }
     }

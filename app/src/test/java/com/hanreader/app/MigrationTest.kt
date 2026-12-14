@@ -73,6 +73,7 @@ class MigrationTest {
             val card = db.cardDao().allCards().single()
             assertEquals("终于", card.word)
             assertEquals(40, card.intervalDays)
+            assertEquals("", card.practiceResults)
             assertEquals(1, db.cardDao().allExamples().size)
             val book = db.bookDao().get(7)!!
             assertEquals(5, book.chapterIndex)
@@ -115,7 +116,7 @@ class MigrationTest {
             assertEquals(listOf("雷蒙德"), db.userNameDao().all().map { it.word })
             assertEquals(emptyList<String>(), db.bookDao().ignoredWords(7)) // cascade
         }
-        assertEquals(21, db.openHelper.readableDatabase.version)
+        assertEquals(22, db.openHelper.readableDatabase.version)
         db.close()
     }
 
@@ -166,7 +167,7 @@ class MigrationTest {
             assertEquals(setOf("red", "@7|b|limitarse"), db.userMeaningDao().observeAll("es-ES").first().map { it.word }.toSet())
             assertEquals(setOf("端", "@7|b|limitarse"), db.userMeaningDao().observeAll("zh-CN").first().map { it.word }.toSet())
         }
-        assertEquals(21, db.openHelper.readableDatabase.version)
+        assertEquals(22, db.openHelper.readableDatabase.version)
         db.close()
     }
 
@@ -198,7 +199,7 @@ class MigrationTest {
                 aliasesJson = "[]", entityName = h.text, contextQuote = "Cárdenas pidió ayuda."))
             assertEquals("Osiel Cárdenas", db.highlightDao().all().last().entityName)
         }
-        assertEquals(21, db.openHelper.readableDatabase.version)
+        assertEquals(22, db.openHelper.readableDatabase.version)
         db.close()
     }
 
@@ -230,7 +231,7 @@ class MigrationTest {
             db.highlightDao().update(old.copy(aliasesJson = "[\"Cárdenas\"]"))
             assertEquals("[\"Cárdenas\"]", db.highlightDao().all().single().aliasesJson)
         }
-        assertEquals(21, db.openHelper.readableDatabase.version)
+        assertEquals(22, db.openHelper.readableDatabase.version)
         db.close()
     }
 }

@@ -127,6 +127,22 @@ internal fun contrastMarks(medians: Map<String, List<List<StrokePoint>>>): Map<S
 
 private fun contrastSamples(stroke: List<StrokePoint>) = (0..16).map { StrokeGeometry.partial(stroke, it / 16f).last() }
 
+/** Match each stroke at most once so an extra stroke stays visible in a comparison. */
+internal fun pairContrastMarks(first: List<List<StrokePoint>>, second: List<List<StrokePoint>>): Pair<Set<Int>, Set<Int>> {
+    val left = first.map(::contrastSamples)
+    val right = second.map(::contrastSamples)
+    val count = maxOf(left.size, right.size)
+    val costs = Array(count) { i ->
+        FloatArray(count) { j ->
+            if (i !in left.indices || j !in right.indices) 0f
+            else left[i].zip(right[j]) { a, b -> kotlin.math.hypot(a.x - b.x, a.y - b.y) }.average().toFloat()
+        }
+    }
+    val paired = WholeHanziMatcher.assign(costs)
+    val common = left.indices.filter { i -> paired[i] in right.indices && costs[i][paired[i]] <= .045f }
+    return (left.indices.toSet() - common.toSet()) to (right.indices.toSet() - common.map { paired[it] }.toSet())
+}
+
 internal class HanziComponents private constructor(private val entries: Map<String, HanziStructureEntry>) {
     private val byPart = entries.values.flatMap { entry ->
         entry.parts.filter { it.isKnown }.map { it.ids to entry }.distinct()

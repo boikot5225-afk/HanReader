@@ -482,6 +482,7 @@ private fun WordDetails(
         Overline("Прогресс")
         ProgressLine("Узнавание", card.successfulReviews, card.intervalDays, card.recognitionLapses)
         ProgressLine("Письмо", card.writingSuccessfulReviews, card.writingIntervalDays, card.writingLapses)
+        WordPracticePanel(card)
         Spacer(Modifier.height(4.dp))
         TextButton(onClick = onDelete) {
             Icon(
