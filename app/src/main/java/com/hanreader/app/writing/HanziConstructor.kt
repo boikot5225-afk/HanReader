@@ -49,7 +49,7 @@ internal data class HanziConstruction(
     val toFill: List<Int> get() = parts.indices.filter { it != given }
 }
 
-private fun HanziStructure.slotLabels(): List<String> = when (this) {
+internal fun HanziStructure.slotLabels(): List<String> = when (this) {
     HanziStructure.LeftRight -> listOf("Слева", "Справа")
     HanziStructure.TopBottom -> listOf("Сверху", "Снизу")
     HanziStructure.ThreeAcross -> listOf("Слева", "В центре", "Справа")
@@ -96,6 +96,7 @@ internal fun HanziConstructor(
     modifier: Modifier = Modifier,
     model: HanziCharacterData? = null,
     entry: HanziStructureEntry? = null,
+    actionLabel: String = "Написать по памяти",
     onComplete: () -> Unit,
     onSkip: () -> Unit,
 ) {
@@ -160,6 +161,6 @@ internal fun HanziConstructor(
                 finishing = true
                 onComplete()
             }
-        }) { Text("Написать по памяти") }
+        }) { Text(actionLabel) }
     }
 }
