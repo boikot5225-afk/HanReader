@@ -45,22 +45,30 @@ class HanziStudyTest {
         assertEquals(listOf("末", "未", "朱"), planner.contrast("末").map { it.subject })
     }
 
-    @Test fun aLocatedOmissionGetsAStrokeDrillAndPlainPracticeKeepsOnlyRecall() {
+    @Test fun aLocatedOmissionTargetsTheComponentAndPlainPracticeKeepsOnlyRecall() {
         val planner = HanziDrills(data, setOf("请"))
         val now = 86_400_000L
         val card = card(1, "请问").copy(introducedAt = 1, example = "请问你是谁？")
         val profile = HanziProfile(goal = HanziGoal.Write).record(HanziSkill.Memory, HandwritingIssue.Missing,
             "青", null, 1, stroke = 8)
         val correction = planner.corrections("请", profile.correction!!, listOf(card), setOf("请")).single()
-        assertEquals(HanziDrillType.MissingStroke, correction.type)
-        assertEquals(8, correction.stroke)
+        assertEquals(HanziDrillType.MissingPart, correction.type)
+        assertEquals(1, correction.part)
+        val ungrouped = planner.corrections("手", profile.correction.copy(component = null, stroke = 1),
+            emptyList(), setOf("手")).single()
+        assertEquals(HanziDrillType.MissingStroke, ungrouped.type)
+        assertEquals(1, ungrouped.stroke)
         assertEquals(HanziSkill.Structure, correction.type.skill)
         assertNull(correction.card)
 
         val profiles = mapOf("请" to profile)
         val adaptive = planner.writingSession(listOf(card), profiles, listOf(card), now)
         val plain = planner.writingSession(listOf(card), profiles, listOf(card), now, mode = HanziPracticeMode.Plain)
-        assertTrue(adaptive.any { it.type == HanziDrillType.SentenceUse })
+        assertTrue(adaptive.any { it.type == HanziDrillType.MissingPart })
+        assertTrue(adaptive.none { it.type == HanziDrillType.SentenceUse })
+        val known = profile.record(HanziSkill.Memory, null, null, null, now)
+        assertTrue(planner.writingSession(listOf(card), mapOf("请" to known), listOf(card), now)
+            .any { it.type == HanziDrillType.SentenceUse })
         assertEquals(listOf(HanziDrillType.SavedWord, HanziDrillType.Memory), plain.map { it.type })
     }
 
@@ -119,11 +127,13 @@ class HanziStudyTest {
         val profiles = mapOf("雨" to profile, "问" to readOnly, "情" to learnedInCard)
         val planner = HanziDrills(data, cards.flatMap { it.word.studySigns() }.toSet())
         val queue = planner.writingSession(cards.take(2) + cards.last(), profiles, cards, now)
-        assertEquals(cards.first(), queue.first().card)
+        assertEquals(HanziDrillType.Study, queue.first().type)
+        val firstCard = queue.first { it.card != null }
+        assertEquals(cards.first(), firstCard.card)
         assertEquals(listOf(1L, 2L, 4L), queue.mapNotNull { it.card?.id })
-        assertEquals(listOf("请", "问"), queue.first().answer)
-        assertEquals(setOf(1), queue.first().given)
-        assertEquals(listOf(0), queue.first().required)
+        assertEquals(listOf("请", "问"), firstCard.answer)
+        assertEquals(setOf(1), firstCard.given)
+        assertEquals(listOf(0), firstCard.required)
         assertTrue(queue.any { it.card == null && it.subject == "雨" })
         assertTrue(queue.any { it.card == null && it.subject == "情" })
         assertTrue(queue.none { it.card == null && it.subject == "问" })
@@ -131,10 +141,75 @@ class HanziStudyTest {
         assertEquals(setOf("请", "问", "清", "楚", "心", "情", "第", "课", "雨"), savedSignOrder(cards, profiles).toSet())
     }
 
+    @Test fun firstEncounterTeachesBeforeTestingAndWordsLoseSupportGradually() {
+        val planner = HanziDrills(data, emptySet())
+        val word = card(1, "手杖").copy(reading = "shǒuzhàng", translation = "трость", example = "老人拄着手杖慢慢地走。")
+        val known = HanziProfile().record(HanziSkill.Memory, null, null, null, 5L)
+        val steps = planner.writingSession(listOf(word), mapOf("手" to known), listOf(word), 10L)
+        assertEquals(HanziDrillType.Study, steps.first().type)
+        assertEquals("杖", steps.first().subject)
+        val gap = steps.first { it.wordLevel == WordLevel.Sign }
+        assertEquals("手□ · shǒuzhàng · трость", gap.clue)
+        assertEquals(listOf("杖"), gap.answer)
+        assertNull(gap.card)
+        assertEquals(setOf("杖"), steps.first { it.card != null }.prerequisites)
+        val signs = mapOf("手" to known, "杖" to known)
+        fun prompt(count: Int, example: String = word.example): HanziDrill {
+            val reviewed = word.copy(writingSuccessfulReviews = count, example = example)
+            return planner.writingSession(listOf(reviewed), signs, listOf(reviewed), 10L).first { it.card != null }
+        }
+        assertEquals(WordLevel.Reading, prompt(0).wordLevel)
+        assertEquals(WordLevel.Context, prompt(1).wordLevel)
+        assertEquals("老人拄着____慢慢地走。", prompt(1).clue)
+        assertEquals(WordLevel.Meaning, prompt(2).wordLevel)
+        assertEquals(WordLevel.Meaning, prompt(1, "手杖。").wordLevel)
+    }
+
+    @Test fun confusedRightPartGetsItsOwnConstructionAndLocalPractice() {
+        val planner = HanziDrills(data, setOf("拆", "折"))
+        val compare = planner.compare("拆", "折")!!
+        assertEquals(1, compare.part)
+        assertTrue(compare.contrast!!.difference!!.contains("точк"))
+        assertEquals(setOf(7), compare.contrast.marks["拆"])
+        val profile = HanziProfile().record(HanziSkill.Memory, HandwritingIssue.Missing, "扌", null, 10L)
+            .record(HanziSkill.Memory, HandwritingIssue.Confusion, "斥", "折", 20L)
+        assertEquals("斥", profile.weakPart())
+        val task = planner.intensiveSteps("拆", profile).last()
+        val puzzle = requireNotNull(task.construction)
+        assertEquals(listOf(1), puzzle.toFill)
+        assertTrue("斤" in puzzle.choices && "斥" in puzzle.choices)
+        val practice = planner.afterConstruction(task)
+        assertTrue(practice.inPlace)
+        assertEquals(1, practice.part)
+        assertTrue(planner.mnemonic("拆")!!.contains("斥"))
+        val shape = HandwritingCheck(HandwritingIssue.Shape, (0..6).toSet())
+        assertEquals(1, shape.affectedPart(data["拆"]))
+        assertNull(shape.copy(matching = setOf(0, 1, 3)).affectedPart(data["拆"]))
+    }
+
+    @Test fun forgottenSignsReenterLearningAfterIndependentSuccesses() {
+        var profile = HanziProfile(goal = HanziGoal.Write)
+        assertEquals(LearningStage.New, profile.stage)
+        profile = profile.recordHint(HanziSkill.Memory, 1)
+        assertEquals(LearningStage.Learning, profile.stage)
+        profile = profile.record(HanziSkill.Memory, null, null, null, 2)
+        assertEquals(LearningStage.Consolidating, profile.stage)
+        repeat(2) { profile = profile.record(HanziSkill.Memory, null, null, null, profile.skill(HanziSkill.Memory).due) }
+        assertEquals(LearningStage.Mastered, profile.stage)
+        profile = profile.record(HanziSkill.Memory, HandwritingIssue.Recall, null, null, profile.skill(HanziSkill.Memory).due)
+        assertEquals(LearningStage.Learning, profile.stage)
+        val tasks = HanziDrills(data, emptySet()).daily(mapOf("眼" to profile), emptyList(), profile.skill(HanziSkill.Memory).due)
+        assertEquals(HanziDrillType.Study, tasks.first().type)
+        assertTrue(tasks[1].intensive)
+        val recoveredAt = profile.skill(HanziSkill.Memory).due - 500_000L
+        val recovered = profile.record(HanziSkill.Memory, null, null, null, recoveredAt)
+        assertEquals(recoveredAt + 86_400_000L, recovered.skill(HanziSkill.Memory).due)
+    }
+
     @Test fun aWordMistakeBringsTheSpecificComponentThenTheOriginalCardWithoutASecondRating() {
         val planner = HanziDrills(data, setOf("请", "问", "清"))
         val cards = listOf(card(1, "请问"), card(2, "走路"), card(3, "你好"))
-        val due = planner.writingSession(cards, emptyMap(), cards, 5L)
+        val due = planner.writingSession(cards, emptyMap(), cards, 5L).filter { it.card != null }
         val mistake = HanziMistake(HandwritingIssue.Confusion, HanziSkill.Memory, null, "清", 6L)
         val correction = planner.corrections("请", mistake, cards, setOf("请")).single()
         assertEquals(HanziDrillType.Compare, correction.type)
@@ -557,8 +632,10 @@ class HanziStudyTest {
         assertTrue(transfer.none { it.type == HanziDrillType.PartAlone })
         assertTrue(transfer[2].type == HanziDrillType.MissingPart && transfer[2].subject != "请")
         val daily = planner.daily(mapOf("请" to hard), emptyList(), now)
-        assertEquals(HanziDrill(HanziDrillType.Memory, "请"), daily.first())
-        assertTrue(daily.none { it.type == HanziDrillType.Study || it.type == HanziDrillType.Copy })
+        assertEquals(HanziDrill(HanziDrillType.Study, "请"), daily.first())
+        assertEquals(listOf(1), daily[1].construction?.toFill)
+        assertTrue(daily[1].intensive)
+        assertTrue(daily.none { it.type == HanziDrillType.Copy })
     }
 
     @Test fun radicalDrillsUseTheNameTheSignsAndTheCheckedMeaningComponent() {

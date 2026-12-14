@@ -258,6 +258,8 @@ class WritingPadUiTest {
             compose.waitUntil(15_000) { compose.onAllNodesWithText("Начать письмо").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("Без лимита").performClick()
             compose.onNodeWithText("Начать письмо").performClick()
+            compose.onNodeWithText("Разбор знака").assertExists()
+            compose.onNodeWithText("Дальше").performClick()
             compose.waitUntil(15_000) { compose.onAllNodesWithText("Подсказка").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithContentDescription("Поле для самостоятельного письма").performTouchInput {
                 fun point(p: StrokePoint) = Offset(p.x * width, p.y * height)
@@ -316,6 +318,102 @@ class WritingPadUiTest {
                 assertEquals(0, progress.skill(HanziSkill.Memory).attempts)
             }
         } finally { speaker.close() }
+    }
+
+    @Test fun failureAfterLearningANewSignLeavesWordFeedbackOpen() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val script = WritingScript.JAPANESE
+        val store = HanziProgressStore(context, script)
+        store.save("月", HanziProfile().record(HanziSkill.Memory, null, null, null, System.currentTimeMillis()))
+        val model = ZipFile(File("src/main/assets/ja/kanji-strokes.zip")).use { it.mediansFor('一').single() }
+        val card = WordCard(id = 3, language = script.languageTag, word = "一月", reading = "いちがつ",
+            translation = "январь", example = "", exampleTranslation = "")
+        val speaker = Speaker(context)
+        val grades = mutableListOf<Boolean>()
+        try {
+            compose.setContent {
+                HanziStudyScreen(cards = listOf(card), script = script, wordReview =
+                    HanziWordReview(listOf(card), speaker, AutoSpeechMode.OFF) { _, passed -> grades += passed }, onClose = {})
+            }
+            fun waitFor(label: String) {
+                compose.waitUntil(15_000) { compose.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty() }
+            }
+            waitFor("Начать письмо")
+            compose.onNodeWithText("Начать письмо").performClick()
+            compose.onNodeWithText("Разбор знака").assertExists()
+            compose.onNodeWithText("Дальше").performClick()
+            waitFor("Не вспомнил")
+            compose.onNodeWithText(WordLevel.Sign.label).assertExists()
+            compose.onNodeWithContentDescription("Поле для самостоятельного письма").performTouchInput {
+                fun point(p: StrokePoint) = Offset(p.x * width, p.y * height)
+                down(point(model.first()))
+                for (p in model.drop(1)) moveTo(point(p))
+                up()
+            }
+            compose.onNodeWithText("Проверить").performClick()
+            waitFor("Следующее задание")
+            assertTrue(grades.isEmpty())
+            compose.onNodeWithText("Следующее задание").performClick()
+            waitFor("Не вспомнил")
+            compose.onNodeWithText(WordLevel.Reading.label).assertExists()
+            repeat(2) { compose.onNodeWithText("Не вспомнил").performClick() }
+            waitFor("Исправить сейчас")
+            compose.onNodeWithText(WordLevel.Reading.label).assertExists()
+            assertEquals(listOf(false), grades)
+        } finally { speaker.close() }
+    }
+
+    @Test fun skippingOneSignAndForgettingAnotherOnlyRecordsTheForgottenSign() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val script = WritingScript.JAPANESE
+        val speaker = Speaker(context)
+        val card = WordCard(id = 2, language = script.languageTag, word = "学校", reading = "がっこう",
+            translation = "школа", example = "", exampleTranslation = "", writingSuccessfulReviews = 1)
+        val grades = mutableListOf<Boolean>()
+        try {
+            compose.setContent {
+                HanziStudyScreen(cards = listOf(card), script = script, wordReview =
+                    HanziWordReview(listOf(card), speaker, AutoSpeechMode.OFF) { _, passed -> grades += passed }, onClose = {})
+            }
+            compose.waitUntil(15_000) { compose.onAllNodesWithText("Начать письмо").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("Начать письмо").performClick()
+            compose.waitUntil(15_000) { compose.onAllNodesWithText("Пропустить знак").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("Пропустить знак").performClick()
+            compose.onNodeWithText("Не вспомнил").performClick()
+            compose.waitUntil(15_000) { compose.onAllNodesWithText("Исправить сейчас").fetchSemanticsNodes().isNotEmpty() }
+            val profiles = HanziProgressStore(context, script).all()
+            assertNull(profiles["学"])
+            assertEquals(HandwritingIssue.Recall, profiles.getValue("校").correction?.issue)
+            assertTrue(grades.isEmpty())
+            compose.onNodeWithText("Следующее задание").performClick()
+            compose.onNodeWithText("Разбор знака").assertExists()
+        } finally { speaker.close() }
+    }
+
+    @Test fun immediateCorrectionKeepsTheFirstAttemptAndDoesNotDoubleGrade() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val script = WritingScript.JAPANESE
+        val model = ZipFile(File("src/main/assets/ja/kanji-strokes.zip")).use { it.mediansFor('一').single() }
+        compose.setContent { HanziStudyScreen(initialSign = "一", script = script, onClose = {}) }
+        compose.waitUntil(15_000) { compose.onAllNodesWithText("По памяти").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("По памяти").performScrollTo().performClick()
+        compose.waitUntil(15_000) { compose.onAllNodesWithText("Не вспомнил").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Не вспомнил").performClick()
+        compose.waitUntil(15_000) { compose.onAllNodesWithText("Исправить сейчас").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Исправить сейчас").performClick()
+        compose.onNodeWithContentDescription("Поле для самостоятельного письма").performTouchInput {
+            fun point(p: StrokePoint) = Offset(p.x * width, p.y * height)
+            down(point(model.first()))
+            for (p in model.drop(1)) moveTo(point(p))
+            up()
+        }
+        compose.onNodeWithText("Проверить").performClick()
+        compose.waitUntil(15_000) {
+            compose.onAllNodesWithText("Исправлено · тренировочная попытка").fetchSemanticsNodes().isNotEmpty()
+        }
+        val memory = HanziProgressStore(context, script).all().getValue("一").skill(HanziSkill.Memory)
+        assertEquals(1, memory.attempts)
+        assertEquals(0, memory.successes)
     }
 
     @Test fun aPastConfusionShowsTheActualPairThenHidesBothModelsForPractice() {

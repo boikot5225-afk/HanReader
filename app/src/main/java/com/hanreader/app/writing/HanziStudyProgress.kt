@@ -7,6 +7,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
+internal enum class LearningStage(val label: String) {
+    New("Новый"), Learning("Изучаемый"), Consolidating("Закрепляемый"), Mastered("Освоенный")
+}
+
 internal enum class HanziGoal { Recognize, Write }
 internal enum class HanziSkill(val title: String) {
     Structure("Структура"), Memory("Самостоятельное письмо"), Dictation("Диктант"),
@@ -63,6 +67,18 @@ internal data class HanziProfile(
     val hintsUsed: Int = 0,
     val practice: HanziPracticeHistory = HanziPracticeHistory(),
 ) {
+    val stage: LearningStage get() {
+        val memory = skill(HanziSkill.Memory)
+        return when {
+            memory.attempts == 0 && practice.lastExposure == 0L && hintsUsed == 0 &&
+                skill(HanziSkill.Structure).attempts == 0 -> LearningStage.New
+            memory.successes == 0 || correction?.issue == HandwritingIssue.Recall ||
+                recent.lastOrNull() == false && difficult -> LearningStage.Learning
+            memory.successes >= 3 && recent.lastOrNull() != false -> LearningStage.Mastered
+            else -> LearningStage.Consolidating
+        }
+    }
+
     fun skill(skill: HanziSkill) = skills[skill] ?: HanziSkillProgress()
 
     /**
@@ -74,7 +90,7 @@ internal data class HanziProfile(
     private fun streak() = recent.size >= 3 && recent.takeLast(3).all { it }
 
     /** The component forgotten most often in the recent mistakes of this sign. */
-    fun weakPart(): String? = mistakes.asSequence().filter { !it.soft && it.component != null }.take(8)
+    fun weakPart(): String? = correction?.component ?: mistakes.asSequence().filter { !it.soft && it.component != null }.take(8)
         .groupingBy { it.component!! }.eachCount().maxByOrNull { it.value }?.key
     /**
      * A remark keeps the success and goes to the history only. It becomes the next correction
@@ -91,7 +107,12 @@ internal data class HanziProfile(
         val history = if (graded) (recent + (mistake == null)).takeLast(8) else recent
         // Confident before this check: its due date has usually come, so the level counts, not the status.
         val lapse = graded && mistake != null && previous.successes >= 2
-        val updated = copy(skills = skills + (skill to previous.rate(mistake == null, now)),
+        val rated = previous.rate(mistake == null, now)
+        // A recovered lapse needs an overnight check even if the old interval was several weeks.
+        val next = if (skill == HanziSkill.Memory && mistake == null &&
+            correction?.skill == skill && correction.issue == HandwritingIssue.Recall)
+            rated.copy(due = now + 86_400_000L) else rated
+        val updated = copy(skills = skills + (skill to next),
             mistakes = if (logged != null) (listOf(logged) + mistakes).take(24) else mistakes,
             correction = mistake ?: habit ?: correction?.takeUnless { it.skill == skill },
             recent = history, lapses = lapses + if (lapse) 1 else 0)
