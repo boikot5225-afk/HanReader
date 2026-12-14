@@ -54,6 +54,7 @@ fun TodayScreen(
     onShowHard: () -> Unit,
     onImport: () -> Unit,
     onHanziStudy: (() -> Unit)? = null,
+    onWordPractice: (() -> Unit)? = null,
 ) {
     val recognition = remember(cards, now, settings.dailyNewWords) {
         ReviewQueue.build(cards, ReviewMode.RECOGNITION, now, dailyLimit = settings.dailyNewWords)
@@ -87,6 +88,9 @@ fun TodayScreen(
         Column(Modifier.padding(horizontal = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Overline(date)
             Text("Сегодня", style = MaterialTheme.typography.headlineLarge)
+        }
+        if (onWordPractice != null && cards.isNotEmpty()) {
+            OutlinedButton(onClick = onWordPractice, modifier = Modifier.fillMaxWidth()) { Text("Навыки слов") }
         }
         if (onHanziStudy != null && cards.isEmpty()) {
             OutlinedButton(onClick = onHanziStudy, modifier = Modifier.fillMaxWidth()) { Text("Письмо") }

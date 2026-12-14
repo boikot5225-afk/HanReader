@@ -89,18 +89,21 @@ fun LexiconScreen(vm: LexiconViewModel = viewModel(), reader: ReaderViewModel = 
     // An open book takes the whole screen, like a review session.
     var reading by rememberSaveable { mutableStateOf<Long?>(null) }
     var readingChapter by rememberSaveable { mutableStateOf<Int?>(null) }
+    var readingPassage by rememberSaveable { mutableStateOf<String?>(null) }
     var bookStats by rememberSaveable { mutableStateOf<Long?>(null) }
     var readingStats by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(reading) {
         reading?.let { id ->
             val chapter = readingChapter
-            if (reader.open.value?.entity?.id != id || chapter != null) reader.openBook(id, chapter)
+            if (reader.open.value?.entity?.id != id || chapter != null) reader.openBook(id, chapter, readingPassage)
             readingChapter = null
+            readingPassage = null
         }
     }
     // A running review session hides the navigation and takes the whole screen.
     var session by rememberSaveable { mutableStateOf<ReviewMode?>(null) }
     var hanziStudy by rememberSaveable { mutableStateOf(false) }
+    var wordPractice by rememberSaveable { mutableStateOf(false) }
     // A book sent from another app: import it, then open it.
     val incoming by IncomingBooks.pending.collectAsState()
     val ctx = LocalContext.current
@@ -173,6 +176,10 @@ fun LexiconScreen(vm: LexiconViewModel = viewModel(), reader: ReaderViewModel = 
     val context = LocalContext.current
     val speaker = remember(context) { Speaker(context) }
     DisposableEffect(speaker) { onDispose { speaker.close() } }
+    if (wordPractice) WordPracticeSession(visibleCards, visibleExamples, speaker, onClose = {
+        speaker.stop()
+        wordPractice = false
+    }, onGrade = vm::ratePractice)
     LaunchedEffect(settings.speechRate) {
         speaker.rate = settings.speechRate
     }
@@ -219,7 +226,16 @@ fun LexiconScreen(vm: LexiconViewModel = viewModel(), reader: ReaderViewModel = 
                     vm.rate(card, remembered, ReviewMode.WRITING)
                     now = System.currentTimeMillis()
                 } else null
-                com.hanreader.app.writing.HanziStudyScreen(cards = studyCards, wordReview = review, script = writingScript, onClose = {
+                val library by reader.library.collectAsState()
+                com.hanreader.app.writing.HanziStudyScreen(cards = studyCards, wordReview = review, script = writingScript,
+                    examples = visibleExamples, bookIds = library.map { it.id }.toSet(), onOpenPassage = { source, sentence ->
+                        hanziStudy = false
+                        session = null
+                        tab = Tab.READ
+                        readingChapter = source.chapterIndex
+                        readingPassage = sentence
+                        reading = source.bookId
+                    }, onClose = {
                     hanziStudy = false
                     session = null
                     now = System.currentTimeMillis()
@@ -272,6 +288,7 @@ fun LexiconScreen(vm: LexiconViewModel = viewModel(), reader: ReaderViewModel = 
                             onHanziStudy = if (writingScript != null) {
                                 { session = ReviewMode.WRITING }
                             } else null,
+                            onWordPractice = { wordPractice = true },
                         )
                         Tab.WORDS -> DictionaryScreen(
                             cards = visibleCards,

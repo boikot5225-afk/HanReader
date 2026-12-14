@@ -46,7 +46,9 @@ data class WordCard(
     @ColumnInfo(defaultValue = "0")
     val writingLapses: Int = 0,
     @ColumnInfo(defaultValue = "0")
-    val introducedAt: Long = 0
+    val introducedAt: Long = 0,
+    @ColumnInfo(defaultValue = "''")
+    val practiceResults: String = "",
 )
 
 @Entity(
@@ -750,6 +752,10 @@ interface CardDao {
     @Query("SELECT * FROM word_sources ORDER BY id")
     suspend fun allSources(): List<WordSource>
 
+    @Query("SELECT word_sources.* FROM word_sources JOIN cards ON cards.id = word_sources.cardId " +
+        "WHERE cards.language = :language ORDER BY word_sources.id DESC")
+    suspend fun sourcesByLanguage(language: String): List<WordSource>
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertSourcesStrict(rows: List<WordSource>)
 
@@ -763,6 +769,9 @@ interface CardDao {
 
     @Update
     suspend fun update(card: WordCard)
+
+    @Query("UPDATE cards SET practiceResults = :results WHERE id = :id")
+    suspend fun updatePractice(id: Long, results: String)
 
     @Query("DELETE FROM cards WHERE id = :id")
     suspend fun delete(id: Long)
@@ -779,7 +788,7 @@ interface CardDao {
         WordCard::class, CardExample::class, BookEntity::class, WordSource::class, KnownWord::class, BookWord::class,
         Bookmark::class, UserName::class, Highlight::class, DailyActivity::class, BookProgress::class, UserMeaning::class, UserSplit::class, com.hanreader.app.ai.AiCheck::class, com.hanreader.app.ai.AiArticle::class
     ],
-    version = 21,
+    version = 22,
     exportSchema = true
 )
 abstract class LexiconDatabase : RoomDatabase() {
@@ -1034,7 +1043,12 @@ abstract class LexiconDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE ai_checks ADD COLUMN pinyin TEXT")
             }
         }
-        val MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21)
+        val MIGRATION_21_22 = object : Migration(21, 22) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE cards ADD COLUMN practiceResults TEXT NOT NULL DEFAULT ''")
+            }
+        }
+        val MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22)
 
         fun get(context: Context): LexiconDatabase =
             instance ?: synchronized(this) {

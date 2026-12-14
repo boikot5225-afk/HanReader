@@ -99,6 +99,19 @@ class BackupFormatTest {
         assertEquals(0.8f, restored.settings[0].speechRate, 0.001f)
     }
 
+    @Test fun wordSkillResultsSurviveBackupAndWritingFailuresAreIndependent() {
+        val listening = WordPractice.grade("", WordPracticeSkill.Listening, true)
+        val practicing = card.copy(practiceResults = WordPractice.grade(listening, WordPracticeSkill.Use, false))
+        val missed = ReviewSchedule.rate(practicing, false, 100_000L, ReviewMode.WRITING)
+        val restored = BackupFormat.decode(BackupFormat.encode(Backup(42L, listOf(missed), examples, settings))).cards.single()
+        assertEquals(card.successfulReviews, restored.successfulReviews)
+        assertEquals(card.writingLapses + 1, restored.writingLapses)
+        assertEquals(mapOf(WordPracticeSkill.Listening to WordPracticeResult(1, 1), WordPracticeSkill.Use to WordPracticeResult(1, 0)),
+            WordPractice.read(restored.practiceResults))
+        assertTrue(WordPractice.hasContext(card, "终于下雨了。"))
+        assertTrue(!WordPractice.hasContext(card, "终于。"))
+    }
+
     @Test fun rejectsForeignFiles() {
         val notJson = assertThrows(BackupFormatException::class.java) { BackupFormat.decode("hello") }
         assertTrue(notJson.message!!.contains("не файл"))

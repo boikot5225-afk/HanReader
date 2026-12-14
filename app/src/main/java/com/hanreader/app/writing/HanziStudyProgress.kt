@@ -46,7 +46,7 @@ internal fun recognitionStatus(sign: String, cards: List<WordCard>, markedKnown:
 
 /** [soft]: a remark about a sign that was still accepted (proportions, stroke order). */
 internal data class HanziMistake(val issue: HandwritingIssue, val skill: HanziSkill, val component: String?,
-    val confusedWith: String?, val at: Long, val soft: Boolean = false)
+    val confusedWith: String?, val at: Long, val soft: Boolean = false, val stroke: Int? = null)
 
 internal data class HanziProfile(
     val goal: HanziGoal? = null,
@@ -60,6 +60,8 @@ internal data class HanziProfile(
     val recent: List<Boolean> = emptyList(),
     /** Times the sign was forgotten after it was confident; three successes in a row reset it. */
     val lapses: Int = 0,
+    val hintsUsed: Int = 0,
+    val practice: HanziPracticeHistory = HanziPracticeHistory(),
 ) {
     fun skill(skill: HanziSkill) = skills[skill] ?: HanziSkillProgress()
 
@@ -79,8 +81,8 @@ internal data class HanziProfile(
      * when the same remark was already among the recent ones: a habit, not a single slip.
      */
     fun record(skill: HanziSkill, issue: HandwritingIssue?, component: String?, confusedWith: String?, now: Long,
-        remark: HandwritingIssue? = null): HanziProfile {
-        val mistake = issue?.let { HanziMistake(it, skill, component, confusedWith, now) }
+        remark: HandwritingIssue? = null, stroke: Int? = null): HanziProfile {
+        val mistake = issue?.let { HanziMistake(it, skill, component, confusedWith, now, stroke = stroke) }
         val note = if (mistake == null) remark?.let { HanziMistake(it, skill, component, null, now, soft = true) } else null
         val habit = note?.takeIf { mistakes.take(5).any { it.issue == note.issue && it.skill == skill } }
         val logged = mistake ?: note
@@ -97,6 +99,16 @@ internal data class HanziProfile(
     }
 
     fun toggleGoal(target: HanziGoal) = copy(goal = if (goal == target) null else target)
+
+    fun reviewSoon(skill: HanziSkill, now: Long): HanziProfile {
+        val progress = skill(skill)
+        val retryAt = now + 600_000
+        val due = progress.due.takeIf { it > 0 }?.let { minOf(it, retryAt) } ?: retryAt
+        return copy(skills = skills + (skill to progress.copy(due = due)))
+    }
+
+    fun recordHint(skill: HanziSkill, now: Long): HanziProfile =
+        reviewSoon(skill, now).copy(hintsUsed = (hintsUsed.toLong() + 1).coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
 }
 
 /**
@@ -142,7 +154,8 @@ internal class HanziProgressStore(context: Context, script: WritingScript = Writ
             .put("mistakes", JSONArray(profile.mistakes.map(::encodeMistake)))
             .put("correction", profile.correction?.let(::encodeMistake))
             .put("hard", profile.hard).put("recent", profile.recent.joinToString("") { if (it) "1" else "0" })
-            .put("lapses", profile.lapses)
+            .put("lapses", profile.lapses).put("hintsUsed", profile.hintsUsed)
+            .put("practice", profile.practice.takeUnless { it == HanziPracticeHistory() }?.encode())
         storage.edit().putString(sign, json.toString()).apply()
     }
 
@@ -211,12 +224,14 @@ internal class HanziProgressStore(context: Context, script: WritingScript = Writ
 
     private fun encodeMistake(item: HanziMistake) = JSONObject().put("issue", item.issue.name).put("skill", item.skill.name)
         .put("part", item.component).put("similar", item.confusedWith).put("at", item.at).put("soft", item.soft)
+        .put("stroke", item.stroke)
 
     private fun decodeMistake(json: JSONObject): HanziMistake? {
         val issue = HandwritingIssue.entries.firstOrNull { it.name == json.optString("issue") } ?: return null
         val skill = HanziSkill.entries.firstOrNull { it.name == json.optString("skill") } ?: return null
         return HanziMistake(issue, skill, json.optString("part").ifBlank { null },
-            json.optString("similar").ifBlank { null }, json.optLong("at"), json.optBoolean("soft"))
+            json.optString("similar").ifBlank { null }, json.optLong("at"), json.optBoolean("soft"),
+            json.optInt("stroke", -1).takeIf { it >= 0 })
     }
 
     private fun decode(value: String): HanziProfile? = runCatching {
@@ -229,7 +244,8 @@ internal class HanziProgressStore(context: Context, script: WritingScript = Writ
         HanziProfile(HanziGoal.entries.firstOrNull { it.name == json.optString("goal") }, json.optBoolean("known"), skills,
             (0 until history.length()).mapNotNull { history.optJSONObject(it)?.let(::decodeMistake) },
             json.optJSONObject("correction")?.let(::decodeMistake), json.optBoolean("hard"),
-            json.optString("recent").takeLast(8).map { it == '1' }, json.optInt("lapses"))
+            json.optString("recent").takeLast(8).map { it == '1' }, json.optInt("lapses"),
+            json.optInt("hintsUsed").coerceAtLeast(0), HanziPracticeHistory.decode(json.optJSONObject("practice")))
     }.getOrNull()
 
     private fun decodePart(value: String): HanziPartProgress? = runCatching {

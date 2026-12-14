@@ -94,6 +94,7 @@ object BackupFormat {
                     put("writingSuccessfulReviews", c.writingSuccessfulReviews)
                     put("writingIntervalDays", c.writingIntervalDays)
                     put("writingLapses", c.writingLapses)
+                    if (c.practiceResults.isNotBlank()) put("practiceResults", c.practiceResults)
                 })
             }
         })
@@ -264,7 +265,8 @@ object BackupFormat {
                     writingNextReviewAt = c.optLong("writingNextReviewAt", 0L),
                     writingSuccessfulReviews = c.optInt("writingSuccessfulReviews", 0),
                     writingIntervalDays = c.optInt("writingIntervalDays", 0),
-                    writingLapses = c.optInt("writingLapses", 0)
+                    writingLapses = c.optInt("writingLapses", 0),
+                    practiceResults = c.optString("practiceResults", ""),
                 )
             }
             val examplesJson = root.optJSONArray("examples") ?: JSONArray()
