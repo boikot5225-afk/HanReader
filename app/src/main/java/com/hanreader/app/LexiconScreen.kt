@@ -244,6 +244,9 @@ fun LexiconScreen(vm: LexiconViewModel = viewModel(), reader: ReaderViewModel = 
                 } else null
                 val library by reader.library.collectAsState()
                 com.hanreader.app.writing.HanziStudyScreen(cards = studyCards, wordReview = review, script = writingScript,
+                    onLexicalMiss = { card ->
+                        vm.gradeSkill(SkillTask(card, WordPracticeSkill.Reverse), RecallGrade.AGAIN, 0)
+                    },
                     examples = visibleExamples, bookIds = library.map { it.id }.toSet(), onOpenPassage = { source, sentence ->
                         hanziStudy = false
                         session = null

@@ -195,6 +195,10 @@ internal class HanziComponents private constructor(private val entries: Map<Stri
             val row = line.split('\t', limit = 5)
             if (row.size < 4) return@mapNotNull null
             val (sign, ids, radical, map) = row
+            // Positional forms are single teaching units. IDS overlaps such as 扌 = ⿻二亅
+            // describe geometry but do not preserve stroke identity (提 is not 横).
+            if (sign in teachingUnits) return@mapNotNull HanziStructureEntry(
+                sign, null, radical, List(map.count { it == ',' } + 1) { null })
             val roles = row.getOrNull(4)?.split('|')?.takeIf { it.size == 2 && it.all(String::isNotBlank) }
                 ?.let { HanziComponentRoles(it[0], it[1]) }
             val tree = parseIds(ids)
@@ -242,6 +246,8 @@ internal class HanziComponents private constructor(private val entries: Map<Stri
             }
             else HanziStructureEntry(sign, tree, radical, strokes, roles = roles, regions = regions)
         }.associateBy { it.sign })
+
+        private val teachingUnits = setOf("扌", "忄", "氵", "辶", "讠", "亻", "犭", "饣", "礻", "衤", "纟", "钅", "阝", "刂", "冫", "灬", "艹")
 
         private fun parseIds(ids: String): HanziPart? {
             val symbols = ids.codePoints().toArray()

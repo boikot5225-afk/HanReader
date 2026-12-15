@@ -140,13 +140,44 @@ internal data class HanziProfile(
  * A sign written correctly later leaves [misses]; a weak component gets its own exercises.
  */
 internal data class HanziPartProgress(val progress: HanziSkillProgress = HanziSkillProgress(), val misses: List<String> = emptyList(),
-    val accuracy: RecallCount = RecallCount()) {
-    fun record(passed: Boolean, sign: String?, now: Long) = HanziPartProgress(progress.rate(passed, now),
-        if (passed) misses - sign.orEmpty() else (listOfNotNull(sign) + misses).distinct().take(8), accuracy.add(passed))
+    val accuracy: RecallCount = RecallCount(),
+    val lastIndependent: Long = 0,
+    val delayed: Map<Int, RecallCount> = emptyMap(),
+    val transferSites: List<String> = emptyList()) {
+    // Only the first test after a successful recall is eligible. Repeated attempts cannot inflate it.
+    fun record(passed: Boolean, sign: String?, now: Long, assisted: Boolean = false): HanziPartProgress {
+        val gap = now - lastIndependent
+        val day = when {
+            lastIndependent <= 0 -> null
+            gap in 20 * 3600000L..36 * 3600000L -> 1
+            gap in 6 * 86400000L..8 * 86400000L -> 7
+            gap in 27 * 86400000L..33 * 86400000L -> 30
+            else -> null
+        }
+        val success = passed && !assisted
+        val stats = if (day == null) delayed else delayed +
+            (day to delayed.getOrDefault(day, RecallCount()).add(success))
+        if (assisted && passed) return copy(lastIndependent = 0, delayed = stats)
+        val unresolved = if (success) misses - sign.orEmpty() else (listOfNotNull(sign) + misses).distinct().take(8)
+        // Retain the source signs until the first delayed check, even after both are repaired.
+        val sites = when {
+            unresolved.size >= 2 -> unresolved.take(2)
+            success && transferSites.isNotEmpty() && misses.isEmpty() && now >= progress.due -> emptyList()
+            else -> transferSites
+        }
+        val next = progress.rate(success, now)
+        val due = when {
+            unresolved.isNotEmpty() -> minOf(next.due, now + 600000L)
+            sites.isNotEmpty() && misses.isNotEmpty() -> now + 86400000L
+            else -> next.due
+        }
+        return HanziPartProgress(next.copy(due = due), unresolved, accuracy.add(success),
+            if (success) now else 0, stats, sites)
+    }
 
     fun written(sign: String) = if (sign in misses) copy(misses = misses - sign) else this
 
-    fun weak(now: Long) = misses.isNotEmpty() && progress.status(now) != HanziStatus.Confident
+    fun weak(now: Long) = misses.size >= 2 || misses.isNotEmpty() && progress.status(now) != HanziStatus.Confident
 }
 
 /** Character progress and the last handwriting of each sign, as stored: one JSON text per sign. */
@@ -164,6 +195,11 @@ internal class HanziProgressStore(context: Context, script: WritingScript = Writ
     fun savePart(part: String, value: HanziPartProgress) {
         val json = JSONObject().put("skill", JSONArray().put(value.progress.successes).put(value.progress.attempts).put(value.progress.due))
             .put("misses", JSONArray(value.misses)).put("accuracy", value.accuracy.encodeCount())
+            .put("transferSites", JSONArray(value.transferSites))
+            .put("lastIndependent", value.lastIndependent)
+            .put("delayed", JSONObject().apply {
+                value.delayed.forEach { (day, count) -> put(day.toString(), count.encodeCount()) }
+            })
         partStorage.edit().putString(part, json.toString()).apply()
     }
 
@@ -283,7 +319,10 @@ internal class HanziProgressStore(context: Context, script: WritingScript = Writ
         val data = json.getJSONArray("skill")
         val misses = json.optJSONArray("misses") ?: JSONArray()
         HanziPartProgress(HanziSkillProgress(data.optInt(0), data.optInt(1), data.optLong(2)),
-            (0 until misses.length()).mapNotNull { misses.optString(it).ifBlank { null } }, json.optJSONArray("accuracy").readCount())
+            (0 until misses.length()).mapNotNull { misses.optString(it).ifBlank { null } }, json.optJSONArray("accuracy").readCount(),
+            json.optLong("lastIndependent"), listOf(1, 7, 30).mapNotNull { day ->
+                json.optJSONObject("delayed")?.optJSONArray(day.toString())?.let { day to it.readCount() }
+            }.toMap(), (0..1).mapNotNull { json.optJSONArray("transferSites")?.optString(it)?.takeIf(String::isNotBlank) })
     }.getOrNull()
 
     private companion object {

@@ -241,7 +241,7 @@ class WritingPadUiTest {
         assertEquals(profile, HanziProgressStore(context).all()["请"])
         assertEquals(actual, HanziProgressStore(context).ink("请"))
         assertNull(store.all()["清"])
-        val part = HanziPartProgress().record(false, "请", 1300L)
+        val part = HanziPartProgress().record(true, "清", 1L).record(false, "请", 86400001L).record(false, "情", 86400002L)
         store.savePart("青", part)
         val backup = store.export()
         store.restore(backup)
@@ -349,7 +349,7 @@ class WritingPadUiTest {
             compose.onNodeWithText("Начать письмо").performClick()
             compose.onNodeWithText("Разбор знака").assertExists()
             compose.onNodeWithText("Дальше").performClick()
-            waitFor("Не вспомнил")
+            waitFor("Забыл написание")
             compose.onNodeWithText(WordLevel.Sign.label).assertExists()
             compose.onNodeWithContentDescription("Поле для самостоятельного письма").performTouchInput {
                 fun point(p: StrokePoint) = Offset(p.x * width, p.y * height)
@@ -361,12 +361,40 @@ class WritingPadUiTest {
             waitFor("Следующее задание")
             assertTrue(grades.isEmpty())
             compose.onNodeWithText("Следующее задание").performClick()
-            waitFor("Не вспомнил")
+            waitFor("Забыл написание")
             compose.onNodeWithText(WordLevel.Reading.label).assertExists()
-            repeat(2) { compose.onNodeWithText("Не вспомнил").performClick() }
+            repeat(2) { compose.onNodeWithText("Забыл написание").performClick() }
             waitFor("Исправить сейчас")
             compose.onNodeWithText(WordLevel.Reading.label).assertExists()
             assertEquals(listOf(false), grades)
+        } finally { speaker.close() }
+    }
+
+    @Test fun lexicalMissRevealsTheWordWithoutChangingWriting() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val script = WritingScript.JAPANESE
+        val speaker = Speaker(context)
+        val card = WordCard(id = 2, language = script.languageTag, word = "学校", reading = "がっこう",
+            translation = "школа", example = "", exampleTranslation = "", writingSuccessfulReviews = 1)
+        val misses = mutableListOf<WordCard>()
+        val store = HanziProgressStore(context, script)
+        val before = store.all()
+        try {
+            compose.setContent {
+                HanziStudyScreen(cards = listOf(card), script = script, wordReview =
+                    HanziWordReview(listOf(card), speaker, AutoSpeechMode.OFF) { _, _ -> error("Unexpected writing grade") },
+                    onLexicalMiss = { misses += it }, onClose = {})
+            }
+            compose.waitUntil(15_000) { compose.onAllNodesWithText("Начать письмо").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("Начать письмо").performClick()
+            compose.waitUntil(15_000) { compose.onAllNodesWithText("Не вспомнил слово").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("Забыл написание").assertExists()
+            compose.onNodeWithText("Не вспомнил слово").performClick()
+            compose.onNodeWithText(card.word).assertExists()
+            compose.onNodeWithText("Следующее задание").performClick()
+            compose.waitForIdle()
+            assertEquals(listOf(card), misses)
+            assertEquals(before, store.all())
         } finally { speaker.close() }
     }
 
@@ -386,7 +414,7 @@ class WritingPadUiTest {
             compose.onNodeWithText("Начать письмо").performClick()
             compose.waitUntil(15_000) { compose.onAllNodesWithText("Пропустить знак").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("Пропустить знак").performClick()
-            compose.onNodeWithText("Не вспомнил").performClick()
+            compose.onNodeWithText("Забыл написание").performClick()
             compose.waitUntil(15_000) { compose.onAllNodesWithText("Исправить сейчас").fetchSemanticsNodes().isNotEmpty() }
             val profiles = HanziProgressStore(context, script).all()
             assertNull(profiles["学"])
@@ -414,14 +442,14 @@ class WritingPadUiTest {
             }
             waitFor("Начать письмо")
             compose.onNodeWithText("Начать письмо").performClick()
-            waitFor("Не вспомнил")
+            waitFor("Забыл написание")
             repeat(2) {
-                compose.onNodeWithText("Не вспомнил").performClick()
+                compose.onNodeWithText("Забыл написание").performClick()
                 waitFor("Исправить сейчас")
                 compose.waitForIdle()
                 compose.onNodeWithText("Исправить сейчас").performClick()
             }
-            compose.onNodeWithText("Не вспомнил").performClick()
+            compose.onNodeWithText("Забыл написание").performClick()
             waitFor("Вернёмся к разбору знака.")
             compose.onNodeWithText("Исправить сейчас").assertDoesNotExist()
             compose.onNodeWithText("Следующее задание").performClick()

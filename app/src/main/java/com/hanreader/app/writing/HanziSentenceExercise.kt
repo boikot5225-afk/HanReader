@@ -25,7 +25,7 @@ internal class HanziSentenceExamples(
         rows.distinctBy { ReadingExamples.textKey(it.sentence) }.associateBy { ReadingExamples.textKey(it.sentence) }
     }
 
-    fun exercise(sign: String, card: WordCard): HanziSentenceExercise? {
+    fun exercise(sign: String, card: WordCard, shortOnly: Boolean = false): HanziSentenceExercise? {
         val script = WritingScript.forLanguage(card.language) ?: return null
         val word = card.word.trim()
         if (sign.studySigns().singleOrNull() != sign || sign !in word) return null
@@ -37,6 +37,7 @@ internal class HanziSentenceExamples(
         val exercises = examples.asSequence().mapNotNull { example ->
             val source = sources[ReadingExamples.textKey(example.example)]
             SENTENCES.findAll(example.example).map { it.value.trim() }.firstNotNullOfOrNull { sentence ->
+                if (shortOnly && sentence.length > SHORT_LIMIT) return@firstNotNullOfOrNull null
                 val gap = findGap(sentence, word, sign, script) ?: return@firstNotNullOfOrNull null
                 val meaning = example.exampleTranslation.trim().takeIf {
                     sentence == example.example.trim() && it.isNotBlank() && sign !in it
@@ -44,7 +45,7 @@ internal class HanziSentenceExamples(
                 HanziSentenceExercise(sentence, gap, meaning, source)
             }
         }.toList()
-        val candidates = exercises.filter { it.source != null }.ifEmpty { exercises }
+        val candidates = exercises.filter { shortOnly || it.source != null }.ifEmpty { exercises }
             .distinctBy { ReadingExamples.textKey(it.sentence) }
         if (candidates.isEmpty()) return null
         return candidates[Math.floorMod(card.writingSuccessfulReviews, candidates.size)]
@@ -63,7 +64,8 @@ internal class HanziSentenceExamples(
         return at until end
     }
 
-    private companion object {
+    companion object {
+        const val SHORT_LIMIT = 18
         const val MAX_SENTENCE_LENGTH = 140
         val SENTENCES = Regex("""[^\r\n。！？!?]+(?:[。！？!?]+[」』”’"]*)?""")
     }

@@ -60,6 +60,7 @@ internal data class HanziDrill(
     val prerequisites: Set<String> = emptySet(),
     val parentSign: String? = null,
     val region: StrokeRegion? = null,
+    val vocabulary: WordCard? = null,
 ) {
     val recheck: Boolean get() = retry != null
     val required: List<Int> get() = answer.indices.filterNot { it in given }
@@ -122,7 +123,7 @@ internal class HanziDrills(
             card.word.studySigns().firstNotNullOfOrNull { sign ->
                 if (profiles[sign]?.goal == HanziGoal.Recognize ||
                     profiles[sign]?.stage !in setOf(LearningStage.Consolidating, LearningStage.Mastered)) null
-                else sentenceUse(sign, card, sentences)
+                else sentenceUse(sign, card, sentences, profiles[sign])
             }
         }.distinctBy { it.subject }.take(if (long) 1 else 2).toList()
         val covered = contextual.map { it.subject }.toSet()
@@ -184,14 +185,18 @@ internal class HanziDrills(
             if (required.size > 1) {
                 val clue = listOf(card.word.replace(sign, "□"), card.reading, card.translation)
                     .filter(String::isNotBlank).joinToString(" · ")
-                add(HanziDrill(HanziDrillType.WordUse, sign, clue = clue, audio = card.word, wordLevel = WordLevel.Sign))
+                add(HanziDrill(HanziDrillType.WordUse, sign, clue = clue, audio = card.word, wordLevel = WordLevel.Sign, vocabulary = card))
             }
         }
-        val context = WritingExercise.cloze(card.example, card.word, card.language)
+        val fragile = required.any { profiles[it]?.stage in setOf(LearningStage.New, LearningStage.Learning) ||
+            profiles[it]?.correction != null }
+        val context = card.example.takeIf { it.length <= HanziSentenceExamples.SHORT_LIMIT && !fragile }
+            ?.let { WritingExercise.cloze(it, card.word, card.language) }
             ?.takeIf { script.signsOf(it).isNotEmpty() }
         val level = when {
             card.writingSuccessfulReviews == 0 && required.size == 1 -> WordLevel.Sign
-            card.writingSuccessfulReviews == 0 -> WordLevel.Reading
+            fragile || card.writingSuccessfulReviews == 0 -> WordLevel.Reading
+            card.writingSuccessfulReviews == 1 && card.example.length > HanziSentenceExamples.SHORT_LIMIT -> WordLevel.Reading
             card.writingSuccessfulReviews == 1 && context != null -> WordLevel.Context
             else -> WordLevel.Meaning
         }
@@ -407,6 +412,11 @@ internal class HanziDrills(
         ) target.parts.indices.singleOrNull { target.parts[it].ids != other.parts[it].ids }
             ?.takeIf { target.strokesFor(it).isNotEmpty() && other.strokesFor(it).isNotEmpty() } else null
         val contrast = when {
+            pair.all { it in setOf("辩", "辨", "瓣") } -> {
+                val centers = mapOf("辩" to "讠 · речь, спорить", "辨" to "две черты · различать", "瓣" to "瓜 · лепесток")
+                HanziContrast(pair, "Сравни середину. " + pair.joinToString(". ") { "$it — ${centers[it]}" },
+                    pair.associateWith { data[it]?.strokesFor(1).orEmpty().toSet() })
+            }
             pair.containsAll(listOf("拆", "折")) -> HanziContrast(
                 pair, "Справа у 拆 есть точка в 斥. У 折 справа 斤 без точки.",
                 mapOf("拆" to setOf(7), "折" to (3..6).toSet()),
@@ -434,12 +444,17 @@ internal class HanziDrills(
     fun wordUse(sign: String, cards: List<WordCard>): List<HanziDrill> = cards.asSequence().filter {
         it.word != sign && sign in it.word && it.translation.isNotBlank()
     }.distinctBy { it.word }.take(8).map {
-        HanziDrill(HanziDrillType.WordUse, sign, clue = "${it.word.replaceFirst(sign, "□")} · ${it.translation}")
+        HanziDrill(HanziDrillType.WordUse, sign, vocabulary = it, clue = "${it.word.replaceFirst(sign, "□")} · ${it.translation}")
     }.toList()
 
-    fun sentenceUse(sign: String, card: WordCard, examples: HanziSentenceExamples): HanziDrill? {
+    fun sentenceUse(sign: String, card: WordCard, examples: HanziSentenceExamples,
+        profile: HanziProfile? = null): HanziDrill? {
         if (!hasStrokes(sign) || WritingScript.forLanguage(card.language) != script) return null
-        return examples.exercise(sign, card)?.let { HanziDrill(HanziDrillType.SentenceUse, sign, sentence = it) }
+        val shortOnly = profile != null && (profile.skill(HanziSkill.Memory).successes < 2 ||
+            profile.correction != null || profile.difficult)
+        return examples.exercise(sign, card, shortOnly)?.let {
+            HanziDrill(HanziDrillType.SentenceUse, sign, sentence = it, vocabulary = card)
+        }
     }
 
     fun dictation(cards: List<WordCard>): List<HanziDrill> = if (script == WritingScript.JAPANESE) japaneseDictation(cards)
@@ -507,7 +522,7 @@ internal class HanziDrills(
                 if (sign !in allowed) return emptyList()
                 val actual = compare(sign, mistake.confusedWith)
                 if (actual != null) listOf(actual)
-                else contrast(sign).ifEmpty { listOf(HanziDrill(HanziDrillType.Contrast, sign)) }.filter { it.subject in allowed }
+                else listOf(HanziDrill(HanziDrillType.Memory, sign))
             }
             HandwritingIssue.Order -> listOf(HanziDrill(HanziDrillType.Order, sign))
             HandwritingIssue.Recall -> if (data[sign] != null) listOfNotNull(HanziDrill(HanziDrillType.Study, sign),
@@ -534,6 +549,33 @@ internal class HanziDrills(
         .filter { it.sign != except && it.sign in familiar }
         .flatMap { components(it.sign).asSequence() }
         .firstOrNull { it.type == HanziDrillType.MissingPart && data[it.subject]?.parts?.getOrNull(it.part ?: -1)?.ids == part }
+
+    /** Revisit both error sites and then one other already studied sign. */
+    fun transferCycle(part: String, progress: HanziPartProgress, profiles: Map<String, HanziProfile>): List<HanziDrill> {
+        val missed = progress.misses.filter { it in familiar && profiles[it]?.goal != HanziGoal.Recognize }
+            .mapNotNull { targetedPart(it, part) }.take(2)
+        if (missed.size < 2) return emptyList()
+        val first = missed.first()
+        val alone = first.part?.takeIf { first.region == null }?.let { partAlone(first.subject, it) }
+        val extra = data.graphicFamily(part, familiar).asSequence().filter { entry ->
+            entry.sign in familiar && entry.sign !in progress.misses && profiles[entry.sign]?.let {
+                it.goal != HanziGoal.Recognize && it.skill(HanziSkill.Memory).successes > 0
+            } == true
+        }.firstNotNullOfOrNull { targetedPart(it.sign, part) }
+        return listOfNotNull(alone) + missed + listOfNotNull(extra)
+    }
+
+    fun spaceTransfer(queue: List<HanziDrill>, cycle: List<HanziDrill>): List<HanziDrill> {
+        if (cycle.isEmpty()) return queue
+        val result = queue.filterNot { task -> cycle.any { it.type == task.type && it.subject == task.subject &&
+            it.part == task.part && it.region == task.region } }.toMutableList()
+        var index = 0
+        for (task in cycle) {
+            result.add(minOf(index, result.size), task)
+            index += if (task.type == HanziDrillType.PartAlone) 1 else 3
+        }
+        return result
+    }
 
     /** Practice of one component of [sign] after a miss: alone, then in its place. */
     fun partPractice(sign: String, part: Int): List<HanziDrill> = listOfNotNull(partAlone(sign, part),
@@ -632,18 +674,23 @@ internal class HanziDrills(
             else listOf(HanziDrill(HanziDrillType.Study, sign), construction)
         }
         result += radicalPractice(practiceTargets.keys, hardSigns, parts, now, limit = 2)
-        // A component forgotten in several signs, practised in one more: the part, not each sign again.
-        parts.entries.filter { (part, progress) -> progress.weak(now) && progress.misses.size >= 2 && progress.progress.due <= now &&
-            hardSigns.none { sign -> data[sign]?.parts?.any { it.ids == part } == true }
-        }.sortedByDescending { it.value.misses.size }.take(1).forEach { (part, progress) ->
-            val sign = progress.misses.first()
-            val target = targetedPart(sign, part, profiles[sign]?.correction?.takeIf { it.component == part }?.stroke)
-            if (target != null) result += listOfNotNull(target, transfer(part, sign))
+        val shared = parts.entries.filter { (_, progress) ->
+            progress.misses.size >= 2 && progress.progress.due <= now
+        }.sortedByDescending { it.value.misses.size }.firstNotNullOfOrNull { (part, progress) ->
+            transferCycle(part, progress, profiles).takeIf { it.isNotEmpty() }
+        }.orEmpty()
+        if (shared.isEmpty()) {
+            parts.entries.asSequence().filter { it.value.transferSites.isNotEmpty() && it.value.progress.due <= now }
+                .sortedBy { it.value.progress.due }.firstNotNullOfOrNull { (part, progress) ->
+                    (progress.misses + progress.transferSites).firstNotNullOfOrNull { sign ->
+                        if (sign in familiar && profiles[sign]?.goal != HanziGoal.Recognize) targetedPart(sign, part) else null
+                    }
+                }?.let { result.add(0, it) }
         }
         result += practiceTargets.entries.filter { it.value.skill(HanziSkill.Structure).due <= now }.take(4)
             .mapNotNull { (sign, _) -> assemble(sign) }
         result += overdue.filter { it.value.stage >= LearningStage.Consolidating }.take(2).flatMap { (sign, _) ->
-            val contextual = cards.firstNotNullOfOrNull { sentenceUse(sign, it, sentences) }
+            val contextual = cards.firstNotNullOfOrNull { sentenceUse(sign, it, sentences, profiles[sign]) }
             if (contextual != null) listOf(contextual) else wordUse(sign, cards).take(1)
         }
         val audio = dictation(cards.filter { card -> card.word.studySigns().any { it in practiceTargets } })
@@ -652,7 +699,7 @@ internal class HanziDrills(
             written.all { it in practiceTargets && practiceTargets.getValue(it).stage >= LearningStage.Consolidating } && written.any { practiceTargets.getValue(it).skill(HanziSkill.Dictation).due <= now }
         }.sortedByDescending { task -> task.answer.any { targets[it]?.correction?.skill == HanziSkill.Dictation } }
             .groupBy { it.type }.values.flatMap { it.take(2) }.take(5)
-        return result.distinct().take(24)
+        return spaceTransfer(result.distinct(), shared).take(24)
     }
 
     private companion object { const val MAX_EXTRAS = 12 }
