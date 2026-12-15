@@ -176,19 +176,20 @@ object AiContext {
             if (range != null) break
         }
         if (terms.isEmpty()) return null
-        fun neighbour(step: Int): String {
-            var i = blockIndex + step
-            while (i in chapter.blocks.indices) {
-                val b = chapter.blocks[i] as? ReaderBlock.Text
-                if (b != null && b.shown.isNotBlank()) return if (step < 0) b.shown.takeLast(700) else b.shown.take(700)
-                i += step
-            }
-            return ""
-        }
-        return AiFragment(book, chapter.index, blockIndex, resource, text, neighbour(-1), neighbour(1),
+        return AiFragment(book, chapter.index, blockIndex, resource, text, neighbour(chapter, blockIndex, -1), neighbour(chapter, blockIndex, 1),
             if (engine.info.tag == "es-ES") variant else "ANY", manualHash, terms,
             words.flatMap { listOf(it.start, it.end) }.toSet(), protected, engine.info.tag,
             if (chinese) words.associate { it.start to it.pinyin } else emptyMap(), bookInfo = bookInfo)
+    }
+
+    internal fun neighbour(chapter: ChapterContent, blockIndex: Int, step: Int): String {
+        var i = blockIndex + step
+        while (i in chapter.blocks.indices) {
+            val b = chapter.blocks[i] as? ReaderBlock.Text
+            if (b != null && b.shown.isNotBlank()) return if (step < 0) b.shown.takeLast(700) else b.shown.take(700)
+            i += step
+        }
+        return ""
     }
 
     internal fun canShiftChineseSense(token: RToken, engine: ZhEngine): Boolean =

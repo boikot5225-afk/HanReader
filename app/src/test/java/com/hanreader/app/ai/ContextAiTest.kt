@@ -391,6 +391,19 @@ class ContextAiTest {
         assertEquals(2, calls); assertEquals(1, repo.usage.value.requests)
     }
 
+    @Test fun selectedEnglishDialogueIncludesOnlyNearbyContext() {
+        val line = "Tie that for me, pal."
+        val blocks = listOf("Far away", "A".repeat(750), line, "What happened?", "Later")
+            .map { ReaderBlock.Text(it, false, emptyList()) }
+        val scene = ChapterContent(0, "Scene", blocks, 0, 850)
+        val plain = AiExplain.payload("en-US", "ANY", line, line)!!
+        val enriched = AiExplain.payload("en-US", "ANY", line, line, chapter = scene, blockIndex = 2)!!
+        assertEquals(line, enriched.getString("text"))
+        assertEquals("A".repeat(700), enriched.getString("previous_context"))
+        assertEquals("What happened?", enriched.getString("next_context"))
+        assertNotEquals(AiExplain.key("model", plain), AiExplain.key("model", enriched))
+    }
+
     @Test fun explanationIsPaidOnceAndInventedQuotesAreDropped() = runBlocking {
         val text = "Buscaba una pista en los periódicos."
         val payload = AiExplain.payload("es-ES", "ANY", text, "Era tarde. $text", focus = "pista")!!

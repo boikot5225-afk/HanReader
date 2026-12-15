@@ -1140,7 +1140,8 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
         val text = block.shown.substring(start, end)
         PhraseSheet(
             text = text,
-            reading = block.tokens.subList(sel.first, sel.last + 1).filter { it.kind == TokenKind.HAN }.joinToString(" ") { it.pinyin },
+            reading = if (com.hanreader.app.lang.Languages.current.tag == "en-US") "" else
+                block.tokens.subList(sel.first, sel.last + 1).filter { it.kind == TokenKind.HAN }.joinToString(" ") { it.pinyin },
             highlight = entityMatch?.entry ?: Highlights.at(highlights, chapter.index, sel.block, start, end),
             canWiden = Highlights.sentence(block, sel.first, sel.last) != sel.first..sel.last,
             onSentence = { val r = Highlights.sentence(block, sel.first, sel.last); selection = sel.copy(first = r.first, last = r.last) },
@@ -1179,7 +1180,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
                         status = aiWordStatus(row, enabled, checking, feedback.error(location), automaticAi, limited, manual))
                 }
                 com.hanreader.app.ai.AiExplainPanel(com.hanreader.app.lang.Languages.current.tag, appearance.esVariant.name,
-                    text, block.shown, contextAi = ai, bookInfo = bookInfo)
+                    text, block.shown, contextAi = ai, bookInfo = bookInfo, chapter = chapter, blockIndex = sel.block)
             } } else null
         )
     }
@@ -1292,6 +1293,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
                 com.hanreader.app.ai.AiExplainPanel(com.hanreader.app.lang.Languages.current.tag, appearance.esVariant.name,
                     ChapterBuilder.sentence(block.shown, start, end), block.shown, focus = block.shown.substring(start, end),
                     label = "Объяснить предложение", contextAi = ai, focusRange = start until end, bookInfo = bookInfo,
+                    chapter = chapter, blockIndex = sel.block,
                     useGloss = { range, gloss, model ->
                         val fragment = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
                             AiContext.build(book.entity.id, chapter, sel.block, aiResource, eng, userMeanings,

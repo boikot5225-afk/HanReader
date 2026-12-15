@@ -265,6 +265,18 @@ private fun HanziStudyContent(
                     }
                     DrillView(task, loaded, store, wordReview, drills, cards, guided, strict, snapshot,
                         recovery = { recovery[it] },
+                        onDefer = if (guided && scheduledSession && task.answer.size == 1 && task.card == null) {
+                            {
+                                if (sequence == turn) {
+                                    val sign = task.parentSign ?: task.subject
+                                    session.defer(sign)
+                                    save(sign, (profiles[sign] ?: HanziProfile()).reviewSoon(HanziSkill.Memory, System.currentTimeMillis()))
+                                    completed++
+                                    queue = prepare(queue.drop(1), mode)
+                                    sequence++
+                                }
+                            }
+                        } else null,
                         mnemonic = { key -> profiles[key]?.mnemonic?.takeIf { it.isNotBlank() } ?: drills.mnemonic(key) },
                         saveMnemonic = { key, value -> save(key, (profiles[key] ?: HanziProfile()).copy(mnemonic = value)) },
                         openPassage = openPassage,
@@ -1261,6 +1273,7 @@ private fun ColumnScope.DrillView(task: HanziDrill, resources: StudyResources, s
     review: HanziWordReview?, drills: HanziDrills, cards: List<WordCard>, guided: Boolean,
     strict: Boolean, profiles: Map<String, HanziProfile>, recovery: (String) -> Recovery?, mnemonic: (String) -> String?, saveMnemonic: (String, String) -> Unit,
     openPassage: (() -> Unit)?,
+    onDefer: (() -> Unit)?,
     weakPart: (String) -> String?, onHint: (String, HanziSkill) -> Unit,
     onPractice: (List<HanziDrill>) -> Unit,
     onLexicalMiss: (WordCard) -> Unit,
@@ -1721,6 +1734,9 @@ private fun ColumnScope.DrillView(task: HanziDrill, resources: StudyResources, s
             }) {
                 Text(if (outcome.skipped) "Написать знак" else "Исправить сейчас")
             }
+        }
+        if (onDefer != null && result != null && !result.passed && !tracing && action != Recovery.Defer) {
+            TextButton(onClick = onDefer, enabled = !checking) { Text("Отложить знак до следующего занятия") }
         }
         if (canUseHints && result == null && position !in confirmed && hints[position]?.level != HanziHintLevel.Full) {
             TextButton(onClick = ::askHint, enabled = !checking) {

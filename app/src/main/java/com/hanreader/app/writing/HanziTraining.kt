@@ -96,6 +96,8 @@ internal class HanziSession(private val targetAt: Int = 2, private val relearnAt
     fun available(task: HanziDrill) = !deferred(task.subject) && task.parentSign?.let(::deferred) != true &&
         task.required.none { deferred(task.answer[it]) }
 
+    fun defer(sign: String) { results[sign] = SessionRecall.Deferred }
+
     fun pending(sign: String) { results[sign] = SessionRecall.Pending }
 
     fun written(sign: String, assisted: Boolean) {

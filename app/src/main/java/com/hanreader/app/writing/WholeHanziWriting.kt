@@ -75,6 +75,14 @@ internal object WholeHanziMatcher {
     private const val CORNER_COS = 0.54f
     private val STRETCHES = floatArrayOf(.5f, .62f, .79f, 1f, 1.26f, 1.6f, 2f)
 
+    // Handwritten 辶 often has a short lead-in and a long rightward exit into the sweep.
+    // Compare the two turns in drawing order, with the same normalisation as the printed model.
+    private val handwrittenWalk by lazy {
+        shape(samples(listOf(StrokePoint(0f, .1f), StrokePoint(.2f, 0f),
+            StrokePoint(.02f, .55f), StrokePoint(0f, .75f), StrokePoint(.08f, .88f),
+            StrokePoint(.42f, 1f))))
+    }
+
     fun check(
         drawing: List<List<StrokePoint>>,
         model: List<List<StrokePoint>>,
@@ -261,7 +269,19 @@ internal object WholeHanziMatcher {
         // A handwritten 辶 can start short and curve smoothly into the bottom stroke.
         // Require a turn before granting extra tolerance so a straight line gets no bonus.
         val limit = if (walkBend && hasCorner(user)) WALK_BEND_LIMIT else SHAPE_LIMIT
-        return form <= limit || hasCorner(template) && stretchedForm(user, template) * weight <= limit
+        if (form <= limit) return true
+        if (walkBend && matchesHandwrittenWalk(user, template)) return true
+        return hasCorner(template) && stretchedForm(user, template) * weight <= limit
+    }
+
+    private fun matchesHandwrittenWalk(user: List<StrokePoint>, template: List<StrokePoint>): Boolean {
+        val height = user.last().y - user.first().y
+        if (height !in (size(template) * .4f)..(size(template) * 1.8f)) return false
+        val path = shape(user)
+        val top = path.take(7).maxOf { it.x }
+        val bend = path.subList(7, 14).minOf { it.x }
+        return top - path.first().x >= .07f && top - bend >= .07f &&
+            path.last().x - bend >= .08f && mean(path, handwrittenWalk) <= .16f
     }
 
     /**

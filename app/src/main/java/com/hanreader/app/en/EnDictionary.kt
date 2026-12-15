@@ -71,7 +71,8 @@ class EnDictionary private constructor(private val words: SortedTsv, private val
     private fun links(key: String): List<Link> = synchronized(formCache) {
         formCache.getOrPut(key) {
             forms.get(key)?.firstOrNull()?.let { json ->
-                JSONArray(json).objects().map {
+                // The dictionary incorrectly links the standalone preposition to a whole idiom.
+                JSONArray(json).objects().filterNot { key == "in" && it.optString("l") == "set store by" }.map {
                     Link(it.getString("l"), it.getString("p"), it.getJSONArray("t").strings().toSet(), it.optString("c"))
                 }
             }.orEmpty()

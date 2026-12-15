@@ -523,6 +523,36 @@ class HanziStudyTest {
         assertEquals(5, data["近"]!!.walkBendIndex)
     }
 
+    @Test fun roundedWalkFromMemoryAndInPlace() {
+        fun verify(sign: String, left: Int, top: Int, side: Float, vararg points: Pair<Int, Int>) {
+            val entry = data[sign]!!
+            val model = medians(sign)
+            val index = entry.walkBendIndex!!
+            val part = entry.strokesFor(0)
+            val drawing = model.toMutableList()
+            drawing[index] = points.map { (x, y) -> StrokePoint((x - left) / side, (y - top) / side) }
+            assertTrue(sign, WholeHanziMatcher.check(drawing, model, components = entry.strokeComponents,
+                walkBendIndex = index).passed)
+            assertTrue(sign, WholeHanziMatcher.checkPart(part.map { drawing[it] }, model, part,
+                entry.strokeComponents, index).passed)
+            drawing[index] = listOf(StrokePoint(.1f, .5f), StrokePoint(.34f, .5f))
+            assertFalse(WholeHanziMatcher.check(drawing, model, components = entry.strokeComponents,
+                walkBendIndex = index).passed)
+        }
+        verify("通", 14, 196, 293f, 63 to 367, 79 to 356, 61 to 409, 61 to 418, 68 to 422, 96 to 430)
+        verify("通", 8, 123, 174f, 44 to 221, 54 to 217, 45 to 242, 45 to 250, 49 to 257, 62 to 265)
+        verify("退", 14, 237, 293f, 84 to 362, 101 to 348, 81 to 395, 77 to 419, 82 to 430, 98 to 445, 130 to 462)
+    }
+
+    @Test fun manualDeferralStopsTheWholeSignAndItsDrillsForThisSessionOnly() {
+        val session = HanziSession()
+        session.defer("通")
+        assertFalse(session.available(HanziDrill(HanziDrillType.Study, "通")))
+        assertFalse(session.available(HanziDrill(HanziDrillType.PartAlone, "通", listOf("辶"))))
+        assertTrue(session.available(HanziDrill(HanziDrillType.Memory, "退")))
+        assertTrue(HanziSession().available(HanziDrill(HanziDrillType.Memory, "通")))
+    }
+
     @Test fun aCompoundStrokeWithOtherProportionsIsStillTheSameStroke() {
         // From a user's screenshot: 卷 with the 𠃌 of 㔾 narrow and tall was rejected as «Не та черта».
         val model = medians("卷")

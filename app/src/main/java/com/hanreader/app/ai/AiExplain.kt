@@ -12,19 +12,23 @@ data class AiExplainPart(val text: String, val reading: String?, val meaning: St
 data class AiExplanation(val translation: String, val parts: List<AiExplainPart>, val grammar: String?)
 
 /**
- * The request and the strict reading of its answer. Only the fragment, its paragraph and its
- * language are sent; the answer is data, never instructions, and every quote must be in the text.
+ * The request and the strict reading of its answer. Adjacent paragraphs help resolve English dialogue; the answer is data, never instructions, and every quote must be in the text.
  */
 object AiExplain {
     const val MAX_TEXT = 1500
     private const val MAX_PARTS = 16
 
-    fun payload(language: String, variant: String, text: String, paragraph: String, focus: String? = null): JSONObject? {
+    fun payload(language: String, variant: String, text: String, paragraph: String, focus: String? = null,
+                chapter: com.hanreader.app.reader.ChapterContent? = null, blockIndex: Int = -1): JSONObject? {
         val t = text.trim()
         if (t.isEmpty() || t.length > MAX_TEXT) return null
         return JSONObject().put("task", "explain").put("language", language).put("target_language", "ru")
             .put("regional_variant", variant).put("text", t).apply {
                 if (paragraph.length <= AiContext.MAX_PARAGRAPH && paragraph.trim() != t) put("paragraph", paragraph)
+                if (language == "en-US" && chapter != null && blockIndex in chapter.blocks.indices) {
+                    AiContext.neighbour(chapter, blockIndex, -1).takeIf { it.isNotBlank() }?.let { put("previous_context", it) }
+                    AiContext.neighbour(chapter, blockIndex, 1).takeIf { it.isNotBlank() }?.let { put("next_context", it) }
+                }
                 if (!focus.isNullOrBlank() && focus.trim() != t) put("focus", focus.trim())
             }
     }

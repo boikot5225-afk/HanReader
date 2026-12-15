@@ -16,6 +16,7 @@ class EnBookContextAuditTest {
         }
     }
     @Test fun literaryPhrasesAndLiteralGaze() {
+        assertFalse(engine.dictionary.analyses("in").any { it.entry.word == "set store by" })
         fun key(text: String, head: String) = engine.chapter(listOf(text), TextOptions())(text)
             .tokens.first { it.text == head }.pinyin
         assertEquals("look into", key("They look into the matter.", "look"))

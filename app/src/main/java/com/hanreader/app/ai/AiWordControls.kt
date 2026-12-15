@@ -69,14 +69,16 @@ internal fun AiWordControls(row: AiCheck?, enabled: Boolean, busy: Boolean, limi
 @Composable
 internal fun AiExplainPanel(language: String, variant: String, text: String, paragraph: String,
     focus: String? = null, label: String = "Объяснить с DeepSeek", contextAi: ContextAi? = null,
-    focusRange: IntRange? = null, bookInfo: String? = null, useGloss: (suspend (IntRange, String, String) -> Boolean)? = null) {
+    focusRange: IntRange? = null, bookInfo: String? = null,
+    chapter: com.hanreader.app.reader.ChapterContent? = null, blockIndex: Int = -1,
+    useGloss: (suspend (IntRange, String, String) -> Boolean)? = null) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val ai = contextAi ?: remember(context) { ContextAi.get(context) }
     val c by ai.settings.config.collectAsState()
     val usage by ai.repository.usage.collectAsState()
     val scope = rememberCoroutineScope()
-    val payload = remember(language, variant, text, paragraph, focus, bookInfo, c.shareBookInfo) {
-        AiExplain.payload(language, variant, text, paragraph, focus)?.apply {
+    val payload = remember(language, variant, text, paragraph, focus, bookInfo, c.shareBookInfo, chapter, blockIndex) {
+        AiExplain.payload(language, variant, text, paragraph, focus, chapter, blockIndex)?.apply {
             if (c.shareBookInfo && bookInfo != null) put("book_info", bookInfo)
         }
     }
