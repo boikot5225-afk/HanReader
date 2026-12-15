@@ -43,6 +43,7 @@ class DeepSeekClient : AiClient {
                             HanziAi.SENTENCES -> HANZI_SENTENCES
                             HanziAi.KANJI_EXPLAIN -> KANJI_EXPLAIN
                             HanziAi.KANJI_SENTENCES -> KANJI_SENTENCES
+                            LessonAi.TASK -> LessonAi.prompt
                             CardSenseAi.TASK -> CardSenseAi.prompt
                             GeneratedText.TASK -> READING_TEXT
                             MediaTextReview.TASK -> MediaTextReview.prompt

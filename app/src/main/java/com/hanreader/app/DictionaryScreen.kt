@@ -622,9 +622,10 @@ private fun AnswerHistory(card: WordCard) {
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 400.dp)) {
                 items(answers.size) { i ->
                     val row = answers[i]
-                    val grade = when { row.known -> "Уже знаю"; row.correct -> "Помню"; else -> "Не помню" }
+                    val grade = row.grade?.label ?: when { row.known -> "Уже знаю"; row.correct -> "Помню"; else -> "Не помню" }
                     Text(format.format(java.util.Date(row.time)), style = MaterialTheme.typography.bodySmall)
-                    Text("${row.title} · $grade", modifier = Modifier.padding(bottom = 10.dp))
+                    val hints = if (row.hints > 0) " · подсказки ${row.hints}/4" else ""
+                    Text("${row.title} · $grade$hints", modifier = Modifier.padding(bottom = 10.dp))
                 }
             }
         }, confirmButton = { TextButton(onClick = { expanded = false }) { Text("Закрыть") } })

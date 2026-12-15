@@ -4,7 +4,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** Stored in practiceResults so backup, restore and card deletion stay atomic. */
-internal data class CardAnswer(val time: Long, val skill: String, val correct: Boolean, val known: Boolean = false) {
+internal data class CardAnswer(val time: Long, val skill: String, val correct: Boolean, val known: Boolean = false,
+    val grade: RecallGrade? = null, val hints: Int = 0, val exampleId: Long = 0) {
     val title: String get() = when (skill) {
         ReviewMode.RECOGNITION.name -> "Узнавание"
         ReviewMode.WRITING.name -> "Письмо"
@@ -28,8 +29,10 @@ internal object CardHistory {
     fun add(value: String, answer: CardAnswer): String {
         val json = runCatching { JSONObject(value) }.getOrNull() ?: JSONObject()
         val rows = json.optJSONArray(KEY) ?: JSONArray()
-        rows.put(JSONArray().put(answer.time).put(answer.skill)
-            .put(if (answer.known) 2 else if (answer.correct) 1 else 0))
+        val row = JSONArray().put(answer.time).put(answer.skill)
+            .put(if (answer.known) 2 else if (answer.correct) 1 else 0)
+        if (answer.grade != null) row.put(answer.grade.name).put(answer.hints).put(answer.exampleId)
+        rows.put(row)
         return json.put(KEY, rows).toString()
     }
 
@@ -41,7 +44,9 @@ internal object CardHistory {
                 val row = rows.optJSONArray(i) ?: continue
                 val time = row.optLong(0)
                 val result = row.optInt(2, -1)
-                if (time > 0 && result in 0..2) add(CardAnswer(time, row.optString(1), result > 0, result == 2))
+                if (time > 0 && result in 0..2) add(CardAnswer(time, row.optString(1), result > 0, result == 2,
+                    RecallGrade.entries.firstOrNull { it.name == row.optString(3) },
+                    row.optInt(4).coerceIn(0, CardLearning.MAX_HINTS), row.optLong(5)))
             }
         }
     }
@@ -49,7 +54,7 @@ internal object CardHistory {
     // Evaluate skills independently. Never infer a recent failure from lifetime counters.
     fun difficulties(value: String): Map<String, Int> = read(value).groupBy { it.skill }.mapValues { (_, rows) ->
         val recent = rows.takeWhile { !it.known }.take(WINDOW)
-        val misses = recent.count { !it.correct }
+        val misses = recent.count { !it.correct && it.grade != RecallGrade.HELPED }
         if (recent.take(RECOVERY).all { it.correct }) 0 else misses
     }.filterValues { it >= MISSES }
 }

@@ -95,7 +95,10 @@ fun ReviewSession(
     val plan = ReviewQueue.build(cards, mode, now, dailyLimit = settings.dailyNewWords)
     var deferred by remember(mode, language) { mutableStateOf(emptySet<Long>()) }
     var senseCheck by remember(mode, language) { mutableStateOf<SenseItem?>(null) }
-    val due = plan.due.filterNot { it.id in deferred }
+    var done by rememberSaveable(mode, language) { mutableIntStateOf(0) }
+    var retries by remember(mode, language) { mutableStateOf(emptyMap<Long, Int>()) }
+    var study by remember(mode, language) { mutableStateOf<StudyAgain?>(null) }
+    val due = CardLearning.queue(plan.due, cards, retries, done).filterNot { it.id in deferred }
     var skippedCard by remember(mode, language) { mutableStateOf<WordCard?>(null) }
     val skipped = skippedCard
     val current = skipped ?: due.firstOrNull()
@@ -103,7 +106,7 @@ fun ReviewSession(
     val skipSaving = skipped != null && cards.any { it.id == skipped.id && it.writingLapses == skipped.writingLapses }
     // Adding a reading example after revealing the answer must not replace the current question.
     val activeExample = current?.let { remember(it.id, language, mode) { ExampleSelection.choose(it, mode, examples) } }
-    var done by rememberSaveable(mode, language) { mutableIntStateOf(0) }
+    var hints by rememberSaveable(mode, language, current?.id) { mutableIntStateOf(0) }
 
     // Answer state resets for each next card.
     var revealed by remember(current?.id) { mutableStateOf(false) }
@@ -119,19 +122,35 @@ fun ReviewSession(
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
 
-    // Auto-speech in writing starts only after the answer is shown.
-    LaunchedEffect(
-        current?.id, activeExample?.id, language, writingAnswerShown,
-        settings.autoSpeech, settings.speechRate, speaker.ready, senseCheck != null
-    ) {
+    // Do not speak a hidden sentence until the context hint or the answer is open.
+    val reviewing = !writingMode && current != null && study == null && senseCheck == null
+    val lesson = if (reviewing) rememberWordLesson(checkNotNull(current)) else null
+    val recovering = reviewing && remember(current?.id) {
+        CardLearning.recent(checkNotNull(current)).firstOrNull()?.correct == false
+    }
+    val practice = if (reviewing) remember(current?.id, lesson?.value) {
+        lesson?.value?.practiceExample(checkNotNull(current)) ?: if (recovering) {
+            shortContext(checkNotNull(current), activeExample?.example.orEmpty())?.let { Usage(it, "") }
+        } else null
+    } else null
+    val showContext = writingMode || hints >= (if (recovering) 1 else 2) || revealed
+    val auto = settings.autoSpeech
+    val speakContext = showContext && (auto == AutoSpeechMode.BOTH || auto == AutoSpeechMode.EXAMPLE)
+    LaunchedEffect(current?.id, language, writingAnswerShown, auto, settings.speechRate, speaker.ready,
+        senseCheck != null, study != null, speakContext) {
         speaker.stop()
         val card = current
-        if (senseCheck == null && card != null && speaker.ready && (!writingMode || writingAnswerShown)) {
+        if (card != null && speaker.ready && (reviewing || writingMode && writingAnswerShown)) {
             speaker.rate = settings.speechRate
-            speaker.speakAutomatically(
-                card.word, activeExample?.example ?: card.example,
-                language, settings.autoSpeech
-            )
+            val sentence = practice?.text ?: activeExample?.example ?: card.example
+            val speech = when {
+                writingMode -> auto
+                speakContext -> AutoSpeechMode.EXAMPLE
+                auto == AutoSpeechMode.BOTH -> AutoSpeechMode.WORD
+                auto == AutoSpeechMode.EXAMPLE -> AutoSpeechMode.OFF
+                else -> auto
+            }
+            speaker.speakAutomatically(card.word, sentence, language, speech)
         }
     }
 
@@ -151,11 +170,16 @@ fun ReviewSession(
         onRated()
     }
 
+    study?.let { snapshot ->
+        StudyAgainScreen(snapshot, speaker) { study = null }
+        return
+    }
     senseCheck?.let { item ->
         SenseReview(listOf(item)) { senseCheck = null }
         return
     }
-    val total = done + due.size - if (skipSaving && due.any { it.id == skipped?.id }) 1 else 0
+    val waiting = retries.count { (id, turn) -> turn > done && cards.any { it.id == id } }
+    val total = done + due.size + (if (current == null) 0 else waiting) - if (skipSaving && due.any { it.id == skipped?.id }) 1 else 0
     Column(Modifier.fillMaxSize()) {
         Row(
             Modifier.fillMaxWidth().padding(start = 4.dp, end = 20.dp, top = 8.dp),
@@ -235,7 +259,7 @@ fun ReviewSession(
             }
             if (showRecallInput) HandwritingQuestion(current, language, writingPrompt, exampleText, isNew)
             Column(
-                Modifier.weight(1f).verticalScroll(rememberScrollState())
+                Modifier.weight(1f).verticalScroll(key(current.id) { rememberScrollState() })
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
@@ -244,7 +268,11 @@ fun ReviewSession(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Overline(if (writingMode) "Письмо" else "Узнавание")
+                    Overline(when {
+                        writingMode -> "Письмо"
+                        current.id in retries -> "Закрепление"
+                        else -> "Узнавание"
+                    })
                     if (isNew) {
                         Pill(
                             "Новое слово",
@@ -324,11 +352,17 @@ fun ReviewSession(
                         exampleText = exampleText,
                         exampleTranslation = exampleTranslation,
                         revealed = revealed,
+                        hints = hints,
+                        showContext = showContext,
+                        practice = practice,
+                        lesson = lesson?.value,
                         onSpeakWord = { speaker.speak(current.word, language) },
-                        onSpeakExample = { speaker.speak(exampleText, language) }
+                        onSpeakExample = { speaker.speak(practice?.text ?: exampleText, language) }
                     )
+                    if (revealed && lesson != null) LessonDetails(current, lesson, speaker)
                     if (revealed && activeExample != null && exampleText.isNotBlank() && exampleText != current.word) {
                         TextButton(onClick = {
+                            retries = retries - current.id
                             senseCheck = SenseItem(current, activeExample)
                             deferred = deferred + current.id
                         }) { Text("Пропустить и проверить перевод") }
@@ -383,29 +417,25 @@ fun ReviewSession(
                         ) { Text("Мой вариант тоже верный — засчитать") }
                     }
                 } else if (!revealed) {
+                    TextButton(enabled = hints < CardLearning.MAX_HINTS && !submitted,
+                        onClick = { hints++ }) { Text("Подсказка $hints/4") }
                     BigButton("Показать перевод", enabled = !submitted, onClick = { revealed = true })
                 } else {
-                    val rated = ReviewSchedule.rate(current, true, now, mode)
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        GradeButton(
-                            title = "Не помню",
-                            hint = "через 10 мин",
-                            container = MaterialTheme.colorScheme.errorContainer,
-                            content = MaterialTheme.colorScheme.onErrorContainer,
-                            enabled = !submitted,
-                            modifier = Modifier.weight(1f)
-                        ) { grade(current, false) }
-                        GradeButton(
-                            title = "Помню",
-                            hint = "через " + RussianText.days(rated.intervalDays),
-                            container = MaterialTheme.colorScheme.primary,
-                            content = MaterialTheme.colorScheme.onPrimary,
-                            enabled = !submitted,
-                            modifier = Modifier.weight(1f)
-                        ) { grade(current, true) }
+                    RecallButtons(current, hints, now, due.size - 1, enabled = !submitted) { result ->
+                        if (!submitted) {
+                            submitted = true
+                            val source = checkNotNull(activeExample)
+                            vm.rateRecall(current, result, source.id)
+                            done++
+                            retries = (retries - current.id).let { queue ->
+                                result.retryGap?.let { queue + (current.id to done + it) } ?: queue
+                            }
+                            if (result.grade == RecallGrade.AGAIN) study = StudyAgain(current, source, result)
+                            onRated()
+                        }
                     }
                 }
-                if (isNew && !writingAnswerShown) {
+                if (isNew && !writingAnswerShown && (writingMode || hints == 0 && !revealed)) {
                     TextButton(
                         enabled = !submitted,
                         onClick = { alreadyKnown(current) },
@@ -429,6 +459,10 @@ private fun RecognitionCard(
     exampleText: String,
     exampleTranslation: String,
     revealed: Boolean,
+    hints: Int,
+    showContext: Boolean,
+    practice: Usage?,
+    lesson: WordLesson?,
     onSpeakWord: () -> Unit,
     onSpeakExample: () -> Unit
 ) {
@@ -447,44 +481,50 @@ private fun RecognitionCard(
                 lineHeight = size * 1.2f,
                 textAlign = TextAlign.Center
             )
-            if (card.reading.isNotEmpty()) {
-                Text(
-                    card.reading,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Normal,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center
-                )
+            val sentence = practice?.text ?: exampleText
+            val hasContext = sentence.isNotBlank() && sentence != card.word
+            val contextVisible = hasContext && showContext
+            val readingVisible = card.reading.isNotBlank() && (revealed || hints >= 2 || hints == 1 && !contextVisible)
+            if (readingVisible) {
+                Text(card.reading, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
             }
-            Row(
-                Modifier.padding(top = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 SpeakButton("Слово", onSpeakWord)
-                SpeakButton("Фраза", onSpeakExample)
+                if (contextVisible) SpeakButton("Фраза", onSpeakExample)
             }
-            HorizontalDivider(
-                Modifier.padding(vertical = 14.dp),
-                color = MaterialTheme.colorScheme.outlineVariant
-            )
-            Text(
-                highlighted(
-                    exampleText,
-                    WritingExercise.occurrences(exampleText, card.word, language),
-                    SpanStyle(
-                        background = MaterialTheme.colorScheme.secondaryContainer,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer
-                    )
-                ),
-                style = MaterialTheme.typography.titleLarge,
-                fontFamily = WordFont,
-                fontWeight = FontWeight.Normal,
-                textAlign = TextAlign.Center
-            )
+            if (contextVisible) {
+                HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                if (practice != null) Overline(when {
+                    practice.translation.isBlank() -> "Фрагмент из текста"
+                    lesson?.generated == true -> "Пример DeepSeek"
+                    else -> "Учебный пример"
+                })
+                Text(highlighted(sentence, WritingExercise.occurrences(sentence, card.word, language),
+                    SpanStyle(background = MaterialTheme.colorScheme.secondaryContainer, color = MaterialTheme.colorScheme.onSecondaryContainer)),
+                    style = MaterialTheme.typography.titleLarge, fontFamily = WordFont, textAlign = TextAlign.Center)
+            }
+            if (!revealed && hints > 0) {
+                if (hints >= 3 && lesson != null) {
+                    Text(lesson.combinations.first().text, fontFamily = WordFont, style = MaterialTheme.typography.titleMedium)
+                }
+                val available = (if (readingVisible) 1 else 0) + (if (contextVisible) 1 else 0)
+                if (hints > available) {
+                    Text(partialGloss(card.translation, hints), style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.primary)
+                }
+                if (hints == 4 && lesson != null) Text(lesson.explanation)
+            }
             if (revealed) {
                 Spacer(Modifier.height(10.dp))
                 com.hanreader.app.images.CardPicture(card.id, height = 160.dp)
                 Text(card.translation, style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
+                if (practice != null) {
+                    if (practice.translation.isNotBlank()) Text(practice.translation, textAlign = TextAlign.Center)
+                    if (exampleText.isNotBlank() && exampleText != card.word && exampleText != practice.text) {
+                        Overline("Исходный пример")
+                        Text(exampleText, fontFamily = WordFont)
+                    }
+                }
                 if (language.startsWith("zh")) {
                     val context = LocalContext.current
                     val sense by produceState<String?>(null, card.id, exampleText) {
@@ -505,7 +545,7 @@ private fun RecognitionCard(
                 )
             } else {
                 Text(
-                    "Вспомни перевод, затем открой ответ",
+                    if (hints == 0) "Вспомни перевод, затем открой ответ" else "Ответ с подсказкой · $hints/4",
                     modifier = Modifier.padding(top = 10.dp),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -670,6 +710,33 @@ private fun WritingResult(
 }
 
 @Composable
+private fun RecallButtons(card: WordCard, hints: Int, now: Long, others: Int, enabled: Boolean,
+    onGrade: (ReviewOutcome) -> Unit) {
+    val grades = if (hints > 0) RecallGrade.entries.take(2) else RecallGrade.entries
+    for (pair in grades.chunked(2)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            for (grade in pair) {
+                val result = remember(card, grade, hints, now, others) {
+                    val planned = CardLearning.plan(card, grade, hints, now)
+                    if ((planned.retryGap ?: 0) > others) planned.copy(retryGap = null) else planned
+                }
+                val colors = MaterialTheme.colorScheme
+                val (background, foreground) = when (grade) {
+                    RecallGrade.AGAIN -> colors.errorContainer to colors.onErrorContainer
+                    RecallGrade.HELPED -> colors.surfaceVariant to colors.onSurfaceVariant
+                    RecallGrade.GOOD -> colors.primary to colors.onPrimary
+                    RecallGrade.EASY -> colors.secondaryContainer to colors.onSecondaryContainer
+                }
+                GradeButton(grade.label, result.label, background, foreground, enabled, Modifier.weight(1f)) {
+                    onGrade(result)
+                }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+    }
+}
+
+@Composable
 private fun GradeButton(
     title: String,
     hint: String,
@@ -682,7 +749,8 @@ private fun GradeButton(
     Button(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.heightIn(min = 64.dp),
+        modifier = modifier.heightIn(min = 60.dp),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(6.dp),
         shape = RoundedCornerShape(18.dp),
         colors = ButtonDefaults.buttonColors(containerColor = container, contentColor = content)
     ) {

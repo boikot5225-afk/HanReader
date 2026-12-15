@@ -182,6 +182,24 @@ class AiRepository(
         }
     }
 
+    internal suspend fun savedLesson(card: com.hanreader.app.WordCard) = withContext(Dispatchers.IO) {
+        runCatching { explanations.get(LessonAi.key(card))?.let { LessonAi.parse(card, it) } }.getOrNull()
+    }
+
+    internal suspend fun lesson(card: com.hanreader.app.WordCard) = mutex.withLock {
+        savedLesson(card)?.let { return@withLock it }
+        if (!LessonAi.supported(card)) throw AiFailure("Слишком длинная карточка для разбора.")
+        val reply = request(LessonAi.payload(card), config())
+        val lesson = try {
+            require(reply.finished)
+            LessonAi.parse(card, reply.content)
+        } catch (_: Exception) {
+            throw AiFailure("DeepSeek не дал надёжного разбора. Карточка не изменилась.")
+        }
+        withContext(Dispatchers.IO) { explanations.put(LessonAi.key(card), reply.content) }
+        lesson
+    }
+
     internal suspend fun checkCards(items: List<com.hanreader.app.SenseItem>) = mutex.withLock {
         CardSenseAi.parse(request(CardSenseAi.payload(items), config()), items)
     }

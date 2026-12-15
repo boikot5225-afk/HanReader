@@ -59,6 +59,23 @@ class ContextAiTest {
     }
     @After fun cleanup() { db.close(); app.deleteDatabase(fileName) }
 
+    @Test fun wordLessonsAreExplicitCachedAndSpecificToOneMeaning() = runBlocking {
+        val card = com.hanreader.app.WordCard(language = "es", word = "pista", reading = "",
+            translation = "улика", example = "La pista.", exampleTranslation = "")
+        reply = { payload ->
+            assertEquals(LessonAi.TASK, payload.getString("task"))
+            assertFalse(payload.has("sentence"))
+            AiReply("""{"word":"pista","explanation":"Подсказка при расследовании.","examples":[{"text":"Encontré una pista.","translation":"Я нашёл улику."},{"text":"La policía busca una pista.","translation":"Полиция ищет улику."}],"combinations":[{"text":"una pista falsa","translation":"ложный след"}]}""", 20, true)
+        }
+        assertNull(repo.savedLesson(card))
+        assertEquals(0, calls)
+        val first = repo.lesson(card)
+        assertEquals(first, repo.lesson(card))
+        assertEquals(first, repo.savedLesson(card))
+        assertNull(repo.savedLesson(card.copy(translation = "дорожка")))
+        assertEquals(1, calls)
+    }
+
     private fun fakeReply(payload: JSONObject): AiReply {
         val text = payload.getString("paragraph")
         val terms = payload.getJSONArray("terms")

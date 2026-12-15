@@ -77,6 +77,51 @@ class ReadingExamplesUiTest {
         assertEquals(card.copy(translation = "пёс"), runBlocking { db.cardDao().getById(card.id) })
     }
 
+    @Test fun hintsAndGradesAreBoundToTheCurrentAttempt() {
+        val vm = LexiconViewModel(app)
+        compose.setContent { LexiconTheme { ReviewSession(ReviewMode.RECOGNITION, listOf(card), emptyList(),
+            card.language, speaker, vm, LearningSettings(card.language), System.currentTimeMillis(), {}, {}) } }
+        compose.onNodeWithText(card.example).assertDoesNotExist()
+        compose.onNodeWithText("Подсказка 0/4").performClick()
+        compose.onNodeWithText("Подсказка 1/4").performClick()
+        compose.onNodeWithText(card.example).assertExists()
+        compose.onNodeWithText(card.translation).assertDoesNotExist()
+        compose.onNodeWithText("Показать перевод").performClick()
+        compose.onNodeWithText("Помню").assertDoesNotExist()
+        compose.onNodeWithText("Легко").assertDoesNotExist()
+        compose.onNodeWithText("С подсказкой").performClick()
+        await { runBlocking { db.cardDao().getById(card.id)!!.practiceResults.isNotEmpty() } }
+        val result = runBlocking { db.cardDao().getById(card.id)!! }
+        assertEquals(2, CardHistory.read(result.practiceResults).single().hints)
+        assertEquals(1, result.intervalDays)
+    }
+
+    @Test fun forgottenCardReturnsAfterTwoInterveningGrades() {
+        val vm = LexiconViewModel(app)
+        val pool = listOf(card, card.copy(id = 0, word = "gato"), card.copy(id = 0, word = "casa"))
+        runBlocking { pool.drop(1).forEach { db.cardDao().insertOne(it) } }
+        val rows = mutableStateOf(runBlocking { db.cardDao().allCards() })
+        val now = System.currentTimeMillis()
+        compose.setContent { LexiconTheme { ReviewSession(ReviewMode.RECOGNITION, rows.value, emptyList(),
+            card.language, speaker, vm, LearningSettings(card.language), now, {}, {}) } }
+        compose.onNodeWithText("Показать перевод").performClick()
+        compose.onNodeWithText("Легко").assertExists()
+        compose.onNodeWithText("Не помню").performClick()
+        await { runBlocking { db.cardDao().getById(card.id)!!.recognitionLapses == 1 } }
+        compose.runOnIdle { rows.value = runBlocking { db.cardDao().allCards() } }
+        compose.onNodeWithText("Продолжить").performClick()
+        for ((i, word) in listOf("gato", "casa").withIndex()) {
+            compose.onNodeWithText(word).assertExists()
+            compose.onNodeWithText("Показать перевод").performClick()
+            compose.onNodeWithText("Помню").performClick()
+            await { runBlocking { db.cardDao().allCards().count { it.practiceResults.isNotEmpty() } == i + 2 } }
+            compose.runOnIdle { rows.value = runBlocking { db.cardDao().allCards() } }
+        }
+        compose.onNodeWithText(card.word).assertExists()
+        compose.onNodeWithText(card.translation).assertDoesNotExist()
+        compose.onNodeWithText("Подсказка 0/4").assertExists()
+    }
+
     @Test fun writingDoesNotLeakReadingSentenceBeforeChecking() {
         val vm = LexiconViewModel(app)
         compose.setContent { LexiconTheme { ReviewSession(ReviewMode.WRITING, listOf(card), emptyList(),
