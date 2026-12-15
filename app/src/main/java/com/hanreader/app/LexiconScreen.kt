@@ -103,6 +103,7 @@ fun LexiconScreen(vm: LexiconViewModel = viewModel(), reader: ReaderViewModel = 
     // A running review session hides the navigation and takes the whole screen.
     var session by rememberSaveable { mutableStateOf<ReviewMode?>(null) }
     var hanziStudy by rememberSaveable { mutableStateOf(false) }
+    var readingPractice by rememberSaveable { mutableStateOf(false) }
     var wordPractice by rememberSaveable { mutableStateOf(false) }
     // A book sent from another app: import it, then open it.
     val incoming by IncomingBooks.pending.collectAsState()
@@ -197,7 +198,18 @@ fun LexiconScreen(vm: LexiconViewModel = viewModel(), reader: ReaderViewModel = 
             val active = session
             val book = reading
             val statsId = bookStats
-            if (wordPractice) {
+            if (readingPractice && book == null) {
+                BackHandler { readingPractice = false }
+                androidx.compose.runtime.key(selectedLanguage) {
+                    ReadingPracticeScreen(visibleCards, reader, { readingPractice = false }) { id, chapter, sentence ->
+                        readingPractice = false
+                        tab = Tab.READ
+                        readingChapter = chapter
+                        readingPassage = sentence
+                        reading = id
+                    }
+                }
+            } else if (wordPractice) {
                 fun closePractice() {
                     speaker.stop()
                     wordPractice = false
@@ -293,6 +305,7 @@ fun LexiconScreen(vm: LexiconViewModel = viewModel(), reader: ReaderViewModel = 
                                 { session = ReviewMode.WRITING }
                             } else null,
                             onWordPractice = { wordPractice = true },
+                            onReadingPractice = { readingPractice = true },
                         )
                         Tab.WORDS -> DictionaryScreen(
                             cards = visibleCards,

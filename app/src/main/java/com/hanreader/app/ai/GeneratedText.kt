@@ -21,7 +21,18 @@ internal enum class TextModel(val id: String, val label: String) {
     PRO("deepseek-v4-pro", "Pro"), FLASH("deepseek-flash", "Flash")
 }
 
-internal data class TextSpec(val language: String, val level: String, val genre: TextGenre, val length: TextLength, val topic: String) {
+// Request-only vocabulary. GeneratedBook deliberately keeps it out of EPUB metadata and continuations.
+internal data class StoryWords(val targets: List<Pair<String, String>>, val familiar: List<String>) {
+    init {
+        require(targets.size in 1..5 && targets.all { (w, meaning) ->
+            w.isNotBlank() && w.length <= 40 && meaning.isNotBlank() && meaning.length <= 240
+        })
+        require(familiar.size <= 24 && familiar.all { it.isNotBlank() && it.length <= 32 })
+    }
+}
+
+internal data class TextSpec(val language: String, val level: String, val genre: TextGenre, val length: TextLength, val topic: String,
+    val practice: StoryWords? = null) {
     init {
         require(language in Languages.ALL.map { it.tag })
         require(level.isNotBlank() && level.length <= 40 && topic.length <= GeneratedText.TOPIC_LIMIT)
@@ -84,6 +95,12 @@ internal object GeneratedText {
                     japaneseWriting[spec.level]?.let { put("writing_guide", it) }
                 }
                 if (spec.topic.isNotBlank()) put("topic", spec.topic)
+                if (previous == null) spec.practice?.let { words ->
+                    put("targets", JSONArray(words.targets.map { (word, meaning) ->
+                        JSONObject().put("word", word).put("meaning", meaning)
+                    }))
+                    put("familiar", JSONArray(words.familiar))
+                }
                 if (previous != null) {
                     put("synopsis_so_far", previous.synopsis)
                     put("previous_ending", previous.paragraphs.joinToString("\n\n").takeLast(2500))
@@ -116,6 +133,14 @@ internal object GeneratedText {
                 throw AiFailure("DeepSeek прислал японский текст почти целиком каной. Можно попробовать ещё раз.")
             }
         }
+        val missing = spec.practice?.targets.orEmpty().map { it.first }.filterNot { word ->
+            chapter.paragraphs.any { paragraph ->
+                com.hanreader.app.WritingExercise.occurrences(paragraph, word, spec.language)
+                    .any { paragraph.substring(it).equals(word, ignoreCase = true) }
+            }
+        }
+        if (missing.isNotEmpty()) throw AiFailure("В тексте нет слов в заданной форме — " +
+            missing.joinToString(" · ") + ". Книга не добавлена. Повторный запрос оплачивается отдельно.")
         return chapter
     }
 

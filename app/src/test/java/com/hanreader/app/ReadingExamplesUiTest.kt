@@ -117,6 +117,8 @@ class ReadingExamplesUiTest {
             await { runBlocking { db.cardDao().allCards().count { it.practiceResults.isNotEmpty() } == i + 2 } }
             compose.runOnIdle { rows.value = runBlocking { db.cardDao().allCards() } }
         }
+        // The third grade triggers background selection. Wait for the prompt, not a particular answer.
+        await { compose.onAllNodesWithText("Показать перевод").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText(card.word).assertExists()
         compose.onNodeWithText(card.translation).assertDoesNotExist()
         compose.onNodeWithText("Подсказка 0/4").assertExists()

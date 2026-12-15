@@ -43,7 +43,8 @@ import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-internal fun GeneratedTextSheet(vm: ReaderViewModel, onOpen: (Long, Int) -> Unit, onDismiss: () -> Unit) {
+internal fun GeneratedTextSheet(vm: ReaderViewModel, onOpen: (Long, Int) -> Unit, onDismiss: () -> Unit,
+    practice: com.hanreader.app.ai.StoryWords? = null) {
     val language = Languages.current
     val library by vm.library.collectAsState()
     val mark by vm.levelMark.collectAsState()
@@ -70,7 +71,7 @@ internal fun GeneratedTextSheet(vm: ReaderViewModel, onOpen: (Long, Int) -> Unit
     var level by rememberSaveable(language.tag, mark.system) { mutableStateOf(levels.getOrElse(mark.level - 1) { levels.first() }) }
     var genre by rememberSaveable { mutableStateOf(TextGenre.STORY) }
     var length by rememberSaveable { mutableStateOf(TextLength.SHORT) }
-    var model by rememberSaveable { mutableStateOf(TextModel.PRO) }
+    var model by rememberSaveable { mutableStateOf(if (practice == null) TextModel.PRO else TextModel.FLASH) }
     var topic by rememberSaveable { mutableStateOf("") }
     val busy = generation == TextGeneration.Running
     val stories = remember(library) { library.filter { GeneratedBook.isGenerated(it.fileName) } }
@@ -88,7 +89,13 @@ internal fun GeneratedTextSheet(vm: ReaderViewModel, onOpen: (Long, Int) -> Unit
             .padding(horizontal = 24.dp).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("Создать текст", style = MaterialTheme.typography.titleLarge)
             Text(language.title, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (stories.isNotEmpty()) {
+            if (practice != null) {
+                Text("Слова для рассказа", style = MaterialTheme.typography.titleSmall)
+                practice.targets.forEach { (word, meaning) -> Text("$word — $meaning") }
+                if (practice.familiar.isNotEmpty()) Text("Знакомые слова · " + practice.familiar.joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall)
+            }
+            if (practice == null && stories.isNotEmpty()) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(!continuing, { continuing = false; vm.clearTextGeneration() }, { Text("Новый текст") }, enabled = !busy)
                     FilterChip(continuing, { continuing = true; vm.clearTextGeneration() }, { Text("Продолжение") }, enabled = !busy)
@@ -120,7 +127,8 @@ internal fun GeneratedTextSheet(vm: ReaderViewModel, onOpen: (Long, Int) -> Unit
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextModel.entries.forEach { value -> FilterChip(model == value, { model = value }, { Text(value.label) }, enabled = !busy) }
             }
-            Text(if (continuing) "DeepSeek получит конспект и конец предыдущей главы. Запрос оплачивается с твоего API-баланса."
+            Text(if (practice != null) "DeepSeek получит параметры, тему, показанные слова и значения. Запрос оплачивается с твоего API-баланса."
+                else if (continuing) "DeepSeek получит конспект и конец предыдущей главы. Запрос оплачивается с твоего API-баланса."
                 else "DeepSeek получит выбранные параметры и тему. Запрос оплачивается с твоего API-баланса.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (!connected) TextButton({ showSettings = true }, enabled = !busy) { Text("Настроить DeepSeek") }
@@ -129,7 +137,7 @@ internal fun GeneratedTextSheet(vm: ReaderViewModel, onOpen: (Long, Int) -> Unit
 
             Button(
                 onClick = {
-                    val spec = if (!continuing) TextSpec(language.tag, level, genre, length, topic.trim()) else null
+                    val spec = if (!continuing) TextSpec(language.tag, level, genre, length, topic.trim(), practice) else null
                     vm.requestGeneratedText(spec, otherChapter?.id, model)
                 },
                 enabled = connected && hasQuota && !busy && (!continuing || otherChapter != null),

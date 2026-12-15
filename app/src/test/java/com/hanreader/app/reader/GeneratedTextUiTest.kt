@@ -4,6 +4,8 @@ import android.app.Application
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -39,7 +41,10 @@ import javax.crypto.KeyGenerator
 class GeneratedTextUiTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
-    @Test fun selectingGenreAndLevelSendsTheRequestAndOpensTheSavedBook() {
+    @Test fun selectingGenreAndLevelSendsTheRequestAndOpensTheSavedBook() = generate(false)
+    @Test fun practiceShowsOriginalAndSendsSelectedSenseOnlyAfterConfirmation() = generate(true)
+
+    private fun generate(practice: Boolean) {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val previous = Languages.current
         val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
@@ -56,7 +61,23 @@ class GeneratedTextUiTest {
         try {
             Languages.current = Languages.SPANISH
             val vm = ReaderViewModel(app, ai)
-            compose.setContent { LexiconTheme { GeneratedTextSheet(vm, { id, chapter -> opened.set(id to chapter) }, {}) } }
+            if (practice) {
+                val card = com.hanreader.app.WordCard(1, "es-ES", "llave", "", "ключ", "Mi llave.", "Мой ключ.")
+                compose.setContent { LexiconTheme {
+                    com.hanreader.app.ReadingPracticeScreen(listOf(card), vm, {}) { id, chapter, _ ->
+                        opened.set(id to chapter)
+                    }
+                } }
+                compose.waitUntil(15_000) {
+                    shadowOf(Looper.getMainLooper()).idle()
+                    compose.onAllNodesWithText("Открыть отрывки").fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNodeWithText("Открыть отрывки").performScrollTo().performClick()
+                compose.onNodeWithText("Mi llave.").assertExists()
+                compose.onNodeWithText("Рассказ с DeepSeek · 1/5").performClick()
+                compose.onNodeWithText("llave — ключ").assertExists()
+                assertEquals(null, sent)
+            } else compose.setContent { LexiconTheme { GeneratedTextSheet(vm, { id, chapter -> opened.set(id to chapter) }, {}) } }
             for (label in listOf("A2", "Хоррор", "Flash")) {
                 val chip = compose.onNodeWithText(label).performScrollTo()
                 chip.performSemanticsAction(SemanticsActions.OnClick)
@@ -69,6 +90,8 @@ class GeneratedTextUiTest {
             }
             val (model, request) = checkNotNull(sent)
             val (id, chapter) = checkNotNull(opened.get()) { "Generation state: ${vm.textGeneration.value}" }
+            assertEquals(practice, request.has("targets"))
+            if (practice) assertEquals("ключ", request.getJSONArray("targets").getJSONObject(0).getString("meaning"))
             assertEquals(TextModel.FLASH.id, model)
             assertEquals("A2", request.getString("level"))
             assertEquals("Хоррор", request.getString("genre"))
