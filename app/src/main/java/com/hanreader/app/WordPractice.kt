@@ -32,6 +32,7 @@ internal enum class WordPracticeSkill(val title: String, val prompt: String) {
     Listening("Понимание на слух", "Прослушай слово и вспомни его значение."),
     Reverse("Обратные карточки", "Вспомни слово по переводу."),
     Cloze("Слово в предложении", "Восстанови слово на месте пропуска."),
+    Collocation("Словосочетания", "Восстанови пропущенную часть выражения."),
     Use("Употребление", "Напиши своё предложение с этим словом."),
 }
 
@@ -101,6 +102,7 @@ internal fun WordPracticePanel(card: WordCard) {
     row("Узнавание", WordPractice.recognition(card.practiceResults))
     for (skill in listOf(WordPracticeSkill.Meaning, WordPracticeSkill.Listening)) row(skill.title, results[skill])
     Text("Активный словарь", style = MaterialTheme.typography.titleMedium)
+    if (card.language.startsWith("en")) row(WordPracticeSkill.Collocation.title, results[WordPracticeSkill.Collocation])
     for (skill in listOf(WordPracticeSkill.Reverse, WordPracticeSkill.Cloze, WordPracticeSkill.Use,
         WordPracticeSkill.Pronunciation)) row(skill.title, results[skill])
 }
@@ -113,10 +115,17 @@ internal fun WordPracticeSession(cards: List<WordCard>, contexts: List<CardExamp
     var answered by rememberSaveable { mutableStateOf(0) }
     var skipped by rememberSaveable { mutableStateOf(0) }
     val mode = skill
+    val english = cards.firstOrNull()?.language?.startsWith("en") == true
+    val context = androidx.compose.ui.platform.LocalContext.current
     if (mode == null) {
         AlertDialog(onDismissRequest = onClose, title = { Text("Навыки слов") }, text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                for (item in WordPracticeSkill.entries) OutlinedButton(onClick = { skill = item },
+                if (english) Text("Восстанавливай части выражений из своих примеров. После ошибки повторится тот же пропуск.",
+                    style = MaterialTheme.typography.bodySmall)
+                val items = if (english) listOf(WordPracticeSkill.Collocation) + WordPracticeSkill.entries.filterNot {
+                    it == WordPracticeSkill.Collocation
+                } else WordPracticeSkill.entries.filterNot { it == WordPracticeSkill.Collocation }
+                for (item in items) OutlinedButton(onClick = { skill = item },
                     modifier = Modifier.fillMaxWidth()) { Text(item.title) }
             }
         }, confirmButton = { TextButton(onClick = onClose) { Text("Закрыть") } })
@@ -125,6 +134,11 @@ internal fun WordPracticeSession(cards: List<WordCard>, contexts: List<CardExamp
     val ids = queue
     if (ids == null) {
         LaunchedEffect(mode) {
+            if (english && mode in SkillPractice.directions) {
+                try { com.hanreader.app.en.EnEngine.warmUp(context.applicationContext).await() }
+                catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (_: Exception) { /* Saved expressions still work offline without dictionary analysis. */ }
+            }
             queue = withContext(Dispatchers.Default) { SkillPractice.manualQueue(cards, contexts, mode) }
         }
         Text("Подбираем слова…")
@@ -135,6 +149,7 @@ internal fun WordPracticeSession(cards: List<WordCard>, contexts: List<CardExamp
         val empty = answered + skipped == 0
         AlertDialog(onDismissRequest = onClose, title = { Text(if (empty) "Нет подходящих слов" else "Тренировка завершена") },
             text = { Text(when {
+                empty && mode == WordPracticeSkill.Collocation -> "Сохрани выражение вместе с примером из книги, например look up в She looked it up."
                 empty && mode == WordPracticeSkill.Cloze -> "Сохрани слово с предложением, в котором его можно скрыть."
                 empty -> "Добавь в словарь слова с переводом."
                 else -> "Проверено слов · $answered" + if (skipped > 0) "\nПропущено · $skipped" else ""

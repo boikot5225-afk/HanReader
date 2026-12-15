@@ -88,6 +88,11 @@ fun ReviewSession(
     onExit: () -> Unit
 ) {
     val writingMode = mode == ReviewMode.WRITING
+    val app = LocalContext.current.applicationContext
+    LaunchedEffect(language, settings.mixedPractice, writingMode) {
+        if (language.startsWith("en") && settings.mixedPractice && !writingMode)
+            com.hanreader.app.en.EnEngine.warmUp(app)
+    }
     // Stop speech when leaving the session as well as when changing cards.
     DisposableEffect(speaker) {
         onDispose { speaker.stop() }

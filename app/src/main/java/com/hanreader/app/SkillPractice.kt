@@ -1,5 +1,7 @@
 package com.hanreader.app
 
+import com.hanreader.app.en.EnglishPractice
+
 /** The prompt and the expected inflected form belong to one particular example. */
 internal data class SkillTask(
     val card: WordCard,
@@ -7,12 +9,14 @@ internal data class SkillTask(
     val sentence: String? = null,
     val gap: String? = null,
     val answer: String = card.word,
-    val exampleId: Long = 0
+    val exampleId: Long = 0,
+    val phrase: String? = null,
+    val phraseMeaning: String? = null
 )
 
 /** Extra tasks have their own clocks. They never consume a new word or move a reading/writing due date. */
 internal object SkillPractice {
-    val directions = listOf(WordPracticeSkill.Listening, WordPracticeSkill.Reverse, WordPracticeSkill.Cloze)
+    val directions = listOf(WordPracticeSkill.Listening, WordPracticeSkill.Reverse, WordPracticeSkill.Cloze, WordPracticeSkill.Collocation)
     const val EVERY = 3
     const val MAX_PER_SESSION = 5
     private const val MINUTE = 60_000L
@@ -55,24 +59,36 @@ internal object SkillPractice {
         if (card.word.isBlank() || card.translation.isBlank()) return null
         if (skill == WordPracticeSkill.Reverse && WritingExercise.occurrences(card.translation, card.word, card.language).isNotEmpty())
             return null
-        if (skill != WordPracticeSkill.Cloze) return SkillTask(card, skill)
+        if (skill == WordPracticeSkill.Collocation) return EnglishPractice.task(card, examples)
+        val reverse = skill == WordPracticeSkill.Reverse && card.language.startsWith("en")
+        if (!reverse && skill != WordPracticeSkill.Cloze) return SkillTask(card, skill)
         val rows = examples.filter { it.cardId == card.id }.ifEmpty {
             listOf(CardExample(cardId = card.id, example = card.example, exampleTranslation = card.exampleTranslation))
         }
         val start = rows.indexOfFirst { it.id == lastId } + 1
-        for (i in rows.indices) cloze(card, rows[(start + i) % rows.size])?.let { return it }
-        return null
+        for (i in rows.indices) cloze(card, rows[(start + i) % rows.size])?.let {
+            return if (reverse) it.copy(skill = skill, answer = card.word) else it
+        }
+        return if (reverse) SkillTask(card, skill) else null
     }
 
     fun manualQueue(cards: List<WordCard>, examples: List<CardExample>, skill: WordPracticeSkill): LongArray {
         val byCard = examples.groupBy { it.cardId }
-        val valid = cards.filter { skill !in directions || task(it, skill, byCard[it.id].orEmpty()) != null }
-        return valid.filter { it.introducedAt != 0L }.ifEmpty { valid }.shuffled()
-            .map { it to (WordPractice.read(it.practiceResults)[skill]?.attempts ?: 0) }
-            .sortedBy { it.second }.distinctBy { it.first.word }.take(5).map { it.first.id }.toLongArray()
+        fun pick(pool: List<WordCard>): List<Long> {
+            val ranked = pool.shuffled().map { card ->
+                val weak = skill == WordPracticeSkill.Collocation &&
+                    CardHistory.read(card.practiceResults).firstOrNull { it.skill == skill.name }?.correct == false
+                card to if (weak) -1 else (WordPractice.read(card.practiceResults)[skill]?.attempts ?: 0)
+            }.sortedBy { it.second }
+            return ranked.asSequence().map { it.first }
+                .filter { skill !in directions || task(it, skill, byCard[it.id].orEmpty()) != null }
+                .distinctBy { it.word }.take(5).map { it.id }.toList()
+        }
+        val (introduced, fresh) = cards.partition { it.introducedAt != 0L }
+        return pick(introduced).ifEmpty { pick(fresh) }.toLongArray()
     }
 
-    private data class Option(val task: SkillTask, val weak: Boolean, val attempts: Int, val last: Long, val tie: Int)
+    private data class Option(val card: WordCard, val skill: WordPracticeSkill, val exampleId: Long, val weak: Boolean, val attempts: Int, val last: Long, val tie: Int)
 
     /** Choose one task for a gap between regular reviews. Weak skills get priority only once due. */
     fun choose(cards: List<WordCard>, examples: List<CardExample>, exclude: Set<String>, now: Long,
@@ -87,7 +103,8 @@ internal object SkillPractice {
                 val recognition = history.firstOrNull { it.skill == ReviewMode.RECOGNITION.name }
                 if (recognition?.correct == false) continue
                 val counts = WordPractice.read(card.practiceResults)
-                for ((index, skill) in directions.withIndex()) {
+                val modes = if (card.language.startsWith("en")) directions else directions.dropLast(1)
+                for ((index, skill) in modes.withIndex()) {
                     if (skill == WordPracticeSkill.Listening && !audioReady) continue
                     val rows = history.filter { it.skill == skill.name }
                     val last = rows.firstOrNull()
@@ -97,13 +114,13 @@ internal object SkillPractice {
                         val grade = last.grade ?: if (last.correct) RecallGrade.GOOD else RecallGrade.AGAIN
                         if (now - last.time < interval(rows.drop(1), grade)) continue
                     }
-                    val next = task(card, skill, byId[card.id].orEmpty(), last?.exampleId ?: 0) ?: continue
-                    yield(Option(next, last?.correct == false, counts[skill]?.attempts ?: 0,
-                        last?.time ?: 0L, Math.floorMod(index - turn, directions.size)))
+                    yield(Option(card, skill, last?.exampleId ?: 0, last?.correct == false,
+                        counts[skill]?.attempts ?: 0, last?.time ?: 0L, Math.floorMod(index - turn, modes.size)))
                 }
             }
         }
-        return options.minWithOrNull(compareByDescending<Option> { it.weak }.thenBy { it.attempts }
-            .thenBy { it.last }.thenBy { it.tie }.thenBy { it.task.card.id })?.task
+        return options.sortedWith(compareByDescending<Option> { it.weak }.thenBy { it.attempts }
+            .thenBy { it.last }.thenBy { it.tie }.thenBy { it.card.id })
+            .firstNotNullOfOrNull { task(it.card, it.skill, byId[it.card.id].orEmpty(), it.exampleId) }
     }
 }

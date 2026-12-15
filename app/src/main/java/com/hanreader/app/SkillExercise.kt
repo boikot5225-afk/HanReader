@@ -23,7 +23,11 @@ internal fun SkillExercise(
     val recall = task.skill == WordPracticeSkill.Reverse
     val history = remember(task) { CardHistory.read(card.practiceResults).filter { it.skill == task.skill.name } }
     var revealed by rememberSaveable { mutableStateOf(false) }
-    var assisted by rememberSaveable { mutableStateOf(false) }
+    val phrase = task.phrase
+    val steps = remember(task) {
+        if (!audio && card.language.startsWith("en")) com.hanreader.app.en.EnglishPractice.hints(task) else emptyList()
+    }
+    var hints by rememberSaveable { mutableIntStateOf(0) }
     var input by rememberSaveable { mutableStateOf("") }
     var heard by remember { mutableStateOf(false) }
     var waiting by remember { mutableStateOf(false) }
@@ -42,7 +46,6 @@ internal fun SkillExercise(
             playbackFailed = true
         }
     }
-    val hints = if (assisted) 1 else 0
     val canReveal = !audio || heard
     Column(Modifier.fillMaxSize().imePadding().padding(horizontal = 18.dp, vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
@@ -71,7 +74,9 @@ internal fun SkillExercise(
                     fontFamily = WordFont, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
             }
             if (!revealed) {
-                if (assisted) Text(when {
+                if (steps.isNotEmpty()) steps.take(hints).forEach { hint ->
+                    Text(hint, color = MaterialTheme.colorScheme.primary, textAlign = TextAlign.Center)
+                } else if (hints > 0) Text(when {
                     audio -> card.reading.takeIf { it.isNotBlank() && !it.equals(card.word, true) }
                         ?: partialGloss(card.translation, 2)
                     recall -> partialGloss(task.answer, 2)
@@ -84,14 +89,19 @@ internal fun SkillExercise(
             } else {
                 HorizontalDivider()
                 Text(task.answer, fontFamily = WordFont, style = MaterialTheme.typography.headlineMedium)
-                if (!task.answer.equals(card.word, true)) Text(card.word, fontFamily = WordFont)
-                if (card.reading.isNotBlank()) Text(card.reading, style = MaterialTheme.typography.titleMedium)
-                if (!recall) Text(card.translation, textAlign = TextAlign.Center)
+                if (phrase != null) {
+                    Text(phrase, fontFamily = WordFont, style = MaterialTheme.typography.titleLarge)
+                    task.phraseMeaning?.takeIf { it.isNotBlank() }?.let { Text(it, textAlign = TextAlign.Center) }
+                } else {
+                    if (!task.answer.equals(card.word, true)) Text(card.word, fontFamily = WordFont)
+                    if (card.reading.isNotBlank()) Text(card.reading, style = MaterialTheme.typography.titleMedium)
+                    if (!recall) Text(card.translation, textAlign = TextAlign.Center)
+                }
                 task.sentence?.let { Text(it, fontFamily = WordFont, textAlign = TextAlign.Center) }
                 if (input.isNotBlank()) Text(if (WritingExercise.matches(input, task.answer)) "Ответ совпал"
                     else "Твой вариант · $input\nСравни с оригиналом и оцени ответ.",
                     textAlign = TextAlign.Center)
-                if (!audio) SpeakButton("Слово", { speaker.speak(card.word, card.language) })
+                if (!audio) SpeakButton(if (phrase == null) "Слово" else "Выражение", { speaker.speak(phrase ?: card.word, card.language) })
                 task.sentence?.let { sentence -> SpeakButton("Фраза", { speaker.speak(sentence, card.language) }) }
                 Text("Оценка относится только к этому навыку.", style = MaterialTheme.typography.bodySmall)
             }
@@ -104,7 +114,9 @@ internal fun SkillExercise(
                 }
             }
         } else {
-            if (!assisted) TextButton(enabled = canReveal, onClick = { assisted = true }) { Text("Подсказка") }
+            if (hints < steps.size.coerceAtLeast(1)) TextButton(enabled = canReveal, onClick = { hints++ }) {
+                Text(if (steps.size > 1) "Подсказка $hints/${steps.size}" else "Подсказка")
+            }
             BigButton("Показать ответ", enabled = canReveal, onClick = {
                 focus.clearFocus()
                 speaker.stop()

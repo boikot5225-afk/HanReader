@@ -138,6 +138,29 @@ class ReadingExamplesUiTest {
         compose.runOnIdle { assertTrue(skipped) }
     }
 
+    @Test fun englishCollocationHidesOnlyOnePartAndGradesWithHints() {
+        val english = card.copy(language = "en-US", word = "account", translation = "счёт",
+            example = "We took into account the cost.")
+        val task = com.hanreader.app.en.EnglishPractice.task(english, emptyList(), null)!!
+        var result: Pair<RecallGrade, Int>? = null
+        compose.setContent { LexiconTheme {
+            SkillExercise(task, speaker, { fail() }) { grade, hints -> result = grade to hints }
+        } }
+        compose.onNodeWithText("We took ____ account the cost.").assertExists()
+        compose.onNodeWithText("into").assertDoesNotExist()
+        compose.onNodeWithText("Подсказка 0/4").performClick()
+        compose.onNodeWithText("принимать во внимание").assertExists()
+        compose.onNodeWithText("Подсказка 1/4").performClick()
+        compose.onNodeWithText("Мой ответ · необязательно").performTextInput("into")
+        compose.onNodeWithText("Показать ответ").performClick()
+        compose.onNodeWithText("Ответ совпал").assertExists()
+        compose.onNodeWithText("take into account").assertExists()
+        compose.onNodeWithText("счёт").assertDoesNotExist()
+        compose.onNodeWithText("Помню").assertDoesNotExist()
+        compose.onNodeWithText("С подсказкой").performClick()
+        compose.runOnIdle { assertEquals(RecallGrade.HELPED to 2, result) }
+    }
+
     @Test fun manualClozeHidesWordAndRestrictsGradesAfterHint() {
         var saved: Pair<RecallGrade, Int>? = null
         compose.setContent { LexiconTheme {
