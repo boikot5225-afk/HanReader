@@ -14,6 +14,7 @@ import com.hanreader.app.KnownWord
 import com.hanreader.app.isLearned
 import com.hanreader.app.LexiconDatabase
 import com.hanreader.app.ReaderSave
+import com.hanreader.app.contextSense
 import com.hanreader.app.WordCard
 import com.hanreader.app.ai.AiFailure
 import com.hanreader.app.ai.TextModel
@@ -197,7 +198,7 @@ class ReaderViewModel @JvmOverloads constructor(app: Application,
                 val now = System.currentTimeMillis()
                 val fresh = cards.getById(card.id) ?: return@withTransaction
                 if (remembered && !StudyStages.canConfirm(fresh, now)) return@withTransaction
-                cards.update(com.hanreader.app.ReviewSchedule.rate(fresh, remembered, now, com.hanreader.app.ReviewMode.RECOGNITION))
+                cards.update(com.hanreader.app.CardHistory.rate(fresh, remembered, now, com.hanreader.app.ReviewMode.RECOGNITION))
                 db.statsDao().addReview(com.hanreader.app.lang.LanguageDays.key(ReadingStats.today()))
             }
         }
@@ -1386,7 +1387,10 @@ class ReaderViewModel @JvmOverloads constructor(app: Application,
                             }
                         val sentence = VocabularyStats.firstSentence(c, w.word, engine) ?: w.word
                         val reading = engine.reading(w.word) ?: w.pinyin
-                        val translation = engine.cardTranslation(w.word) ?: w.gloss
+                        val contextual = if (engine is ZhEngine) withContext(Dispatchers.Default) {
+                            engine.contextSense(w.word, sentence)
+                        } else null
+                        val translation = contextual ?: engine.cardTranslation(w.word) ?: w.gloss
                         val isNew = cards.saveFromReader(
                             STUDY_LANGUAGE,
                             ReaderSave(w.word, reading, translation, sentence, book.id, book.title, c.index, c.title)

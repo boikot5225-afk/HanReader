@@ -45,8 +45,9 @@ internal data class HanziConstruction(
     val parts: List<String>,
     val given: Int,
     val choices: List<String>,
+    val target: Int? = null,
 ) {
-    val toFill: List<Int> get() = parts.indices.filter { it != given }
+    val toFill: List<Int> get() = target?.let(::listOf) ?: parts.indices.filter { it != given }
 }
 
 internal fun HanziStructure.slotLabels(): List<String> = when (this) {
@@ -97,18 +98,19 @@ internal fun HanziConstructor(
     model: HanziCharacterData? = null,
     entry: HanziStructureEntry? = null,
     actionLabel: String = "Написать по памяти",
-    onComplete: () -> Unit,
+    onComplete: (Boolean) -> Unit,
     onSkip: () -> Unit,
 ) {
     var filled by rememberSaveable(exercise) { mutableIntStateOf(0) }
+    var firstTry by rememberSaveable(exercise) { mutableStateOf(true) }
     var incorrect by rememberSaveable(exercise) { mutableStateOf(false) }
     var finishing by rememberSaveable(exercise) { mutableStateOf(false) }
     val pending = exercise.toFill.getOrNull(filled)
-    val visible = exercise.toFill.take(filled).toSet() + exercise.given
+    val visible = exercise.parts.indices - exercise.toFill.drop(filled).toSet()
     val labels = exercise.structure.slotLabels()
     val shapes = remember(exercise, model, entry) {
         if (model == null || entry == null) emptyMap() else exercise.parts.withIndex()
-            .filter { it.value.length > 1 }.associate { (index, part) ->
+            .filter { it.value.length > 1 || entry.sign == "暴" && it.value == "水" }.associate { (index, part) ->
                 part to componentShape(model, entry.strokesFor(index))
             }
     }
@@ -151,7 +153,10 @@ internal fun HanziConstructor(
                         if (choice == exercise.parts[active]) {
                             filled++
                             incorrect = false
-                        } else incorrect = true
+                        } else {
+                            incorrect = true
+                            firstTry = false
+                        }
                     }) { ConstructorGlyph(choice, shapes) }
                 }
             }
@@ -159,7 +164,7 @@ internal fun HanziConstructor(
         } else Button(enabled = !finishing, onClick = {
             if (!finishing) {
                 finishing = true
-                onComplete()
+                onComplete(firstTry)
             }
         }) { Text(actionLabel) }
     }

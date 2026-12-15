@@ -60,6 +60,23 @@ class ReadingExamplesUiTest {
         compose.onNodeWithText(sentence).assertDoesNotExist()
         compose.onNodeWithText("Показать перевод").assertExists()
     }
+    @Test fun skipAndCheckDoesNotPenalizeOrResetTheCard() {
+        val vm = LexiconViewModel(app)
+        compose.setContent { LexiconTheme { ReviewSession(ReviewMode.RECOGNITION, listOf(card), emptyList(),
+            card.language, speaker, vm, LearningSettings(card.language), System.currentTimeMillis(), {}, {}) } }
+        compose.onNodeWithText("Показать перевод").performClick()
+        compose.onNodeWithText("Пропустить и проверить перевод").performScrollTo().performClick()
+        compose.onNodeWithText("Уточнить").performScrollTo().performClick()
+        compose.onNodeWithText("Значение в этом примере").performScrollTo()
+            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetText) {
+                it(androidx.compose.ui.text.AnnotatedString("пёс"))
+            }
+        await { compose.onAllNodesWithText("Сохранить").fetchSemanticsNodes().any { isEnabled().matches(it) } }
+        compose.onNodeWithText("Сохранить").performScrollTo().performClick()
+        await { runBlocking { db.cardDao().getById(card.id)?.translation == "пёс" } }
+        assertEquals(card.copy(translation = "пёс"), runBlocking { db.cardDao().getById(card.id) })
+    }
+
     @Test fun writingDoesNotLeakReadingSentenceBeforeChecking() {
         val vm = LexiconViewModel(app)
         compose.setContent { LexiconTheme { ReviewSession(ReviewMode.WRITING, listOf(card), emptyList(),

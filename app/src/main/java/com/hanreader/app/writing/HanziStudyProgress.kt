@@ -66,6 +66,9 @@ internal data class HanziProfile(
     val lapses: Int = 0,
     val hintsUsed: Int = 0,
     val practice: HanziPracticeHistory = HanziPracticeHistory(),
+    val technique: RecallCount = RecallCount(),
+    val mnemonic: String = "",
+    val learning: HanziLearning = HanziLearning(),
 ) {
     val stage: LearningStage get() {
         val memory = skill(HanziSkill.Memory)
@@ -136,9 +139,10 @@ internal data class HanziProfile(
  * A component (氵, 攵, 青) across all signs: its own interval and the signs where it was forgotten.
  * A sign written correctly later leaves [misses]; a weak component gets its own exercises.
  */
-internal data class HanziPartProgress(val progress: HanziSkillProgress = HanziSkillProgress(), val misses: List<String> = emptyList()) {
+internal data class HanziPartProgress(val progress: HanziSkillProgress = HanziSkillProgress(), val misses: List<String> = emptyList(),
+    val accuracy: RecallCount = RecallCount()) {
     fun record(passed: Boolean, sign: String?, now: Long) = HanziPartProgress(progress.rate(passed, now),
-        if (passed) misses - sign.orEmpty() else (listOfNotNull(sign) + misses).distinct().take(8))
+        if (passed) misses - sign.orEmpty() else (listOfNotNull(sign) + misses).distinct().take(8), accuracy.add(passed))
 
     fun written(sign: String) = if (sign in misses) copy(misses = misses - sign) else this
 
@@ -159,7 +163,7 @@ internal class HanziProgressStore(context: Context, script: WritingScript = Writ
 
     fun savePart(part: String, value: HanziPartProgress) {
         val json = JSONObject().put("skill", JSONArray().put(value.progress.successes).put(value.progress.attempts).put(value.progress.due))
-            .put("misses", JSONArray(value.misses))
+            .put("misses", JSONArray(value.misses)).put("accuracy", value.accuracy.encodeCount())
         partStorage.edit().putString(part, json.toString()).apply()
     }
 
@@ -176,6 +180,9 @@ internal class HanziProgressStore(context: Context, script: WritingScript = Writ
             .put("correction", profile.correction?.let(::encodeMistake))
             .put("hard", profile.hard).put("recent", profile.recent.joinToString("") { if (it) "1" else "0" })
             .put("lapses", profile.lapses).put("hintsUsed", profile.hintsUsed)
+            .put("technique", JSONArray().put(profile.technique.checks).put(profile.technique.correct))
+            .put("mnemonic", profile.mnemonic)
+            .put("learning", profile.learning.encode())
             .put("practice", profile.practice.takeUnless { it == HanziPracticeHistory() }?.encode())
         storage.edit().putString(sign, json.toString()).apply()
     }
@@ -266,7 +273,9 @@ internal class HanziProgressStore(context: Context, script: WritingScript = Writ
             (0 until history.length()).mapNotNull { history.optJSONObject(it)?.let(::decodeMistake) },
             json.optJSONObject("correction")?.let(::decodeMistake), json.optBoolean("hard"),
             json.optString("recent").takeLast(8).map { it == '1' }, json.optInt("lapses"),
-            json.optInt("hintsUsed").coerceAtLeast(0), HanziPracticeHistory.decode(json.optJSONObject("practice")))
+            json.optInt("hintsUsed").coerceAtLeast(0), HanziPracticeHistory.decode(json.optJSONObject("practice")),
+            json.optJSONArray("technique")?.let { RecallCount(it.optInt(0), it.optInt(1)) } ?: RecallCount(),
+            json.optString("mnemonic").take(240), HanziLearning.decode(json.optJSONObject("learning")))
     }.getOrNull()
 
     private fun decodePart(value: String): HanziPartProgress? = runCatching {
@@ -274,7 +283,7 @@ internal class HanziProgressStore(context: Context, script: WritingScript = Writ
         val data = json.getJSONArray("skill")
         val misses = json.optJSONArray("misses") ?: JSONArray()
         HanziPartProgress(HanziSkillProgress(data.optInt(0), data.optInt(1), data.optLong(2)),
-            (0 until misses.length()).mapNotNull { misses.optString(it).ifBlank { null } })
+            (0 until misses.length()).mapNotNull { misses.optString(it).ifBlank { null } }, json.optJSONArray("accuracy").readCount())
     }.getOrNull()
 
     private companion object {

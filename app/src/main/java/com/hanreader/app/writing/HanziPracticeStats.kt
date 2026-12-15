@@ -44,7 +44,12 @@ internal data class HanziPracticeHistory(
 
     fun hint(now: Long, mode: HanziPracticeMode): HanziPracticeHistory {
         val stats = modes[mode] ?: HanziPracticeStats()
-        return expose(now, mode).copy(modes = modes + (mode to stats.copy(hints = stats.hints + 1)))
+        // The first request after a long break is evidence of failed unaided recall.
+        // Subsequent hints on this attempt do not add more retention checks.
+        val gap = if (lastExposure > 0 && lastMode == mode) HanziRetentionGap.at(now - lastExposure) else null
+        val retention = if (gap == null) stats.retention else stats.retention +
+            (gap to stats.retention.getOrDefault(gap, RecallCount()).add(false))
+        return expose(now, mode).copy(modes = modes + (mode to stats.copy(hints = stats.hints + 1, retention = retention)))
     }
 
     fun check(now: Long, mode: HanziPracticeMode, passed: Boolean, duration: Long, lapse: Boolean,

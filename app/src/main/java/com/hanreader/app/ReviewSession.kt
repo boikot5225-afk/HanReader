@@ -66,7 +66,6 @@ import com.hanreader.app.writing.japaneseWritingPrompt
 import com.hanreader.app.writing.WritingTraceInput
 import com.hanreader.app.writing.rememberRecallData
 import com.hanreader.app.reader.ZhEngine
-import com.hanreader.app.lang.TextOptions
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -94,7 +93,9 @@ fun ReviewSession(
         onDispose { speaker.stop() }
     }
     val plan = ReviewQueue.build(cards, mode, now, dailyLimit = settings.dailyNewWords)
-    val due = plan.due
+    var deferred by remember(mode, language) { mutableStateOf(emptySet<Long>()) }
+    var senseCheck by remember(mode, language) { mutableStateOf<SenseItem?>(null) }
+    val due = plan.due.filterNot { it.id in deferred }
     var skippedCard by remember(mode, language) { mutableStateOf<WordCard?>(null) }
     val skipped = skippedCard
     val current = skipped ?: due.firstOrNull()
@@ -121,11 +122,11 @@ fun ReviewSession(
     // Auto-speech in writing starts only after the answer is shown.
     LaunchedEffect(
         current?.id, activeExample?.id, language, writingAnswerShown,
-        settings.autoSpeech, settings.speechRate, speaker.ready
+        settings.autoSpeech, settings.speechRate, speaker.ready, senseCheck != null
     ) {
         speaker.stop()
         val card = current
-        if (card != null && speaker.ready && (!writingMode || writingAnswerShown)) {
+        if (senseCheck == null && card != null && speaker.ready && (!writingMode || writingAnswerShown)) {
             speaker.rate = settings.speechRate
             speaker.speakAutomatically(
                 card.word, activeExample?.example ?: card.example,
@@ -150,6 +151,10 @@ fun ReviewSession(
         onRated()
     }
 
+    senseCheck?.let { item ->
+        SenseReview(listOf(item)) { senseCheck = null }
+        return
+    }
     val total = done + due.size - if (skipSaving && due.any { it.id == skipped?.id }) 1 else 0
     Column(Modifier.fillMaxSize()) {
         Row(
@@ -206,6 +211,7 @@ fun ReviewSession(
                 Spacer(Modifier.height(8.dp))
                 Text(
                     when {
+                        deferred.isNotEmpty() -> "Повторено · $done. Пропущено без оценки · ${deferred.size}."
                         done > 0 -> "Повторено: $done " + RussianText.plural(done, "слово", "слова", "слов") + "."
                         plan.unseenTotal > 0 && plan.remainingNew == 0 ->
                             "Лимит новых слов на сегодня исчерпан. Плановые повторения остаются доступны."
@@ -321,6 +327,12 @@ fun ReviewSession(
                         onSpeakWord = { speaker.speak(current.word, language) },
                         onSpeakExample = { speaker.speak(exampleText, language) }
                     )
+                    if (revealed && activeExample != null && exampleText.isNotBlank() && exampleText != current.word) {
+                        TextButton(onClick = {
+                            senseCheck = SenseItem(current, activeExample)
+                            deferred = deferred + current.id
+                        }) { Text("Пропустить и проверить перевод") }
+                    }
                 }
                 if ((writingMode && checked || !writingMode && revealed) && !submitted) {
                     ReadingExamplesPanel(current, examples, vm)
@@ -473,6 +485,18 @@ private fun RecognitionCard(
                 Spacer(Modifier.height(10.dp))
                 com.hanreader.app.images.CardPicture(card.id, height = 160.dp)
                 Text(card.translation, style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
+                if (language.startsWith("zh")) {
+                    val context = LocalContext.current
+                    val sense by produceState<String?>(null, card.id, exampleText) {
+                        try {
+                            val engine = ZhEngine.warmUp(context).await()
+                            value = withContext(Dispatchers.Default) { engine.contextSense(card.word, exampleText) }
+                        } catch (e: CancellationException) { throw e }
+                        catch (_: Exception) { value = null }
+                    }
+                    if (sense != null && sense != card.translation) Text("Возможное значение здесь · $sense",
+                        color = MaterialTheme.colorScheme.primary, textAlign = TextAlign.Center)
+                }
                 Text(
                     exampleTranslation,
                     style = MaterialTheme.typography.bodyLarge,
@@ -511,9 +535,7 @@ private fun rememberChineseWritingPrompt(card: WordCard, example: String): Strin
 internal fun chineseWritingPrompt(card: WordCard, example: String, engine: ZhEngine): String {
     if (card.translation != engine.cardTranslation(card.word, card.reading) &&
         card.translation != engine.glossShort(card.word, card.reading)) return card.translation
-    val tokens = engine.chapter(listOf(example), TextOptions())(example).tokens
-    val target = engine.searchForm(card.word)
-    return tokens.singleOrNull { it.text == target }?.contextMeaning ?: card.translation
+    return engine.contextSense(card.word, example) ?: card.translation
 }
 
 @Composable

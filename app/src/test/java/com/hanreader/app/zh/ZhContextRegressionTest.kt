@@ -32,8 +32,16 @@ class ZhContextRegressionTest {
             translation = "связка; пучок", example = example, exampleTranslation = "")
         assertEquals("запах", com.hanreader.app.chineseWritingPrompt(card, example, engine))
         assertEquals("мой перевод", com.hanreader.app.chineseWritingPrompt(card.copy(translation = "мой перевод"), example, engine))
-        assertEquals(card.translation, com.hanreader.app.chineseWritingPrompt(card, "一股力量涌了上来。", engine))
+        assertEquals("сила, мощный импульс", com.hanreader.app.chineseWritingPrompt(card, "一股力量涌了上来。", engine))
     }
+    @Test fun grammaticalSuoIsNotAPlace() {
+        assertTrue(sense(token("乌克兰经济所涉及的问题", "所")).startsWith("частица"))
+        assertTrue(sense(token("他所做的事", "所")).startsWith("частица"))
+        assertTrue(sense(token("他所说的话", "所说")).contains("сказанное"))
+        assertTrue(sense(token("一所学校", "所")).startsWith("счётное"))
+        assertEquals("поток тепла", sense(token("一股热流", "一股")))
+    }
+
     companion object {
         val engine: ZhEngine by lazy {
             val dir=File("src/main/assets/zh")

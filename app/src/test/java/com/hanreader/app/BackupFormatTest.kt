@@ -100,7 +100,8 @@ class BackupFormatTest {
     }
 
     @Test fun wordSkillResultsSurviveBackupAndWritingFailuresAreIndependent() {
-        val listening = WordPractice.grade("", WordPracticeSkill.Listening, true)
+        val records = WordPractice.recognize(WordPractice.recognize("", true), false)
+        val listening = WordPractice.grade(records, WordPracticeSkill.Listening, true)
         val practicing = card.copy(practiceResults = WordPractice.grade(listening, WordPracticeSkill.Use, false))
         val missed = ReviewSchedule.rate(practicing, false, 100_000L, ReviewMode.WRITING)
         val restored = BackupFormat.decode(BackupFormat.encode(Backup(42L, listOf(missed), examples, settings))).cards.single()
@@ -108,6 +109,7 @@ class BackupFormatTest {
         assertEquals(card.writingLapses + 1, restored.writingLapses)
         assertEquals(mapOf(WordPracticeSkill.Listening to WordPracticeResult(1, 1), WordPracticeSkill.Use to WordPracticeResult(1, 0)),
             WordPractice.read(restored.practiceResults))
+        assertEquals(WordPracticeResult(2, 1), WordPractice.recognition(restored.practiceResults))
         assertTrue(WordPractice.hasContext(card, "终于下雨了。"))
         assertTrue(!WordPractice.hasContext(card, "终于。"))
     }

@@ -271,7 +271,10 @@ class LexiconViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             LexiconDatabase.get(getApplication()).withTransaction {
                 val latest = dao.getById(card.id) ?: return@withTransaction
-                dao.update(ReviewSchedule.markAlreadyKnown(latest, mode, System.currentTimeMillis()))
+                if (latest.introducedAt != 0L) return@withTransaction
+                val now = System.currentTimeMillis()
+                dao.update(ReviewSchedule.markAlreadyKnown(latest, mode, now).copy(
+                    practiceResults = CardHistory.add(latest.practiceResults, CardAnswer(now, mode.name, true, known = true))))
                 statsDao.addReview(com.hanreader.app.lang.LanguageDays.key(com.hanreader.app.reader.ReadingStats.today()))
             }
         }
@@ -281,7 +284,8 @@ class LexiconViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             LexiconDatabase.get(getApplication()).withTransaction {
                 val latest = dao.getById(cardId) ?: return@withTransaction
-                dao.updatePractice(cardId, WordPractice.grade(latest.practiceResults, skill, remembered))
+                val results = WordPractice.grade(latest.practiceResults, skill, remembered)
+                dao.updatePractice(cardId, CardHistory.add(results, CardAnswer(System.currentTimeMillis(), skill.name, remembered)))
             }
         }
     }
@@ -293,7 +297,7 @@ class LexiconViewModel(app: Application) : AndroidViewModel(app) {
                 if (ReviewSchedule.dueAt(latest, mode) != ReviewSchedule.dueAt(card, mode) ||
                     ReviewSchedule.successCount(latest, mode) != ReviewSchedule.successCount(card, mode) ||
                     ReviewSchedule.lapses(latest, mode) != ReviewSchedule.lapses(card, mode)) return@withTransaction
-                dao.update(ReviewSchedule.rate(latest, remembered, System.currentTimeMillis(), mode))
+                dao.update(CardHistory.rate(latest, remembered, System.currentTimeMillis(), mode))
                 statsDao.addReview(com.hanreader.app.lang.LanguageDays.key(com.hanreader.app.reader.ReadingStats.today()))
             }
         }

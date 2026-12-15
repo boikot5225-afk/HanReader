@@ -43,6 +43,7 @@ class DeepSeekClient : AiClient {
                             HanziAi.SENTENCES -> HANZI_SENTENCES
                             HanziAi.KANJI_EXPLAIN -> KANJI_EXPLAIN
                             HanziAi.KANJI_SENTENCES -> KANJI_SENTENCES
+                            CardSenseAi.TASK -> CardSenseAi.prompt
                             GeneratedText.TASK -> READING_TEXT
                             MediaTextReview.TASK -> MediaTextReview.prompt
                             DiaryAi.TRANSLATE -> DiaryAi.translatePrompt
@@ -117,6 +118,10 @@ class DeepSeekClient : AiClient {
             Не выдумывай происхождение знака, древние формы и исторические истории. Если не уверен, скажи об этом.
             hint: только если want_hint=true — одна короткая ассоциация для запоминания по компонентам (до 300 символов),
             начни её со слов «Для запоминания:» и не утверждай, что так знак возник. Если want_hint=false — null.
+            Если есть layout, помести строку layout дословно после «Для запоминания:» и добавь короткий зрительный образ.
+            Общая длина hint до 240 символов. Помоги восстановить именно focus, если он указан.
+            Используй знакомый знак из anchors для сравнения, если это уместно. Не меняй расположение частей.
+            При variant=1 предложи другой образ через движение руки, при variant=2 через предмет. Не повторяй avoid.
             Верни только JSON: {"meaning":"…","parts":[{"ids":"…","note":"…"}],"usage":"…","hint":null}.
             Без markdown и дополнительных полей.
         """.trimIndent()
@@ -153,6 +158,10 @@ class DeepSeekClient : AiClient {
             Не выдумывай происхождение знака, древние формы и исторические истории. Если не уверен, скажи об этом.
             hint: только если want_hint=true — одна короткая ассоциация для запоминания по компонентам (до 300 символов),
             начни её со слов «Для запоминания:» и не утверждай, что так знак возник. Если want_hint=false — null.
+            Если есть layout, помести строку layout дословно после «Для запоминания:» и добавь короткий зрительный образ.
+            Общая длина hint до 240 символов. Помоги восстановить именно focus, если он указан.
+            Используй знакомый знак из anchors для сравнения, если это уместно. Не меняй расположение частей.
+            При variant=1 предложи другой образ через движение руки, при variant=2 через предмет. Не повторяй avoid.
             Верни только JSON: {"meaning":"…","parts":[{"ids":"…","note":"…"}],"usage":"…","hint":null}.
             Без markdown и дополнительных полей.
         """.trimIndent()

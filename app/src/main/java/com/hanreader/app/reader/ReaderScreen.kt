@@ -2428,7 +2428,8 @@ internal fun WordSheet(
                 modifier = Modifier.fillMaxWidth().height(56.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    Text(if (isSaved) "Добавить пример к карточке" else if (aiExpression != null) "Сохранить выражение в карточки" else "Сохранить в карточки", style = MaterialTheme.typography.titleMedium)
+                    Text(if (writingCards[saveWord].orEmpty().any { it.translation == primaryMeaning }) "Добавить пример к карточке"
+                        else if (isSaved) "Сохранить отдельное значение" else if (aiExpression != null) "Сохранить выражение в карточки" else "Сохранить в карточки", style = MaterialTheme.typography.titleMedium)
                 }
             }
             status?.let { Text(it, color = MaterialTheme.colorScheme.primary) }

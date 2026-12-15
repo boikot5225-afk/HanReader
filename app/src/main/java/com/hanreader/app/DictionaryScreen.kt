@@ -3,6 +3,7 @@ package com.hanreader.app
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -61,9 +62,9 @@ enum class WordFilter(val title: String) {
 
     fun accepts(card: WordCard): Boolean = when (this) {
         ALL -> true
-        NEW -> card.introducedAt == 0L
-        HARD -> card.totalLapses() > 0
-        LEARNED -> card.isLearned()
+        NEW -> card.introducedAt == 0L && card.recentErrors() == 0
+        HARD -> card.recentErrors() > 0
+        LEARNED -> card.isLearned() && card.recentErrors() == 0
     }
 }
 
@@ -91,6 +92,7 @@ fun DictionaryScreen(
     onImport: () -> Unit,
     onHanziStudy: (() -> Unit)? = null,
 ) {
+    var review by remember(language) { mutableStateOf<List<SenseItem>?>(null) }
     var openId by rememberSaveable(language) { mutableStateOf<Long?>(null) }
     var deleting by remember { mutableStateOf<WordCard?>(null) }
     var exampleTarget by remember { mutableStateOf<ExampleTarget?>(null) }
@@ -113,6 +115,12 @@ fun DictionaryScreen(
         }
     }
 
+    review?.let { items ->
+        Box(Modifier.fillMaxSize().padding(padding)) {
+            SenseReview(items) { review = null }
+        }
+        return
+    }
     Column(Modifier.fillMaxSize().padding(padding)) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp),
@@ -190,6 +198,13 @@ fun DictionaryScreen(
                 Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp)
             ) {
+                if (filtered.isNotEmpty()) item {
+                    TextButton(onClick = { review = senseItems(filtered, examples) }) { Text("Проверить переводы") }
+                }
+                if (filter == WordFilter.HARD) item {
+                    Text("Две ошибки за пять последних попыток одного навыка. Два успеха подряд снимают отметку. Учитываются ответы с версии 0.44.",
+                        style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 12.dp))
+                }
                 if (filtered.isEmpty()) {
                     item {
                         Text(
@@ -226,6 +241,7 @@ fun DictionaryScreen(
             WordDetails(
                 card = sheetCard,
                 contexts = contexts,
+                onReview = { review = senseItems(listOf(sheetCard), contexts) },
                 onSpeak = { speaker.speak(it, language) },
                 onEdit = { editingCard = sheetCard },
                 onAddExample = {
@@ -403,7 +419,7 @@ private fun WordRow(card: WordCard, shape: Shape, showDivider: Boolean, onClick:
                         )
                     }
                 }
-                ProgressDots(card.successfulReviews, hard = card.totalLapses() > 0)
+                ProgressDots(card.successfulReviews, hard = card.recentErrors() > 0)
             }
             if (showDivider) {
                 HorizontalDivider(
@@ -419,6 +435,7 @@ private fun WordRow(card: WordCard, shape: Shape, showDivider: Boolean, onClick:
 private fun WordDetails(
     card: WordCard,
     contexts: List<CardExample>,
+    onReview: () -> Unit,
     onSpeak: (String) -> Unit,
     onEdit: () -> Unit,
     onAddExample: () -> Unit,
@@ -454,6 +471,7 @@ private fun WordDetails(
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         Overline("Примеры · " + contexts.size)
+        TextButton(onClick = onReview) { Text("Проверить значения") }
         contexts.forEachIndexed { index, ctx ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -482,6 +500,7 @@ private fun WordDetails(
         Overline("Прогресс")
         ProgressLine("Узнавание", card.successfulReviews, card.intervalDays, card.recognitionLapses)
         ProgressLine("Письмо", card.writingSuccessfulReviews, card.writingIntervalDays, card.writingLapses)
+        AnswerHistory(card)
         WordPracticePanel(card)
         Spacer(Modifier.height(4.dp))
         TextButton(onClick = onDelete) {
@@ -504,7 +523,7 @@ private fun ProgressLine(title: String, successes: Int, intervalDays: Int, lapse
             Text(title, style = MaterialTheme.typography.bodyLarge)
             Text(
                 (if (intervalDays > 0) "интервал " + RussianText.days(intervalDays) else "ещё не повторялось") +
-                    " · ошибок: " + lapses,
+                    " · ошибок за всё время: " + lapses,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -581,4 +600,33 @@ private fun EditCardDialog(card: WordCard, vm: LexiconViewModel, onClose: () -> 
             TextButton(enabled = !saving, onClick = onClose) { Text("Отмена") }
         }
     )
+}
+
+@Composable
+private fun AnswerHistory(card: WordCard) {
+    val answers = remember(card.practiceResults) { CardHistory.read(card.practiceResults) }
+    var expanded by remember(card.id) { mutableStateOf(false) }
+    val hard = remember(card.practiceResults) { CardHistory.difficulties(card.practiceResults) }
+    if (hard.isNotEmpty()) {
+        val names = answers.distinctBy { it.skill }.filter { it.skill in hard }.joinToString { it.title }
+        Text("Трудно · $names", color = MaterialTheme.colorScheme.primary)
+    }
+    if (answers.isEmpty()) {
+        Text("История ответов появится после следующего повторения.", style = MaterialTheme.typography.bodySmall)
+        return
+    }
+    TextButton(onClick = { expanded = true }) { Text("История ответов · ${answers.size}") }
+    if (expanded) {
+        val format = remember { java.text.SimpleDateFormat("dd.MM.yyyy HH:mm", java.util.Locale.getDefault()) }
+        AlertDialog(onDismissRequest = { expanded = false }, title = { Text("История ответов") }, text = {
+            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 400.dp)) {
+                items(answers.size) { i ->
+                    val row = answers[i]
+                    val grade = when { row.known -> "Уже знаю"; row.correct -> "Помню"; else -> "Не помню" }
+                    Text(format.format(java.util.Date(row.time)), style = MaterialTheme.typography.bodySmall)
+                    Text("${row.title} · $grade", modifier = Modifier.padding(bottom = 10.dp))
+                }
+            }
+        }, confirmButton = { TextButton(onClick = { expanded = false }) { Text("Закрыть") } })
+    }
 }

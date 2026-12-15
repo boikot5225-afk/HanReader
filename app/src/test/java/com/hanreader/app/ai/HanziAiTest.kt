@@ -9,6 +9,23 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class HanziAiTest {
+    @Test fun aPersonalHintMustKeepTheVerifiedLayoutAndBeDifferent() {
+        val parts = listOf(HanziAiPart("扌", "semantic", "рука"), HanziAiPart("斥", "phonetic", null))
+        val input = HanziAi.explainPayload("拆", "chāi", "разбирать", "Лево — право", "扌", parts, emptyList(), true)
+        fun payload(variant: Int, previous: String?) = HanziAi.personalize(input, listOf("Слева", "Справа"),
+            "斥", listOf("诉", "诉"), variant, previous)
+        val first = payload(0, null)
+        assertEquals("斥", first.getString("focus"))
+        assertEquals(1, first.getJSONArray("anchors").length())
+        val valid = HanziAiExplanation("разбирать", emptyList(), null, "Слева 扌, Справа 斥. Рука убирает точку.")
+        assertEquals(valid, HanziAi.checkedExplanation(first, valid))
+        assertThrows(AiResponseFailure::class.java) { HanziAi.checkedExplanation(first, valid.copy(hint = "Слева 扌")) }
+        val next = payload(1, valid.hint)
+        assertThrows(AiResponseFailure::class.java) { HanziAi.checkedExplanation(next, valid) }
+        assertNotEquals(HanziAi.key("m", first), HanziAi.key("m", next))
+        assertEquals(HanziAi.key("m", next), HanziAi.key("m", payload(1, null)))
+    }
+
     @Test fun anExplanationKeepsOnlyTheSentPartsAndAHintOnlyWhenAsked() {
         val reply = """{"meaning":"озеро","parts":[{"ids":"氵","note":"вода"},{"ids":"古","note":"выдумка"}],
             |"usage":"湖水","hint":"Для запоминания: вода у 胡"}""".trimMargin()

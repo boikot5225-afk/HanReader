@@ -233,13 +233,20 @@ class WritingPadUiTest {
         }
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val store = HanziProgressStore(context)
-        val profile = HanziProfile(goal = HanziGoal.Write)
+        val profile = HanziProfile(goal = HanziGoal.Write, technique = RecallCount(5, 4), mnemonic = "Справа 青",
+            learning = HanziLearning().time(3000, true).taught(HanziDrillType.Construct).recall(true, 86_400_000L, false))
             .record(HanziSkill.Memory, HandwritingIssue.Missing, "青", null, 1234).recordHint(HanziSkill.Memory, 1250)
         store.save("请", profile)
         store.rememberInk("请", actual)
         assertEquals(profile, HanziProgressStore(context).all()["请"])
         assertEquals(actual, HanziProgressStore(context).ink("请"))
         assertNull(store.all()["清"])
+        val part = HanziPartProgress().record(false, "请", 1300L)
+        store.savePart("青", part)
+        val backup = store.export()
+        store.restore(backup)
+        assertEquals(profile, store.all()["请"])
+        assertEquals(part, store.parts()["青"])
     }
 
     @Test fun usingAHintKeepsTheInkAndDoesNotGradeItAsIndependentWriting() {
@@ -387,6 +394,40 @@ class WritingPadUiTest {
             assertTrue(grades.isEmpty())
             compose.onNodeWithText("Следующее задание").performClick()
             compose.onNodeWithText("Разбор знака").assertExists()
+        } finally { speaker.close() }
+    }
+
+    @Test fun multipleImmediateRetriesTeachAgainWithoutMultipleGrades() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val script = WritingScript.JAPANESE
+        val speaker = Speaker(context)
+        val card = WordCard(id = 8, language = script.languageTag, word = "一", reading = "いち",
+            translation = "один", example = "", exampleTranslation = "", writingSuccessfulReviews = 1)
+        val grades = mutableListOf<Boolean>()
+        try {
+            compose.setContent {
+                HanziStudyScreen(cards = listOf(card), script = script, wordReview =
+                    HanziWordReview(listOf(card), speaker, AutoSpeechMode.OFF) { _, passed -> grades += passed }, onClose = {})
+            }
+            fun waitFor(label: String) {
+                compose.waitUntil(15_000) { compose.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty() }
+            }
+            waitFor("Начать письмо")
+            compose.onNodeWithText("Начать письмо").performClick()
+            waitFor("Не вспомнил")
+            repeat(2) {
+                compose.onNodeWithText("Не вспомнил").performClick()
+                waitFor("Исправить сейчас")
+                compose.waitForIdle()
+                compose.onNodeWithText("Исправить сейчас").performClick()
+            }
+            compose.onNodeWithText("Не вспомнил").performClick()
+            waitFor("Вернёмся к разбору знака.")
+            compose.onNodeWithText("Исправить сейчас").assertDoesNotExist()
+            compose.onNodeWithText("Следующее задание").performClick()
+            compose.onNodeWithText("Разбор знака").assertExists()
+            assertEquals(listOf(false), grades)
+            assertEquals(1, HanziProgressStore(context, script).all().getValue("一").skill(HanziSkill.Memory).attempts)
         } finally { speaker.close() }
     }
 

@@ -64,11 +64,10 @@ fun TodayScreen(
     }
     val newCount = recognition.due.count { it.introducedAt == 0L }
     val repeatCount = recognition.due.size - newCount
-    val learned = cards.count { it.isLearned() }
+    val learned = remember(cards) { cards.count(WordFilter.LEARNED::accepts) }
     val hard = remember(cards) {
-        cards.filter { it.totalLapses() > 0 }
-            .sortedByDescending { it.totalLapses() }
-            .take(3)
+        cards.map { it to it.recentErrors() }.filter { it.second > 0 }
+            .sortedByDescending { it.second }.take(3).map { it.first }
     }
     val nextDue = cards.asSequence()
         .filter { it.introducedAt != 0L }
@@ -229,7 +228,7 @@ fun TodayScreen(
                                 )
                             }
                         }
-                        val lapses = card.totalLapses()
+                        val lapses = card.recentErrors()
                         Pill(
                             "$lapses " + RussianText.plural(lapses, "ошибка", "ошибки", "ошибок"),
                             container = MaterialTheme.colorScheme.errorContainer,

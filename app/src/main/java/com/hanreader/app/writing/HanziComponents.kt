@@ -25,6 +25,8 @@ internal data class HanziPart(val ids: String, val children: List<HanziPart> = e
 
 internal data class HanziComponentRoles(val semantic: String, val phonetic: String)
 
+internal data class StrokeRegion(val ids: String, val parent: Int, val strokes: List<Int>)
+
 internal data class HanziStructureEntry(
     val sign: String,
     val tree: HanziPart?,
@@ -33,9 +35,23 @@ internal data class HanziStructureEntry(
     val chiseFallback: Boolean = false,
     /** From the source's etymology field, kept only when both components are direct parts of the sign. */
     val roles: HanziComponentRoles? = null,
+    val regions: List<StrokeRegion> = emptyList(),
 ) {
     val structure get() = tree?.ids?.firstOrNull()?.let(HanziStructure::forOperator)
     val parts get() = tree?.children.orEmpty()
+
+    fun reliableComponents(): Set<String> = buildSet {
+        parts.forEachIndexed { i, part ->
+            if (part.isKnown && part.children.isEmpty() && i in strokeComponents) add(part.ids)
+        }
+        regions.forEach { add(it.ids) }
+    }
+
+    fun affectedRegion(matching: Set<Int>): StrokeRegion? {
+        if (matching.isEmpty() || regions.isEmpty()) return null
+        val missing = strokeComponents.indices.filterNot(matching::contains)
+        return if (missing.isEmpty()) null else regions.singleOrNull { it.strokes.containsAll(missing) }
+    }
 
     fun strokesFor(part: Int): List<Int> = strokeComponents.indices.filter { strokeComponents[it] == part }
 }
@@ -182,8 +198,39 @@ internal class HanziComponents private constructor(private val entries: Map<Stri
             val roles = row.getOrNull(4)?.split('|')?.takeIf { it.size == 2 && it.all(String::isNotBlank) }
                 ?.let { HanziComponentRoles(it[0], it[1]) }
             val tree = parseIds(ids)
-            val strokes = map.split(',').map { path ->
+            val paths = map.split(',')
+            val strokes = paths.map { path ->
                 path.substringBefore('.').toIntOrNull()?.takeIf { it in tree?.children.orEmpty().indices }
+            }
+            // Preserve terminal stroke paths even when a subtree mixes axes or encloses another part.
+            val regions = if (tree == null || '.' !in map) emptyList() else paths.indices
+                .filter { '.' in paths[it] }.groupBy { paths[it] }.mapNotNull { (path, indices) ->
+                    var node: HanziPart = tree
+                    for (token in path.split('.')) {
+                        val index = token.toIntOrNull() ?: return@mapNotNull null
+                        node = node.children.getOrNull(index) ?: return@mapNotNull null
+                    }
+                    if (!node.isKnown || node.children.isNotEmpty()) null else
+                        StrokeRegion(node.ids, path.substringBefore('.').toInt(), indices)
+                }
+            // Resolve a nested row/column only when the original paths cover all three slots.
+            // 暴: 0, 1.0, 1.1 become 日, 共 and the lower variant of 水.
+            val axis = tree?.ids?.firstOrNull()
+            val nested = tree?.children?.indexOfFirst { it.children.size == 2 && it.ids.firstOrNull() == axis } ?: -1
+            if (tree != null && axis in listOf('⿱', '⿰') && nested >= 0 && roles == null && tree.isKnown) {
+                val flat = map.split(',').map { path ->
+                    when (path.substringBefore('.').toIntOrNull()) {
+                        nested -> path.substringAfter('.', "").substringBefore('.').toIntOrNull()?.takeIf { it in 0..1 }?.plus(nested)
+                        1 - nested -> if (nested == 0) 2 else 0
+                        else -> null
+                    }
+                }
+                if (flat.toSet() == setOf(0, 1, 2) && tree.children[nested].children.all { it.children.isEmpty() } &&
+                    tree.children[1 - nested].children.isEmpty()) {
+                    val parts = tree.children.flatMap { if (it == tree.children[nested]) it.children else listOf(it) }
+                    val ids3 = (if (axis == '⿱') "⿳" else "⿲") + parts.joinToString("") { it.ids }
+                    return@mapNotNull HanziStructureEntry(sign, parseIds(ids3), radical, flat)
+                }
             }
             // 行 encloses 圭 in the source analysis. The writing layout is 彳 · 圭 · 亍.
             if (sign == "街" && strokes.size == 12) HanziStructureEntry(sign, parseIds("⿲彳圭亍"), radical,
@@ -191,9 +238,9 @@ internal class HanziComponents private constructor(private val entries: Map<Stri
             else if (tree?.isKnown != true && chise[sign] != null) {
                 val alternate = chise[sign]?.let(::parseIds)
                 if (alternate != null) HanziStructureEntry(sign, alternate, radical, List(strokes.size) { null }, chiseFallback = true)
-                else HanziStructureEntry(sign, tree, radical, strokes, roles = roles)
+                else HanziStructureEntry(sign, tree, radical, strokes, roles = roles, regions = regions)
             }
-            else HanziStructureEntry(sign, tree, radical, strokes, roles = roles)
+            else HanziStructureEntry(sign, tree, radical, strokes, roles = roles, regions = regions)
         }.associateBy { it.sign })
 
         private fun parseIds(ids: String): HanziPart? {

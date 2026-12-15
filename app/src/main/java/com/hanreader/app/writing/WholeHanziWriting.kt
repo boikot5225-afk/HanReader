@@ -8,6 +8,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -38,8 +40,14 @@ internal data class HandwritingCheck(
     val remarks: List<HandwritingIssue> = emptyList(),
     val drift: LayoutDrift? = null,
     val missingComponent: Int? = null,
+    val guideOnly: Boolean = false,
 ) {
     val passed: Boolean get() = issue == null
+    val unclassified: Boolean get() = issue == HandwritingIssue.Extra || issue == HandwritingIssue.Shape && matching.isEmpty()
+    val correctForm: Boolean get() = passed || issue == HandwritingIssue.Order
+
+    fun judged(strict: Boolean) = if (strict && passed && HandwritingIssue.Order in remarks)
+        copy(issue = HandwritingIssue.Order, remarks = remarks - HandwritingIssue.Order) else this
 }
 
 /**
@@ -196,24 +204,29 @@ internal object WholeHanziMatcher {
      */
     fun checkPart(drawing: List<List<StrokePoint>>, whole: List<List<StrokePoint>>, part: List<Int>,
         components: List<Int?> = emptyList()): HandwritingCheck {
+        if (part.isEmpty() || part.any { it !in whole.indices }) return HandwritingCheck(HandwritingIssue.Missing)
         val model = part.map { whole[it] }
-        val direct = check(drawing, model, anchored = true)
-        if (direct.issue != HandwritingIssue.Extra) return direct
         val strokes = drawing.filter { it.size > 1 && StrokeGeometry.length(it) >= TINY }
-        val shown = whole.indices.filter { it !in part }.map { samples(whole[it]) }.toMutableList()
-        val own = strokes.filter { stroke ->
+        val shown = whole.indices.filterNot { it in part }.map { samples(whole[it]) }
+        val targets = model.map(::samples)
+        // Filter even when a traced stroke exactly compensates for an omitted one. In close
+        // parallel groups favour a plausible target, and allow repeated tracing of the same ink.
+        val own = strokes.filterNot { stroke ->
             val drawn = samples(stroke)
-            val traced = shown.indexOfFirst { distance(center(drawn), center(it)) <= TRACED && fits(drawn, it) }
-            if (traced >= 0) shown.removeAt(traced)
-            traced < 0
+            fun nearest(options: List<List<StrokePoint>>) = options.minOfOrNull { template ->
+                val delta = distance(center(drawn), center(template))
+                val ratio = size(drawn) / max(size(template), TINY)
+                if (delta <= TRACED && ratio in .55f..1.6f && fits(drawn, template)) delta else Float.POSITIVE_INFINITY
+            } ?: Float.POSITIVE_INFINITY
+            nearest(shown) + .012f < nearest(targets)
         }
-        val rest = if (own.size < strokes.size) check(own, model, anchored = true) else null
-        if (rest?.passed == true) return rest
-        if (strokes.size == whole.size) {
-            val full = check(strokes, whole, components = components)
-            if (full.passed) return HandwritingCheck(null, model.indices.toSet(), full.distance)
-        }
-        return rest?.takeIf { own.size == model.size } ?: direct
+        if (own.isEmpty() && strokes.isNotEmpty()) return HandwritingCheck(HandwritingIssue.Missing, guideOnly = true)
+        val result = check(own, model, anchored = true)
+        if (result.passed || strokes.size != whole.size) return result
+        // A complete sign may have been scaled as a whole. Check its placement as a unit.
+        val full = check(strokes, whole, components = components)
+        return if (full.passed) HandwritingCheck(null, model.indices.toSet(), full.distance,
+            check(part.map { strokes[it] }, model, anchored = true).remarks) else result
     }
 
     fun closerAlternative(drawing: List<List<StrokePoint>>, attempt: HandwritingCheck, models: List<HanziCharacterData>): String? {
@@ -227,9 +240,15 @@ internal object WholeHanziMatcher {
 
     private fun cost(user: List<StrokePoint>, template: List<StrokePoint>): Float {
         val weight = min(1f, max(size(user), size(template)) / 0.18f)
-        val form = mean(shape(user), shape(template)) * weight
-        val ends = min(distance(user.first(), template.first()), distance(user.last(), template.last()))
-        return form + 0.6f * distance(center(user), center(template)) + 0.25f * ends
+        // Pair by geometry before diagnosing direction. Otherwise a reversed stroke can
+        // steal an adjacent stroke's slot (e.g. the two halves of 羽).
+        val actual = shape(user)
+        val expected = shape(template)
+        val forward = mean(actual, expected) * weight + .25f *
+            min(distance(user.first(), template.first()), distance(user.last(), template.last()))
+        val reverse = mean(actual, expected.asReversed()) * weight + .25f *
+            min(distance(user.first(), template.last()), distance(user.last(), template.first()))
+        return min(forward, reverse + .01f) + .6f * distance(center(user), center(template))
     }
 
     /** Same stroke by form. Compound strokes are also compared by their turns rather than proportions, see [stretchedForm]. */
@@ -361,12 +380,20 @@ internal class FreeInk {
 
 @Composable
 internal fun FreeHanziPad(ink: FreeInk, modifier: Modifier, enabled: Boolean, guide: HanziCharacterData? = null,
-    shownStrokes: Set<Int> = emptySet(), guideColors: Map<Int, Color> = emptyMap()) {
+    shownStrokes: Set<Int> = emptySet(), guideColors: Map<Int, Color> = emptyMap(), target: List<Int> = emptyList()) {
     val colors = MaterialTheme.colorScheme
     Canvas(modifier.clip(RoundedCornerShape(18.dp)).background(colors.surfaceVariant)
         .semantics { contentDescription = "Поле для самостоятельного письма" }
         .capturePenStrokes(ink, enabled, { enabled }, { point, _ -> ink.begin(point) },
             { point, _ -> ink.append(point) }, ink::finish, ink::cancel)) {
+        if (guide != null && target.isNotEmpty()) {
+            // Coarse regions, not the missing strokes. An enclosing component may cover
+            // separate regions, e.g. the left and lower edges of 通.
+            val cells = target.flatMap { index -> guide.medians.getOrNull(index).orEmpty() }
+                .map { (it.x * 5).toInt().coerceIn(0, 4) to (it.y * 5).toInt().coerceIn(0, 4) }.toSet()
+            val edge = size.minDimension / 5f
+            for ((x, y) in cells) drawRect(colors.primary.copy(alpha = .16f), Offset(x * edge, y * edge), Size(edge, edge))
+        }
         drawWritingGrid(colors.outlineVariant)
         shownStrokes.forEach { index -> guide?.strokeShapes?.getOrNull(index)?.let {
             drawNormalizedShape(it, guideColors[index] ?: colors.onSurfaceVariant.copy(alpha = 0.22f))

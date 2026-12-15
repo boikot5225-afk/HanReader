@@ -33,6 +33,32 @@ object HanziAi {
             }))
             .put("words", JSONArray(words.take(MAX_WORDS))).put("want_hint", hint)
 
+    /** Only verified graphic data and generated alternatives. Never include personal notes or ink. */
+    fun personalize(payload: JSONObject, placement: List<String>, focus: String?, anchors: List<String>,
+        variant: Int, previous: String?): JSONObject {
+        require(variant in 0..2)
+        val ids = payload.getJSONArray("parts")
+        require(placement.size == ids.length() && placement.size >= 2)
+        val parts = placement.indices.map { ids.getJSONObject(it).getString("ids") }
+        val layout = parts.indices.joinToString(", ") { "${placement[it]} ${parts[it]}" }
+        return JSONObject(payload.toString()).put("layout", layout)
+            .put("focus", focus?.takeIf { id -> parts.any { id in it } })
+            .put("anchors", JSONArray(anchors.distinct().take(3)))
+            .put("variant", variant).put("avoid", previous?.take(300))
+    }
+
+    fun checkedExplanation(payload: JSONObject, answer: HanziAiExplanation): HanziAiExplanation {
+        if (!payload.has("layout")) return answer
+        val layout = payload.getString("layout")
+        val hint = answer.hint.orEmpty().trim()
+        val focus = payload.optString("focus")
+        val previous = payload.optString("avoid")
+        val valid = hint.contains(layout, ignoreCase = true) && hint.length <= 240 &&
+            (focus.isBlank() || focus in hint) && hint != previous && hint.substringAfter(layout, "").trim().length >= 10
+        if (!valid) throw AiResponseFailure(AiResponseProblem.VALUE)
+        return answer
+    }
+
     fun sentencesPayload(sign: String, words: List<Pair<String, String>>, known: Set<String>, language: String = "zh"): JSONObject =
         JSONObject().put("task", if (language.startsWith("ja")) KANJI_SENTENCES else SENTENCES).put("target_language", "ru").put("sign", sign)
             .put("words", JSONArray(words.take(MAX_WORDS).map { (word, translation) ->
@@ -42,7 +68,7 @@ object HanziAi {
 
     /** The user's words and known signs change with every saved card; the answer is kept for the sign itself. */
     fun key(model: String, payload: JSONObject): String {
-        val stable = JSONObject(payload.toString()).apply { remove("words"); remove("known") }
+        val stable = JSONObject(payload.toString()).apply { remove("words"); remove("known"); remove("avoid") }
         return AiContext.hash(JSONArray(listOf("hanzi-v1", model, stable.toString())).toString())
     }
 

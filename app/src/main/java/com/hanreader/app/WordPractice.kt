@@ -42,12 +42,30 @@ internal object WordPractice {
         }.toMap()
     }
 
+    // Kept alongside the other card counters, independent of its current SRS level.
+    private const val RECOGNITION = "recognition"
+    private fun stored(value: String) = runCatching { JSONObject(value) }.getOrNull() ?: JSONObject()
+
+    fun recognition(value: String): WordPracticeResult {
+        if (value.isBlank()) return WordPracticeResult()
+        val data = stored(value).optJSONArray(RECOGNITION) ?: return WordPracticeResult()
+        val attempts = data.optInt(0).coerceAtLeast(0)
+        return WordPracticeResult(attempts, data.optInt(1).coerceIn(0, attempts))
+    }
+
+    fun recognize(value: String, remembered: Boolean): String {
+        val before = recognition(value)
+        if (before.attempts == Int.MAX_VALUE) return value
+        return stored(value).put(RECOGNITION, JSONArray().put(before.attempts + 1)
+            .put(before.remembered + if (remembered) 1 else 0)).toString()
+    }
+
     fun grade(value: String, skill: WordPracticeSkill, remembered: Boolean): String {
         val previous = read(value)
         val counts = previous[skill] ?: WordPracticeResult()
         val attempts = (counts.attempts.toLong() + 1).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
         val correct = (counts.remembered.toLong() + if (remembered) 1 else 0).coerceAtMost(attempts.toLong()).toInt()
-        return JSONObject().apply {
+        return stored(value).apply {
             for ((key, result) in previous + (skill to WordPracticeResult(attempts, correct))) {
                 put(key.name, JSONArray().put(result.attempts).put(result.remembered))
             }

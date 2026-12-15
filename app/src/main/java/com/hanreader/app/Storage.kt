@@ -698,6 +698,9 @@ interface CardDao {
     @Insert
     suspend fun insertSource(row: WordSource): Long
 
+    @Query("UPDATE word_sources SET cardId = :target WHERE cardId = :original AND sentence = :sentence")
+    suspend fun moveSources(original: Long, target: Long, sentence: String)
+
     @Query("SELECT COUNT(*) FROM word_sources WHERE bookId = :bookId")
     fun observeSavedFromBook(bookId: Long): Flow<Int>
 

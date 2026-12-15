@@ -78,3 +78,45 @@ internal fun scheduleHanziRetry(
     val index = (practice.size + delay).coerceAtMost(next.size)
     return next.toMutableList().apply { if (retry !in this) add(index, retry) }
 }
+
+internal enum class Recovery { Feedback, Target, Relearn, Defer }
+internal enum class SessionRecall(val label: String) {
+    Independent("Самостоятельно"), Assisted("С помощью"), Pending("Требуют закрепления"), Deferred("Временно отложено")
+}
+
+/** Per-session only. A component success is not a successful recall of its parent. */
+internal class HanziSession(private val targetAt: Int = 2, private val relearnAt: Int = 3) {
+    private val misses = mutableMapOf<String, MutableList<String>>()
+    private val results = mutableMapOf<String, SessionRecall>()
+    private val studied = mutableSetOf<String>()
+
+    fun count(state: SessionRecall) = results.values.count { it == state }
+    fun firstStudy(sign: String, component: String) = studied.add("$sign/$component")
+    fun deferred(sign: String) = results[sign] == SessionRecall.Deferred
+    fun available(task: HanziDrill) = !deferred(task.subject) && task.parentSign?.let(::deferred) != true &&
+        task.required.none { deferred(task.answer[it]) }
+
+    fun pending(sign: String) { results[sign] = SessionRecall.Pending }
+
+    fun written(sign: String, assisted: Boolean) {
+        if (!assisted) misses.remove(sign)
+        results[sign] = if (assisted) SessionRecall.Assisted else SessionRecall.Independent
+    }
+
+    fun miss(sign: String, mistake: HanziMistake, earlierHelp: Boolean = false): Recovery {
+        val attempts = misses.getOrPut(sign) { mutableListOf() }
+        val reason = mistake.component ?: mistake.issue.name
+        attempts.add(reason)
+        val limit = if (earlierHelp) (relearnAt - 1).coerceAtLeast(2) else relearnAt
+        val response = when {
+            attempts.size > limit -> Recovery.Defer
+            attempts.size == limit -> Recovery.Relearn
+            earlierHelp -> Recovery.Target
+            mistake.issue == HandwritingIssue.Recall || mistake.issue == HandwritingIssue.Confusion ||
+                mistake.issue == HandwritingIssue.Layout || attempts.count { it == reason } >= targetAt -> Recovery.Target
+            else -> Recovery.Feedback
+        }
+        results[sign] = if (response == Recovery.Defer) SessionRecall.Deferred else SessionRecall.Pending
+        return response
+    }
+}

@@ -182,6 +182,10 @@ class AiRepository(
         }
     }
 
+    internal suspend fun checkCards(items: List<com.hanreader.app.SenseItem>) = mutex.withLock {
+        CardSenseAi.parse(request(CardSenseAi.payload(items), config()), items)
+    }
+
     internal suspend fun generateReading(spec: TextSpec, model: TextModel, previous: GeneratedChapter?, number: Int): GeneratedChapter = mutex.withLock {
         val payload = GeneratedText.payload(spec, previous, number).put("output_limit", spec.length.maxTokens)
         val reply = request(payload, config(), model.id)
@@ -512,7 +516,7 @@ class AiRepository(
     /** A saved analysis of a sign; free, no request. */
     suspend fun savedHanziExplanation(payload: JSONObject, parts: Collection<String>): HanziAiExplanation? = withContext(Dispatchers.IO) {
         explanations.get(HanziAi.key(config().model, payload))?.let {
-            try { HanziAi.parseExplain(it, parts, payload.optBoolean("want_hint")) }
+            try { HanziAi.checkedExplanation(payload, HanziAi.parseExplain(it, parts, payload.optBoolean("want_hint"))) }
             catch (e: CancellationException) { throw e } catch (_: Exception) { null }
         }
     }
@@ -523,7 +527,8 @@ class AiRepository(
         savedHanziExplanation(payload, parts)?.let { return@withLock it }
         val reply = request(payload, c)
         if (!reply.finished) throw AiFailure("Ответ DeepSeek обрезан. Попробуй ещё раз.")
-        val result = try { HanziAi.parseExplain(reply.content, parts, payload.optBoolean("want_hint")) }
+        val result = try { HanziAi.checkedExplanation(payload,
+            HanziAi.parseExplain(reply.content, parts, payload.optBoolean("want_hint"))) }
             catch (e: AiResponseFailure) {
                 journal.record(c.model, listOf(e.problem), payload.toString(), reply.content)
                 throw AiFailure("DeepSeek не дал понятного разбора. Попробуй ещё раз. [${e.problem.name}]")
