@@ -98,6 +98,28 @@ fun ReviewSession(
     var done by rememberSaveable(mode, language) { mutableIntStateOf(0) }
     var retries by remember(mode, language) { mutableStateOf(emptyMap<Long, Int>()) }
     var study by remember(mode, language) { mutableStateOf<StudyAgain?>(null) }
+    var practiced by rememberSaveable(mode, language) { mutableStateOf(longArrayOf()) }
+    var skillDone by rememberSaveable(mode, language) { mutableIntStateOf(0) }
+    var pendingWord by rememberSaveable(mode, language) { mutableStateOf<String?>(null) }
+    var extra by remember(mode, language) { mutableStateOf<SkillTask?>(null) }
+    // Hold the next reading prompt (and its auto-speech) until the extra task is dismissed.
+    val mixing = pendingWord != null
+    LaunchedEffect(pendingWord, mode, language, settings.mixedPractice) {
+        val previous = pendingWord ?: return@LaunchedEffect
+        if (!settings.mixedPractice || writingMode) {
+            pendingWord = null
+            extra = null
+            return@LaunchedEffect
+        }
+        val blockedIds = retries.keys + deferred + practiced.toList()
+        val audioReady = speaker.ready
+        val turn = done / SkillPractice.EVERY - 1
+        extra = withContext(Dispatchers.Default) {
+            val excluded = cards.filter { it.id in blockedIds }.mapTo(mutableSetOf(previous)) { it.word }
+            SkillPractice.choose(cards, examples, excluded, System.currentTimeMillis(), audioReady, turn)
+        }
+        if (extra == null) pendingWord = null
+    }
     val due = CardLearning.queue(plan.due, cards, retries, done).filterNot { it.id in deferred }
     var skippedCard by remember(mode, language) { mutableStateOf<WordCard?>(null) }
     val skipped = skippedCard
@@ -123,7 +145,7 @@ fun ReviewSession(
     val keyboard = LocalSoftwareKeyboardController.current
 
     // Do not speak a hidden sentence until the context hint or the answer is open.
-    val reviewing = !writingMode && current != null && study == null && senseCheck == null
+    val reviewing = !mixing && !writingMode && current != null && study == null && senseCheck == null
     val lesson = if (reviewing) rememberWordLesson(checkNotNull(current)) else null
     val recovering = reviewing && remember(current?.id) {
         CardLearning.recent(checkNotNull(current)).firstOrNull()?.correct == false
@@ -136,7 +158,7 @@ fun ReviewSession(
     val showContext = writingMode || hints >= (if (recovering) 1 else 2) || revealed
     val auto = settings.autoSpeech
     val speakContext = showContext && (auto == AutoSpeechMode.BOTH || auto == AutoSpeechMode.EXAMPLE)
-    LaunchedEffect(current?.id, language, writingAnswerShown, auto, settings.speechRate, speaker.ready,
+    if (!mixing) LaunchedEffect(current?.id, language, writingAnswerShown, auto, settings.speechRate, speaker.ready,
         senseCheck != null, study != null, speakContext) {
         speaker.stop()
         val card = current
@@ -176,6 +198,27 @@ fun ReviewSession(
     }
     senseCheck?.let { item ->
         SenseReview(listOf(item)) { senseCheck = null }
+        return
+    }
+    if (mixing) {
+        val task = extra
+        fun advance() {
+            if (task != null) practiced += task.card.id
+            pendingWord = null
+            extra = null
+        }
+        androidx.activity.compose.BackHandler { advance() }
+        if (task == null) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                androidx.compose.material3.CircularProgressIndicator()
+            }
+        } else {
+            SkillExercise(task, speaker, onSkip = ::advance) { grade, used ->
+                vm.gradeSkill(task, grade, used)
+                skillDone++
+                advance()
+            }
+        }
         return
     }
     val waiting = retries.count { (id, turn) -> turn > done && cards.any { it.id == id } }
@@ -244,6 +287,7 @@ fun ReviewSession(
                     textAlign = TextAlign.Center,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                if (skillDone > 0) Text("Дополнительные задания · $skillDone")
                 Spacer(Modifier.height(28.dp))
                 BigButton("На главную", onClick = onExit)
             }
@@ -431,6 +475,11 @@ fun ReviewSession(
                                 result.retryGap?.let { queue + (current.id to done + it) } ?: queue
                             }
                             if (result.grade == RecallGrade.AGAIN) study = StudyAgain(current, source, result)
+                            else if (settings.mixedPractice && done % SkillPractice.EVERY == 0 &&
+                                done / SkillPractice.EVERY <= SkillPractice.MAX_PER_SESSION) {
+                                speaker.stop()
+                                pendingWord = current.word
+                            }
                             onRated()
                         }
                     }
@@ -712,14 +761,21 @@ private fun WritingResult(
 @Composable
 private fun RecallButtons(card: WordCard, hints: Int, now: Long, others: Int, enabled: Boolean,
     onGrade: (ReviewOutcome) -> Unit) {
+    val outcomes = remember(card, hints, now, others) {
+        RecallGrade.entries.associateWith { grade ->
+            val planned = CardLearning.plan(card, grade, hints, now)
+            if ((planned.retryGap ?: 0) > others) planned.copy(retryGap = null) else planned
+        }
+    }
+    GradeChoices(hints, enabled, label = { outcomes.getValue(it).label }) { onGrade(outcomes.getValue(it)) }
+}
+
+@Composable
+internal fun GradeChoices(hints: Int, enabled: Boolean, label: (RecallGrade) -> String, onGrade: (RecallGrade) -> Unit) {
     val grades = if (hints > 0) RecallGrade.entries.take(2) else RecallGrade.entries
     for (pair in grades.chunked(2)) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             for (grade in pair) {
-                val result = remember(card, grade, hints, now, others) {
-                    val planned = CardLearning.plan(card, grade, hints, now)
-                    if ((planned.retryGap ?: 0) > others) planned.copy(retryGap = null) else planned
-                }
                 val colors = MaterialTheme.colorScheme
                 val (background, foreground) = when (grade) {
                     RecallGrade.AGAIN -> colors.errorContainer to colors.onErrorContainer
@@ -727,8 +783,8 @@ private fun RecallButtons(card: WordCard, hints: Int, now: Long, others: Int, en
                     RecallGrade.GOOD -> colors.primary to colors.onPrimary
                     RecallGrade.EASY -> colors.secondaryContainer to colors.onSecondaryContainer
                 }
-                GradeButton(grade.label, result.label, background, foreground, enabled, Modifier.weight(1f)) {
-                    onGrade(result)
+                GradeButton(grade.label, label(grade), background, foreground, enabled, Modifier.weight(1f)) {
+                    onGrade(grade)
                 }
             }
         }

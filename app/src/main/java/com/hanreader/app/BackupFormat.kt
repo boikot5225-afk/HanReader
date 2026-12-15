@@ -113,6 +113,7 @@ object BackupFormat {
                     put("language", s.language)
                     put("dailyNewWords", s.dailyNewWords)
                     put("autoSpeech", s.autoSpeech.name)
+                    put("mixedPractice", s.mixedPractice)
                     put("speechRate", s.speechRate.toDouble())
                 })
             }
@@ -287,6 +288,7 @@ object BackupFormat {
                     dailyNewWords = s.optInt("dailyNewWords", 10)
                         .takeIf { it in LearningSettingsStore.DAILY_LIMITS } ?: 10,
                     autoSpeech = AutoSpeechMode.entries.firstOrNull { it.name == speech } ?: AutoSpeechMode.OFF,
+                    mixedPractice = s.optBoolean("mixedPractice", true),
                     speechRate = s.optDouble("speechRate", 1.0).toFloat().coerceIn(0.7f, 1.3f)
                 )
             }

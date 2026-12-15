@@ -14,6 +14,7 @@ import com.hanreader.app.AutoSpeechMode
 import com.hanreader.app.Speaker
 import com.hanreader.app.lang.Languages
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -44,6 +45,42 @@ class AndroidVoiceTest {
         } finally {
             Languages.current = previous
             app.getSharedPreferences("neural_voice", 0).edit().clear().commit()
+        }
+    }
+
+    @Test
+    @Config(shadows = [ReadAloudTest.ManualTtsShadow::class])
+    fun listeningRequiresCompletionOfTheCurrentPrompt() {
+        val speaker = Speaker(app)
+        try {
+            val tts = shadowOf(ShadowTextToSpeech.getLastTextToSpeechInstance())
+            val looper = shadowOf(Looper.getMainLooper())
+            tts.onInitListener.onInit(TextToSpeech.SUCCESS)
+            looper.idle()
+            val language = Languages.CHINESE
+            ShadowTextToSpeech.addLanguageAvailability(language.locale)
+            val results = mutableListOf<Boolean>()
+            speaker.listen("出示", language.tag) { results.add(it) }
+            assertEquals("出示", tts.lastSpokenText)
+            val callback = tts.utteranceProgressListener
+            callback.onStart("listen-1")
+            looper.idle()
+            assertTrue(results.isEmpty())
+            speaker.stop()
+            speaker.listen("拆开", language.tag) { results.add(it) }
+            callback.onDone("listen-1")
+            looper.idle()
+            assertTrue(results.isEmpty())
+            callback.onError("listen-2", TextToSpeech.ERROR_SYNTHESIS)
+            callback.onDone("listen-2")
+            looper.idle()
+            assertEquals(listOf(false), results)
+            speaker.listen("拆开", language.tag) { results.add(it) }
+            callback.onDone("listen-3")
+            looper.idle()
+            assertEquals(listOf(false, true), results)
+        } finally {
+            speaker.close()
         }
     }
 

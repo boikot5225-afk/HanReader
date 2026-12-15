@@ -18,6 +18,21 @@ class Speaker(context: Context) : TextToSpeech.OnInitListener {
     var rate: Float = 1.0f
     private val openedAt = SystemClock.uptimeMillis()
 
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    private var listeningId = 0L
+    private var listening: ((Boolean) -> Unit)? = null
+
+    private fun finishListening(id: String?, success: Boolean) {
+        if (id?.startsWith("listen-") != true) return
+        main.post {
+            if (id == "listen-$listeningId") {
+                val callback = listening
+                listening = null
+                callback?.invoke(success)
+            }
+        }
+    }
+
     init {
         log("подключение")
         tts = TextToSpeech(context.applicationContext, this)
@@ -30,11 +45,23 @@ class Speaker(context: Context) : TextToSpeech.OnInitListener {
         if (!ready) message = "Озвучка Android недоступна"
         else tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) = log("← onStart $utteranceId")
-            override fun onDone(utteranceId: String?) = log("← onDone $utteranceId")
-            override fun onError(utteranceId: String?, errorCode: Int) = log("← onError $utteranceId ${TtsLog.errorName(errorCode)}")
+            override fun onDone(utteranceId: String?) {
+                log("← onDone $utteranceId")
+                finishListening(utteranceId, true)
+            }
+            override fun onError(utteranceId: String?, errorCode: Int) {
+                log("← onError $utteranceId ${TtsLog.errorName(errorCode)}")
+                finishListening(utteranceId, false)
+            }
             @Deprecated("Deprecated in Java")
-            override fun onError(utteranceId: String?) = log("← onError $utteranceId (без кода)")
-            override fun onStop(utteranceId: String?, interrupted: Boolean) = log("← onStop $utteranceId прерван=$interrupted")
+            override fun onError(utteranceId: String?) {
+                log("← onError $utteranceId (без кода)")
+                finishListening(utteranceId, false)
+            }
+            override fun onStop(utteranceId: String?, interrupted: Boolean) {
+                log("← onStop $utteranceId прерван=$interrupted")
+                finishListening(utteranceId, false)
+            }
         })
     }
 
@@ -88,11 +115,28 @@ class Speaker(context: Context) : TextToSpeech.OnInitListener {
         }
     }
 
-    fun stop() { tts?.stop() }
+    /** An accepted queue request is not proof that the learner heard the prompt. */
+    internal fun listen(text: String, tag: String, finished: (Boolean) -> Unit) {
+        val engine = prepare(tag)
+        if (engine == null) {
+            finished(false)
+            return
+        }
+        val id = "listen-${++listeningId}"
+        listening = finished
+        if (engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, id) == TextToSpeech.ERROR) {
+            finishListening(id, false)
+        }
+    }
+
+    fun stop() {
+        listening = null
+        tts?.stop()
+    }
 
     fun close() {
         log("закрыт")
-        tts?.stop()
+        stop()
         tts?.shutdown()
         tts = null
     }

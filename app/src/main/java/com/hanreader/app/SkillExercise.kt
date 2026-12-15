@@ -1,0 +1,116 @@
+package com.hanreader.app
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
+
+@Composable
+internal fun SkillExercise(
+    task: SkillTask, speaker: Speaker, onSkip: () -> Unit,
+    onGrade: (RecallGrade, Int) -> Unit
+) = key(task.card.id, task.skill) {
+    val card = task.card
+    val audio = task.skill == WordPracticeSkill.Listening
+    val recall = task.skill == WordPracticeSkill.Reverse
+    val history = remember(task) { CardHistory.read(card.practiceResults).filter { it.skill == task.skill.name } }
+    var revealed by rememberSaveable { mutableStateOf(false) }
+    var assisted by rememberSaveable { mutableStateOf(false) }
+    var input by rememberSaveable { mutableStateOf("") }
+    var heard by remember { mutableStateOf(false) }
+    var waiting by remember { mutableStateOf(false) }
+    var playbackFailed by remember { mutableStateOf(false) }
+    var submitted by remember { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
+    DisposableEffect(speaker) {
+        speaker.stop()
+        onDispose { speaker.stop() }
+    }
+    LaunchedEffect(waiting) {
+        if (waiting) {
+            delay(15_000)
+            speaker.stop()
+            waiting = false
+            playbackFailed = true
+        }
+    }
+    val hints = if (assisted) 1 else 0
+    val canReveal = !audio || heard
+    Column(Modifier.fillMaxSize().imePadding().padding(horizontal = 18.dp, vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            Text(task.skill.title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            TextButton(onClick = onSkip) { Text("Пропустить") }
+        }
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).fillMaxWidth().padding(vertical = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(task.skill.prompt, textAlign = TextAlign.Center)
+            if (audio) {
+                OutlinedButton(enabled = speaker.ready && !waiting, onClick = {
+                    waiting = true
+                    playbackFailed = false
+                    speaker.listen(card.word, card.language) { success ->
+                        waiting = false
+                        if (success) heard = true else playbackFailed = true
+                    }
+                }) { Text(when { waiting -> "Воспроизведение…"; heard -> "Послушать ещё раз"; else -> "Прослушать" }) }
+                if (!speaker.ready || playbackFailed) {
+                    Text(speaker.message.ifBlank { "Озвучка недоступна. Можно пропустить без оценки." },
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            } else {
+                Text(if (recall) card.translation else checkNotNull(task.gap),
+                    fontFamily = WordFont, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
+            }
+            if (!revealed) {
+                if (assisted) Text(when {
+                    audio -> card.reading.takeIf { it.isNotBlank() && !it.equals(card.word, true) }
+                        ?: partialGloss(card.translation, 2)
+                    recall -> partialGloss(task.answer, 2)
+                    else -> card.translation
+                }, color = MaterialTheme.colorScheme.primary, textAlign = TextAlign.Center)
+                if (!audio) {
+                    OutlinedTextField(input, onValueChange = { input = it.take(200) },
+                        label = { Text("Мой ответ · необязательно") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                }
+            } else {
+                HorizontalDivider()
+                Text(task.answer, fontFamily = WordFont, style = MaterialTheme.typography.headlineMedium)
+                if (!task.answer.equals(card.word, true)) Text(card.word, fontFamily = WordFont)
+                if (card.reading.isNotBlank()) Text(card.reading, style = MaterialTheme.typography.titleMedium)
+                if (!recall) Text(card.translation, textAlign = TextAlign.Center)
+                task.sentence?.let { Text(it, fontFamily = WordFont, textAlign = TextAlign.Center) }
+                if (input.isNotBlank()) Text(if (WritingExercise.matches(input, task.answer)) "Ответ совпал"
+                    else "Твой вариант · $input\nСравни с оригиналом и оцени ответ.",
+                    textAlign = TextAlign.Center)
+                if (!audio) SpeakButton("Слово", { speaker.speak(card.word, card.language) })
+                task.sentence?.let { sentence -> SpeakButton("Фраза", { speaker.speak(sentence, card.language) }) }
+                Text("Оценка относится только к этому навыку.", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        if (revealed) {
+            GradeChoices(hints, !submitted, label = { "через " + RussianText.duration(SkillPractice.interval(history, it)) }) {
+                if (!submitted) {
+                    submitted = true
+                    onGrade(it, hints)
+                }
+            }
+        } else {
+            if (!assisted) TextButton(enabled = canReveal, onClick = { assisted = true }) { Text("Подсказка") }
+            BigButton("Показать ответ", enabled = canReveal, onClick = {
+                focus.clearFocus()
+                speaker.stop()
+                waiting = false
+                revealed = true
+            })
+        }
+    }
+}

@@ -13,7 +13,8 @@ data class LearningSettings(
     val language: String,
     val dailyNewWords: Int = 10,
     val autoSpeech: AutoSpeechMode = AutoSpeechMode.OFF,
-    val speechRate: Float = 1.0f
+    val speechRate: Float = 1.0f,
+    val mixedPractice: Boolean = true
 )
 
 class LearningSettingsStore(context: Context) {
@@ -32,6 +33,7 @@ class LearningSettingsStore(context: Context) {
             language = language,
             dailyNewWords = daily.takeIf { it in DAILY_LIMITS } ?: 10,
             autoSpeech = speech,
+            mixedPractice = prefs.getBoolean("mixed_" + language, true),
             speechRate = prefs.getFloat("rate_" + language, 1.0f).coerceIn(0.7f, 1.3f)
         )
     }
@@ -40,6 +42,7 @@ class LearningSettingsStore(context: Context) {
         prefs.edit()
             .putInt("daily_" + settings.language, settings.dailyNewWords)
             .putString("speech_" + settings.language, settings.autoSpeech.name)
+            .putBoolean("mixed_" + settings.language, settings.mixedPractice)
             .putFloat("rate_" + settings.language, settings.speechRate)
             .apply()
     }

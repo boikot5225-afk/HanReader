@@ -14,6 +14,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -26,6 +30,8 @@ internal enum class WordPracticeSkill(val title: String, val prompt: String) {
     Meaning("Значение", "Вспомни значение слова."),
     Pronunciation("Произношение", "Произнеси слово вслух, затем сравни с озвучкой."),
     Listening("Понимание на слух", "Прослушай слово и вспомни его значение."),
+    Reverse("Обратные карточки", "Вспомни слово по переводу."),
+    Cloze("Слово в предложении", "Восстанови слово на месте пропуска."),
     Use("Употребление", "Напиши своё предложение с этим словом."),
 }
 
@@ -83,46 +89,77 @@ internal object WordPractice {
 @Composable
 internal fun WordPracticePanel(card: WordCard) {
     val results = WordPractice.read(card.practiceResults)
-    for (skill in WordPracticeSkill.entries) {
-        val result = results[skill]
+    @Composable
+    fun row(title: String, result: WordPracticeResult?) {
         Column {
-            Text(skill.title, style = MaterialTheme.typography.bodyLarge)
+            Text(title, style = MaterialTheme.typography.bodyLarge)
             Text(if (result == null || result.attempts == 0) "Ещё не проверялось" else "${result.remembered} из ${result.attempts}",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
+    Text("Понимание", style = MaterialTheme.typography.titleMedium)
+    row("Узнавание", WordPractice.recognition(card.practiceResults))
+    for (skill in listOf(WordPracticeSkill.Meaning, WordPracticeSkill.Listening)) row(skill.title, results[skill])
+    Text("Активный словарь", style = MaterialTheme.typography.titleMedium)
+    for (skill in listOf(WordPracticeSkill.Reverse, WordPracticeSkill.Cloze, WordPracticeSkill.Use,
+        WordPracticeSkill.Pronunciation)) row(skill.title, results[skill])
 }
 
 @Composable
 internal fun WordPracticeSession(cards: List<WordCard>, contexts: List<CardExample>, speaker: Speaker, onClose: () -> Unit,
-    onGrade: (Long, WordPracticeSkill, Boolean) -> Unit) {
+    onGrade: (Long, WordPracticeSkill, Boolean) -> Unit, onSkillGrade: (SkillTask, RecallGrade, Int) -> Unit) {
     var skill by rememberSaveable { mutableStateOf<WordPracticeSkill?>(null) }
-    var queue by rememberSaveable { mutableStateOf(LongArray(0)) }
+    var queue by rememberSaveable { mutableStateOf<LongArray?>(null) }
     var answered by rememberSaveable { mutableStateOf(0) }
+    var skipped by rememberSaveable { mutableStateOf(0) }
     val mode = skill
     if (mode == null) {
         AlertDialog(onDismissRequest = onClose, title = { Text("Навыки слов") }, text = {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                for (item in WordPracticeSkill.entries) OutlinedButton(onClick = {
-                    val pool = cards.filter { it.introducedAt != 0L }.ifEmpty { cards }
-                    queue = pool.shuffled().sortedBy { WordPractice.read(it.practiceResults)[item]?.attempts ?: 0 }
-                        .distinctBy { it.word }.take(5).map { it.id }.toLongArray()
-                    skill = item
-                }, modifier = Modifier.fillMaxWidth()) { Text(item.title) }
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                for (item in WordPracticeSkill.entries) OutlinedButton(onClick = { skill = item },
+                    modifier = Modifier.fillMaxWidth()) { Text(item.title) }
             }
         }, confirmButton = { TextButton(onClick = onClose) { Text("Закрыть") } })
-    } else {
-        val card = queue.asSequence().mapNotNull { id -> cards.firstOrNull { it.id == id } }.firstOrNull()
-        if (card == null) {
-            AlertDialog(onDismissRequest = onClose, title = { Text("Тренировка завершена") },
-                text = { Text("Проверено слов: $answered") }, confirmButton = { TextButton(onClick = onClose) { Text("Готово") } })
-        } else key(card.id) {
+        return
+    }
+    val ids = queue
+    if (ids == null) {
+        LaunchedEffect(mode) {
+            queue = withContext(Dispatchers.Default) { SkillPractice.manualQueue(cards, contexts, mode) }
+        }
+        Text("Подбираем слова…")
+        return
+    }
+    val card = ids.asSequence().mapNotNull { id -> cards.firstOrNull { it.id == id } }.firstOrNull()
+    if (card == null) {
+        val empty = answered + skipped == 0
+        AlertDialog(onDismissRequest = onClose, title = { Text(if (empty) "Нет подходящих слов" else "Тренировка завершена") },
+            text = { Text(when {
+                empty && mode == WordPracticeSkill.Cloze -> "Сохрани слово с предложением, в котором его можно скрыть."
+                empty -> "Добавь в словарь слова с переводом."
+                else -> "Проверено слов · $answered" + if (skipped > 0) "\nПропущено · $skipped" else ""
+            }) }, confirmButton = { TextButton(onClick = onClose) { Text("Готово") } })
+    } else key(card.id) {
+        fun advance(skip: Boolean) {
+            if (skip) skipped++ else answered++
+            queue = ids.dropWhile { it != card.id }.drop(1).toLongArray()
+        }
+        if (mode in SkillPractice.directions) {
+            val task = remember(card.id, mode) {
+                val last = CardHistory.read(card.practiceResults).firstOrNull { it.skill == mode.name }
+                SkillPractice.task(card, mode, contexts, last?.exampleId ?: 0L)
+            }
+            if (task == null) LaunchedEffect(card.id) { advance(true) }
+            else SkillExercise(task, speaker, onSkip = { advance(true) }) { grade, hints ->
+                onSkillGrade(task, grade, hints)
+                advance(false)
+            }
+        } else {
             val example = contexts.firstOrNull { it.cardId == card.id && WordPractice.hasContext(card, it.example) }?.example
                 ?: card.example.takeIf { WordPractice.hasContext(card, it) }
             WordPracticeDialog(card, example, mode, speaker, onClose = onClose, onGrade = {
                 onGrade(card.id, mode, it)
-                answered++
-                queue = queue.dropWhile { id -> id != card.id }.drop(1).toLongArray()
+                advance(false)
             })
         }
     }
@@ -132,13 +169,12 @@ internal fun WordPracticeSession(cards: List<WordCard>, contexts: List<CardExamp
 private fun WordPracticeDialog(card: WordCard, example: String?, skill: WordPracticeSkill, speaker: Speaker,
     onClose: () -> Unit, onGrade: (Boolean) -> Unit) {
     var seen by rememberSaveable(card.id, skill) { mutableStateOf(false) }
-    var heard by rememberSaveable(card.id, skill) { mutableStateOf(false) }
     var sentence by rememberSaveable(card.id, skill) { mutableStateOf("") }
     var contextError by rememberSaveable(card.id, skill) { mutableStateOf(false) }
     AlertDialog(onDismissRequest = onClose, title = { Text(skill.title) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(skill.prompt)
-            if (skill != WordPracticeSkill.Listening || seen) Text(card.word, fontFamily = WordFont,
+            Text(card.word, fontFamily = WordFont,
                 style = MaterialTheme.typography.headlineSmall)
             if (skill == WordPracticeSkill.Use) {
                 OutlinedTextField(sentence, onValueChange = { sentence = it.take(350); contextError = false },
@@ -146,11 +182,10 @@ private fun WordPracticeDialog(card: WordCard, example: String?, skill: WordPrac
                     minLines = 2, maxLines = 4, isError = contextError,
                     supportingText = if (contextError) ({ Text("Добавь слово и контекст в том же предложении.") }) else null)
             }
-            if (skill == WordPracticeSkill.Listening || skill == WordPracticeSkill.Pronunciation) {
+            if (skill == WordPracticeSkill.Pronunciation) {
                 OutlinedButton(enabled = speaker.ready, onClick = {
                     speaker.speak(card.word, card.language)
-                    heard = true
-                    if (skill == WordPracticeSkill.Pronunciation) seen = true
+                    seen = true
                 }) { Text("Прослушать") }
                 if (speaker.message.isNotBlank()) Text(speaker.message, style = MaterialTheme.typography.bodySmall)
             }
@@ -168,7 +203,7 @@ private fun WordPracticeDialog(card: WordCard, example: String?, skill: WordPrac
         when {
             seen -> TextButton(onClick = { onGrade(true) }) { Text("Удалось") }
             skill == WordPracticeSkill.Pronunciation -> Unit
-            else -> TextButton(enabled = skill != WordPracticeSkill.Listening || heard, onClick = {
+            else -> TextButton(onClick = {
                 if (skill == WordPracticeSkill.Use && !WordPractice.hasContext(card, sentence)) contextError = true
                 else seen = true
             }) { Text(if (skill == WordPracticeSkill.Use) "Сравнить" else "Показать ответ") }

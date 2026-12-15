@@ -176,10 +176,6 @@ fun LexiconScreen(vm: LexiconViewModel = viewModel(), reader: ReaderViewModel = 
     val context = LocalContext.current
     val speaker = remember(context) { Speaker(context) }
     DisposableEffect(speaker) { onDispose { speaker.close() } }
-    if (wordPractice) WordPracticeSession(visibleCards, visibleExamples, speaker, onClose = {
-        speaker.stop()
-        wordPractice = false
-    }, onGrade = vm::ratePractice)
     LaunchedEffect(settings.speechRate) {
         speaker.rate = settings.speechRate
     }
@@ -201,7 +197,15 @@ fun LexiconScreen(vm: LexiconViewModel = viewModel(), reader: ReaderViewModel = 
             val active = session
             val book = reading
             val statsId = bookStats
-            if (readingStats && book == null) {
+            if (wordPractice) {
+                fun closePractice() {
+                    speaker.stop()
+                    wordPractice = false
+                }
+                BackHandler { closePractice() }
+                WordPracticeSession(visibleCards, visibleExamples, speaker, onClose = ::closePractice,
+                    onGrade = vm::ratePractice, onSkillGrade = vm::gradeSkill)
+            } else if (readingStats && book == null) {
                 com.hanreader.app.reader.StatsScreen(reader, onClose = { readingStats = false })
             } else if (statsId != null && book == null) {
                 BookStatsScreen(reader, statsId, onClose = { bookStats = null })
@@ -488,6 +492,13 @@ private fun LearningSettingsDialog(
                         )
                     }
                 }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Смешанные карточки", Modifier.weight(1f))
+                    androidx.compose.material3.Switch(checked = settings.mixedPractice, onCheckedChange = vm::setMixedPractice)
+                }
+                Text("После трёх карточек узнавания может появиться задание на слух, обратный перевод или пропуск в предложении. До пяти заданий за занятие.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 Overline("Автоматическая озвучка")
                 Text(

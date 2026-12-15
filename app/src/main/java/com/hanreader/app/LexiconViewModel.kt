@@ -56,6 +56,10 @@ class LexiconViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun setMixedPractice(value: Boolean) {
+        updateSettings { it.copy(mixedPractice = value) }
+    }
+
     fun setAutoSpeech(value: AutoSpeechMode) {
         updateSettings { it.copy(autoSpeech = value) }
     }
@@ -276,6 +280,19 @@ class LexiconViewModel(app: Application) : AndroidViewModel(app) {
                 dao.update(ReviewSchedule.markAlreadyKnown(latest, mode, now).copy(
                     practiceResults = CardHistory.add(latest.practiceResults, CardAnswer(now, mode.name, true, known = true))))
                 statsDao.addReview(com.hanreader.app.lang.LanguageDays.key(com.hanreader.app.reader.ReadingStats.today()))
+            }
+        }
+    }
+
+    internal fun gradeSkill(task: SkillTask, grade: RecallGrade, hints: Int) {
+        viewModelScope.launch {
+            LexiconDatabase.get(getApplication()).withTransaction {
+                val latest = dao.getById(task.card.id) ?: return@withTransaction
+                if (latest.word != task.card.word || latest.translation != task.card.translation ||
+                    latest.language != task.card.language) return@withTransaction
+                val now = System.currentTimeMillis()
+                dao.updatePractice(latest.id, SkillPractice.rate(latest.practiceResults, task.skill,
+                    grade, hints, now, task.exampleId))
             }
         }
     }

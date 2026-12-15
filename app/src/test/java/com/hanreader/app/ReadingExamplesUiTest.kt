@@ -122,6 +122,82 @@ class ReadingExamplesUiTest {
         compose.onNodeWithText("Подсказка 0/4").assertExists()
     }
 
+    @Test fun audioKeepsAllTextHiddenAndCanBeSkippedWithoutAudio() {
+        val task = SkillTask(card.copy(reading = "ˈpero"), WordPracticeSkill.Listening)
+        var skipped = false
+        compose.setContent { LexiconTheme {
+            SkillExercise(task, speaker, { skipped = true }) { _, _ -> fail("Unexpected grade") }
+        } }
+        for (text in listOf(card.word, card.translation, task.card.reading, card.example))
+            compose.onNodeWithText(text).assertDoesNotExist()
+        compose.onNodeWithText("Подсказка").assertIsNotEnabled()
+        compose.onNodeWithText("Показать ответ").assertIsNotEnabled()
+        compose.onNodeWithText("Пропустить").performClick()
+        compose.runOnIdle { assertTrue(skipped) }
+    }
+
+    @Test fun manualClozeHidesWordAndRestrictsGradesAfterHint() {
+        var saved: Pair<RecallGrade, Int>? = null
+        compose.setContent { LexiconTheme {
+            WordPracticeSession(listOf(card), emptyList(), speaker, {}, { _, _, _ -> fail() },
+                { _, grade, hints -> saved = grade to hints })
+        } }
+        compose.onNodeWithText("Слово в предложении").performScrollTo().performClick()
+        await { compose.onAllNodesWithText("Tengo un ____.").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(card.word).assertDoesNotExist()
+        compose.onNodeWithText(card.translation).assertDoesNotExist()
+        compose.onNodeWithText("Подсказка").performClick()
+        compose.onNodeWithText(card.translation).assertExists()
+        compose.onNodeWithText("Показать ответ").performClick()
+        compose.onNodeWithText(card.example).assertExists()
+        compose.onNodeWithText("Легко").assertDoesNotExist()
+        compose.onNodeWithText("Помню").assertDoesNotExist()
+        compose.onNodeWithText("С подсказкой").performClick()
+        compose.runOnIdle { assertEquals(RecallGrade.HELPED to 1, saved) }
+        compose.onNodeWithText("Тренировка завершена").assertExists()
+    }
+
+    @Test fun mixedReviewAddsIndependentReverseTaskAfterThreeGrades() = runMixedReview(true)
+    @Test fun disablingMixedReviewLeavesOnlyReadingCards() = runMixedReview(false)
+
+    private fun runMixedReview(enabled: Boolean) {
+        val now = System.currentTimeMillis()
+        val vm = LexiconViewModel(app)
+        val prior = SkillPractice.rate("", WordPracticeSkill.Reverse, RecallGrade.AGAIN, 0, now - 700000, 0)
+        val learned = card.copy(id = 0, word = "mesa", translation = "стол", example = "La mesa.",
+            successfulReviews = 4, nextReviewAt = now + 86400000L, intervalDays = 14, practiceResults = prior)
+        val id = runBlocking {
+            listOf("gato", "casa").forEach { db.cardDao().insertOne(card.copy(id = 0, word = it)) }
+            db.cardDao().insertOne(learned)
+        }
+        val rows = mutableStateOf(runBlocking { db.cardDao().allCards() })
+        var ratings = 0
+        compose.setContent { LexiconTheme { ReviewSession(ReviewMode.RECOGNITION, rows.value, emptyList(),
+            card.language, speaker, vm, LearningSettings(card.language, mixedPractice = enabled), now, { ratings++ }, {}) } }
+        repeat(3) { i ->
+            compose.onNodeWithText("Показать перевод").performClick()
+            compose.onNodeWithText("Помню").performClick()
+            await { runBlocking { db.cardDao().allCards().count { it.practiceResults.isNotEmpty() } == i + 2 } }
+            compose.runOnIdle { rows.value = runBlocking { db.cardDao().allCards() } }
+        }
+        if (enabled) {
+            await { compose.onAllNodesWithText("Обратные карточки").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("стол").assertExists()
+            compose.onNodeWithText("mesa").assertDoesNotExist()
+            compose.onNodeWithText("Мой ответ · необязательно").performTextInput("Mesa")
+            compose.onNodeWithText("Показать ответ").performClick()
+            compose.onNodeWithText("Ответ совпал").assertExists()
+            compose.onNodeWithText("Помню").performClick()
+            await { runBlocking { db.cardDao().getById(id)!!.practiceResults != prior } }
+            val after = runBlocking { db.cardDao().getById(id)!! }
+            assertEquals(learned.copy(id = id), after.copy(practiceResults = prior))
+            assertEquals(WordPracticeResult(2, 1), WordPractice.read(after.practiceResults)[WordPracticeSkill.Reverse])
+            compose.onNodeWithText("Дополнительные задания · 1").assertExists()
+        }
+        compose.onNodeWithText("Готово!").assertExists()
+        compose.runOnIdle { assertEquals(3, ratings) }
+    }
+
     @Test fun writingDoesNotLeakReadingSentenceBeforeChecking() {
         val vm = LexiconViewModel(app)
         compose.setContent { LexiconTheme { ReviewSession(ReviewMode.WRITING, listOf(card), emptyList(),
