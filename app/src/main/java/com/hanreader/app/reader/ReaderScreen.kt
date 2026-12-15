@@ -360,14 +360,15 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     val bookAiTerms = if (supportedAi && aiConfig.enabled) allBookAiTerms[book.entity.id].orEmpty() else emptyMap()
     val aiReady by vm.aiReady.collectAsState()
     val aiEngine = engine
+    val bookInfo = com.hanreader.app.ai.bookContext(book.entity, aiConfig)
     val aiResource = book.epub.chapters.getOrNull(chapter?.index ?: -1)?.path.orEmpty()
-    val validAiRows by key(book.entity.id, chapter, engine, userMeanings, aiConfig.enabled, aiConfig.model, appearance.esVariant, aiResource) {
+    val validAiRows by key(book.entity.id, chapter, engine, userMeanings, aiConfig.enabled, aiConfig.model, appearance.esVariant, aiResource, bookInfo) {
         produceState(emptyList<AiCheck>(), aiRows) {
             value = if (!supportedAi || !aiConfig.enabled || chapter == null || aiEngine == null) emptyList()
             else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
                 aiRows.filter { it.chapter == chapter.index }.groupBy { it.block }.flatMap { (bi, rows) ->
                     val fragment = AiContext.build(book.entity.id, chapter, bi, aiResource, aiEngine, userMeanings,
-                        appearance.esVariant.name, includeMissing = true)
+                        appearance.esVariant.name, includeMissing = true, bookInfo = bookInfo)
                     if (fragment == null) emptyList() else AiContext.applicable(fragment, rows, aiConfig.model).filter { row ->
                         fragment.protected.none { it.first < row.end && it.last >= row.start }
                     }
@@ -615,7 +616,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
             val visible = aiSpans.mapNotNull { span ->
                 val block = chapter.blocks.getOrNull(span.block) as? ReaderBlock.Text ?: return@mapNotNull null
                 AiContext.build(book.entity.id, chapter, span.block, aiResource, aiEngine, userMeanings,
-                    appearance.esVariant.name, includeMissing = true)?.let { built ->
+                    appearance.esVariant.name, includeMissing = true, bookInfo = bookInfo)?.let { built ->
                     val focus = activeCue?.takeIf { it.block == span.block }?.let { it.start until it.end }
                     eligible(built, block, span.start until span.end, focus)
                 }?.let { fragment -> fragment to { !currentAiObscured && currentAiSpans.any(span::overlaps) } }
@@ -626,7 +627,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
                 .take(AI_AHEAD).mapNotNull { bi ->
                     val block = chapter.blocks[bi] as ReaderBlock.Text
                     AiContext.build(book.entity.id, chapter, bi, aiResource, aiEngine, userMeanings,
-                        appearance.esVariant.name, includeMissing = true)?.let { built ->
+                        appearance.esVariant.name, includeMissing = true, bookInfo = bookInfo)?.let { built ->
                         eligible(built, block, 0 until minOf(block.shown.length, AI_AHEAD_CHARS), null)
                     }?.let { fragment -> fragment to { !currentAiObscured && currentAiSpans.any { it.block == last } } }
                 }
@@ -650,7 +651,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
                 val end = paragraph.tokens.getOrNull(target.last)?.end ?: return@launch
                 val fragment = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
                     AiContext.build(book.entity.id, chapter, target.block, aiResource, aiEngine, userMeanings,
-                        appearance.esVariant.name, range = start until end)
+                        appearance.esVariant.name, range = start until end, bookInfo = bookInfo)
                 }
                 if (fragment != null) vm.checkAi(fragment, automatic = false)
                 else ai.repository.noticeWord(
@@ -1178,7 +1179,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
                         status = aiWordStatus(row, enabled, checking, feedback.error(location), automaticAi, limited, manual))
                 }
                 com.hanreader.app.ai.AiExplainPanel(com.hanreader.app.lang.Languages.current.tag, appearance.esVariant.name,
-                    text, block.shown, contextAi = ai)
+                    text, block.shown, contextAi = ai, bookInfo = bookInfo)
             } } else null
         )
     }
@@ -1290,11 +1291,11 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
             aiExplain = {
                 com.hanreader.app.ai.AiExplainPanel(com.hanreader.app.lang.Languages.current.tag, appearance.esVariant.name,
                     ChapterBuilder.sentence(block.shown, start, end), block.shown, focus = block.shown.substring(start, end),
-                    label = "Объяснить предложение", contextAi = ai, focusRange = start until end,
+                    label = "Объяснить предложение", contextAi = ai, focusRange = start until end, bookInfo = bookInfo,
                     useGloss = { range, gloss, model ->
                         val fragment = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
                             AiContext.build(book.entity.id, chapter, sel.block, aiResource, eng, userMeanings,
-                                appearance.esVariant.name, range = range)?.takeIf { candidate ->
+                                appearance.esVariant.name, range = range, bookInfo = bookInfo)?.takeIf { candidate ->
                                 candidate.terms.singleOrNull()?.let { it.start == range.first && it.end == range.last + 1 } == true
                             }
                         }

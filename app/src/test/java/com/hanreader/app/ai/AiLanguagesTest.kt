@@ -22,6 +22,16 @@ import java.io.File
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class AiLanguagesTest {
+    @Test fun bookMetadataIsOptionalAndSeparatesCacheEntries() {
+        val book = BookEntity(title = "Novel", author = "Writer", fileName = "private.epub", chapterCount = 1)
+        val f = AiFragment(1, 0, 0, "resource", "Text", "", "", "ANY", "", emptyList(), emptySet(),
+            language = "en-US", bookInfo = bookContext(book, AiConfig()))
+        assertFalse(f.json().has("book_info"))
+        val enriched = f.copy(bookInfo = bookContext(book, AiConfig(shareBookInfo = true)))
+        assertEquals("Novel — Writer", enriched.json().getString("book_info"))
+        assertNotEquals(f.contextHash, enriched.contextHash)
+    }
+
     private val app = ApplicationProvider.getApplicationContext<Application>()
     private lateinit var db: LexiconDatabase
     private val en get() = EnEngineTest.engine

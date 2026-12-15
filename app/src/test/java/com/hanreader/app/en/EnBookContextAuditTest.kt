@@ -15,6 +15,15 @@ class EnBookContextAuditTest {
                 rules=File(dir,"context.tsv").useLines { ContextRules.parse(it) })
         }
     }
+    @Test fun literaryPhrasesAndLiteralGaze() {
+        fun key(text: String, head: String) = engine.chapter(listOf(text), TextOptions())(text)
+            .tokens.first { it.text == head }.pinyin
+        assertEquals("look into", key("They look into the matter.", "look"))
+        assertNotEquals("look into", key("They look into her eyes.", "look"))
+        assertEquals("elbow room", key("He needed elbow room.", "elbow"))
+        assertEquals("throw out", key("They throw him out.", "throw"))
+    }
+
     private fun card(text:String,word:String):Pair<com.hanreader.app.reader.RToken,LexEntry> {
         val p=engine.chapter(listOf(text),TextOptions())(text)
         val i=p.tokens.indexOfFirst { it.text==word };assertTrue(word,i>=0)

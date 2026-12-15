@@ -163,6 +163,7 @@ class AiRepository(
 
     private suspend fun request(payload: JSONObject, expected: AiConfig, model: String = expected.model): AiReply {
         val c = config()
+        if (payload.has("book_info") && !c.shareBookInfo) throw AiFailure("Изменились настройки передачи данных книги.")
         if (c != expected || !c.enabled || !c.consent || !c.hasKey) throw AiFailure("Включи Контекстный ИИ и сохрани ключ в настройках.")
         refreshUsage()
         if (_usage.value.requests >= c.limit) throw AiFailure(AI_LIMIT_MESSAGE)
@@ -365,6 +366,7 @@ class AiRepository(
 
     /** One paid request for [parts]; [reason] tells the model what was wrong with its previous answer. */
     private suspend fun round(parts: List<AiVisibleCheck>, c: AiConfig, reason: AiResponseProblem?): Round {
+        if (!c.shareBookInfo && parts.any { it.fragment.bookInfo != null }) throw AiFailure("Изменились настройки передачи данных книги.")
         val payload = (if (parts.size == 1) parts[0].fragment.json() else AiContext.groupJson(parts.map { it.fragment }))
             .apply { reason?.let { put("retry_reason", "Предыдущий ответ не принят: ${it.description}. Ответь строго по формату.") } }
         val reply = request(payload, c)

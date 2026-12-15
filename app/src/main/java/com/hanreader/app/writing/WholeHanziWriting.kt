@@ -61,6 +61,7 @@ internal data class HandwritingCheck(
 internal object WholeHanziMatcher {
     private const val SAMPLES = 16
     private const val SHAPE_LIMIT = 0.20f
+    private const val WALK_BEND_LIMIT = 0.28f
     private const val PLACE_LIMIT = 0.24f
     private const val LAYOUT_FAIL = 0.32f
     private const val LAYOUT_REMARK = 0.26f
@@ -79,6 +80,7 @@ internal object WholeHanziMatcher {
         model: List<List<StrokePoint>>,
         anchored: Boolean = false,
         components: List<Int?> = emptyList(),
+        walkBendIndex: Int? = null,
     ): HandwritingCheck {
         val strokes = drawing.filter { it.size > 1 && StrokeGeometry.length(it) >= TINY }.ifEmpty { drawing.filter { it.isNotEmpty() } }
         if (strokes.isEmpty() || model.isEmpty()) return HandwritingCheck(HandwritingIssue.Recall)
@@ -105,7 +107,7 @@ internal object WholeHanziMatcher {
                 val backward = mean(shape(user), shape(template).asReversed()) * weight
                 if (backward + 0.05f < forward && size(template) > 0.12f) reversed += j
                 val place = min(distance(center(user), center(template)), distance(center(local[k]), center(localModel[k])))
-                if (fits(user, template) && place <= PLACE_LIMIT) matching += j
+                if (fits(user, template, j == walkBendIndex) && place <= PLACE_LIMIT) matching += j
             }
         }
         if (matching.size < n) return HandwritingCheck(HandwritingIssue.Shape, matching, mean)
@@ -203,7 +205,7 @@ internal object WholeHanziMatcher {
      * extra, and the whole sign written out is accepted too: the task asks for the part, writing more is no mistake.
      */
     fun checkPart(drawing: List<List<StrokePoint>>, whole: List<List<StrokePoint>>, part: List<Int>,
-        components: List<Int?> = emptyList()): HandwritingCheck {
+        components: List<Int?> = emptyList(), walkBendIndex: Int? = null): HandwritingCheck {
         if (part.isEmpty() || part.any { it !in whole.indices }) return HandwritingCheck(HandwritingIssue.Missing)
         val model = part.map { whole[it] }
         val strokes = drawing.filter { it.size > 1 && StrokeGeometry.length(it) >= TINY }
@@ -221,12 +223,13 @@ internal object WholeHanziMatcher {
             nearest(shown) + .012f < nearest(targets)
         }
         if (own.isEmpty() && strokes.isNotEmpty()) return HandwritingCheck(HandwritingIssue.Missing, guideOnly = true)
-        val result = check(own, model, anchored = true)
+        val localBend = walkBendIndex?.let { part.indexOf(it) }
+        val result = check(own, model, anchored = true, walkBendIndex = localBend)
         if (result.passed || strokes.size != whole.size) return result
         // A complete sign may have been scaled as a whole. Check its placement as a unit.
-        val full = check(strokes, whole, components = components)
+        val full = check(strokes, whole, components = components, walkBendIndex = walkBendIndex)
         return if (full.passed) HandwritingCheck(null, model.indices.toSet(), full.distance,
-            check(part.map { strokes[it] }, model, anchored = true).remarks) else result
+            check(part.map { strokes[it] }, model, anchored = true, walkBendIndex = localBend).remarks) else result
     }
 
     fun closerAlternative(drawing: List<List<StrokePoint>>, attempt: HandwritingCheck, models: List<HanziCharacterData>): String? {
@@ -252,10 +255,13 @@ internal object WholeHanziMatcher {
     }
 
     /** Same stroke by form. Compound strokes are also compared by their turns rather than proportions, see [stretchedForm]. */
-    private fun fits(user: List<StrokePoint>, template: List<StrokePoint>): Boolean {
+    private fun fits(user: List<StrokePoint>, template: List<StrokePoint>, walkBend: Boolean = false): Boolean {
         val weight = min(1f, max(size(user), size(template)) / 0.18f)
         val form = min(mean(shape(user), shape(template)), mean(shape(user), shape(template).asReversed())) * weight
-        return form <= SHAPE_LIMIT || hasCorner(template) && stretchedForm(user, template) * weight <= SHAPE_LIMIT
+        // A handwritten 辶 can start short and curve smoothly into the bottom stroke.
+        // Require a turn before granting extra tolerance so a straight line gets no bonus.
+        val limit = if (walkBend && hasCorner(user)) WALK_BEND_LIMIT else SHAPE_LIMIT
+        return form <= limit || hasCorner(template) && stretchedForm(user, template) * weight <= limit
     }
 
     /**

@@ -97,6 +97,10 @@ fun AiSettingsDialog(onClose: () -> Unit) {
             TextButton(enabled = model.matches(Regex("[a-zA-Z0-9._-]{1,80}")) && (limit.toIntOrNull() ?: 0) in 1..AiSettings.MAX_LIMIT,
                 onClick = { ai.settings.update(c.copy(model = model, limit = limit.toInt())); localMessage = "Настройки сохранены." }) { Text("Сохранить модель и лимит") }
             Row {
+                Switch(c.shareBookInfo, onCheckedChange = { ai.settings.update(c.copy(shareBookInfo = it)) })
+                Text("Передавать DeepSeek название и автора книги при проверке переводов и объяснении текста", Modifier.padding(12.dp))
+            }
+            Row {
                 Switch(c.indicators, onCheckedChange = { ai.settings.update(c.copy(indicators = it)) })
                 Text("Отмечать исправления точкой", Modifier.padding(12.dp))
             }

@@ -1547,9 +1547,10 @@ private fun ColumnScope.DrillView(task: HanziDrill, resources: StudyResources, s
                     if (i in omitted || handwriting[i].isEmpty()) {
                         return@mapIndexed DrillOutcome(HandwritingCheck(HandwritingIssue.Recall), skipped = i !in omitted)
                     }
-                    val components = resources.graph[model.character]?.strokeComponents.orEmpty()
-                    val genuine = if (localized) WholeHanziMatcher.checkPart(handwriting[i], model.medians, strokes, components)
-                        else WholeHanziMatcher.check(handwriting[i], model.medians, components = components)
+                    val entry = resources.graph[model.character]
+                    val components = entry?.strokeComponents.orEmpty()
+                    val genuine = if (localized) WholeHanziMatcher.checkPart(handwriting[i], model.medians, strokes, components, entry?.walkBendIndex)
+                        else WholeHanziMatcher.check(handwriting[i], model.medians, components = components, walkBendIndex = entry?.walkBendIndex)
                     val similar = WholeHanziMatcher.closerAlternative(handwriting[i], genuine, prepared.similar[model.character].orEmpty())
                     DrillOutcome(if (similar != null) genuine.copy(issue = HandwritingIssue.Confusion,
                         remarks = emptyList(), missingComponent = null) else genuine.judged(strict), similar)
@@ -1587,7 +1588,8 @@ private fun ColumnScope.DrillView(task: HanziDrill, resources: StudyResources, s
         scope.launch {
             try {
                 val check = result ?: withContext(Dispatchers.Default) {
-                    WholeHanziMatcher.check(strokes, data.medians, components = entry?.strokeComponents.orEmpty())
+                    WholeHanziMatcher.check(strokes, data.medians, components = entry?.strokeComponents.orEmpty(),
+                        walkBendIndex = entry?.walkBendIndex)
                 }
                 val partIndex = check.missingComponent ?: weakPart(data.character)
                     ?.takeIf { check.issue == HandwritingIssue.Recall }

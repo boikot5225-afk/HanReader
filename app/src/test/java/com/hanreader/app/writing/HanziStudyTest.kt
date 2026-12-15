@@ -506,6 +506,23 @@ class HanziStudyTest {
         assertTrue(HandwritingIssue.Layout !in result.remarks)
     }
 
+    @Test fun shortRoundedWalkBendIsAcceptedOnlyForTheWalkComponent() {
+        val model = medians("过")
+        val entry = data["过"]!!
+        val part = entry.strokesFor(0)
+        val bend = listOf(143 to 675, 151 to 667, 174 to 651, 188 to 645, 161 to 702, 149 to 733,
+            146 to 756, 151 to 777, 162 to 795, 178 to 808, 194 to 815, 217 to 822)
+            .map { (x, y) -> StrokePoint((x - 25) / 541f, (y - 405) / 541f) }
+        val drawn = model.toMutableList().also { it[4] = bend }
+        val own = part.map { drawn[it] }
+        assertFalse(WholeHanziMatcher.checkPart(own, model, part).passed)
+        assertTrue(WholeHanziMatcher.checkPart(own, model, part, entry.strokeComponents, entry.walkBendIndex).passed)
+        assertTrue(WholeHanziMatcher.check(drawn, model, components = entry.strokeComponents,
+            walkBendIndex = entry.walkBendIndex).passed)
+        assertNull(data["会"]!!.walkBendIndex)
+        assertEquals(5, data["近"]!!.walkBendIndex)
+    }
+
     @Test fun aCompoundStrokeWithOtherProportionsIsStillTheSameStroke() {
         // From a user's screenshot: 卷 with the 𠃌 of 㔾 narrow and tall was rejected as «Не та черта».
         val model = medians("卷")

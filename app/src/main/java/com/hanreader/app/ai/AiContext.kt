@@ -12,6 +12,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
 
+internal fun bookContext(book: com.hanreader.app.BookEntity, config: AiConfig): String? =
+    if (!config.shareBookInfo) null else listOf(book.title, book.author)
+        .map { it.trim().take(160) }.filter { it.isNotBlank() }.joinToString(" — ").ifBlank { null }
+
 data class AiTerm(val id: String, val original: String, val lemma: String, val base: String,
     val start: Int, val end: Int, val sentence: String, val reading: String? = null,
     val surfaceReading: String? = null, val checkFurigana: Boolean = false)
@@ -20,9 +24,9 @@ data class AiFragment(val book: Long, val chapter: Int, val block: Int, val reso
     val manualHash: String, val terms: List<AiTerm>, val boundaries: Set<Int>,
     val protected: List<IntRange> = emptyList(), val language: String = "es-ES",
     val readings: Map<Int, String> = emptyMap(), val articleKey: String? = null,
-    val review: Map<String, AiCheck> = emptyMap()) {
+    val review: Map<String, AiCheck> = emptyMap(), val bookInfo: String? = null) {
     val contextHash: String get() = AiContext.hash(JSONArray(listOf(book, resource, chapter, block,
-        text, previous, next, variant, manualHash, AiContext.rules(language))).toString())
+        text, previous, next, variant, manualHash, AiContext.rules(language)) + listOfNotNull(bookInfo)).toString())
     fun key(term: AiTerm, model: String, legacy: Boolean = false): String {
         val parts = mutableListOf<Any>(contextHash, model, term.start, term.end, term.original, term.lemma, term.base)
         term.reading?.let { parts += it }
@@ -44,6 +48,7 @@ data class AiFragment(val book: Long, val chapter: Int, val block: Int, val reso
         .put("language", language).put("target_language", "ru").put("regional_variant", variant)
         .put("paragraph", text)
         .apply {
+            bookInfo?.let { put("book_info", it) }
             if (previous && this@AiFragment.previous.isNotEmpty()) put("previous_context", this@AiFragment.previous)
             if (next && this@AiFragment.next.isNotEmpty()) put("next_context", this@AiFragment.next)
             if (protected.isNotEmpty()) put("protected_spans", JSONArray().apply { protected.forEach {
@@ -101,7 +106,7 @@ object AiContext {
     fun build(book: Long, chapter: ChapterContent, blockIndex: Int, resource: String, engine: LanguageModule,
               meanings: Map<String, String>, variant: String,
               glosses: Map<String, String>? = null, range: IntRange? = null,
-              includeMissing: Boolean = false): AiFragment? {
+              includeMissing: Boolean = false, bookInfo: String? = null): AiFragment? {
         val block = chapter.blocks.getOrNull(blockIndex) as? ReaderBlock.Text ?: return null
         if (!supports(engine.info.tag)) return null
         if (block.heading || block.text.length > MAX_PARAGRAPH) return null
@@ -183,7 +188,7 @@ object AiContext {
         return AiFragment(book, chapter.index, blockIndex, resource, text, neighbour(-1), neighbour(1),
             if (engine.info.tag == "es-ES") variant else "ANY", manualHash, terms,
             words.flatMap { listOf(it.start, it.end) }.toSet(), protected, engine.info.tag,
-            if (chinese) words.associate { it.start to it.pinyin } else emptyMap())
+            if (chinese) words.associate { it.start to it.pinyin } else emptyMap(), bookInfo = bookInfo)
     }
 
     internal fun canShiftChineseSense(token: RToken, engine: ZhEngine): Boolean =

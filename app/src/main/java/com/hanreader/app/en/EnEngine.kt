@@ -305,6 +305,13 @@ class EnEngine(val dictionary: EnDictionary, override val loadMs: Long = 0, priv
         val exact = if (dictionary.contains(surface)) lexical(surface).firstOrNull { usefulPhrase(it.entry.lemma) } else null
         fun valid(key: String): Boolean {
             val parts=EnForms.key(key).split(' ')
+            // Do not convert a literal gaze (look into her eyes) into an investigation.
+            if (key == "look into") {
+                val next = nextWord(tokens, b, 1) ?: return false
+                val obj = if (EnForms.key(tokens[next].text) in NOUN_MARKERS)
+                    nextWord(tokens, next, 1) ?: return false else next
+                if (EnForms.key(tokens[obj].text) !in INVESTIGATION_OBJECTS) return false
+            }
             if (parts.size!=2 || parts.last() !in OBJECTS) return true
             val first=selected.first().text
             return EnForms.key(first)==parts.first() && nextWord(tokens,a,-1)?.let { EnForms.key(tokens[it].text) } !in (SUBJECTS + BE_FORMS + setOf("have","has","had","would","will","could","can","should","must"))
@@ -479,9 +486,12 @@ class EnEngine(val dictionary: EnDictionary, override val loadMs: Long = 0, priv
     companion object {
         // Separable transitive frames; English dictionary entries alone do not retain this syntax.
         // Translations still come from those entries; prepositional look after/look into are excluded.
+        private val INVESTIGATION_OBJECTS = setOf("it", "this", "that", "matter", "case", "problem",
+            "issue", "complaint", "claims", "claim", "possibility", "murder", "death", "disappearance",
+            "incident", "reports", "allegations", "options", "cause", "situation", "what", "why", "how")
         private val SEPARABLE_FRAMES = setOf("turn on","turn off","turn up","turn down","pick up","look up",
             "take off","take away","take out","put on","put off","put away","put down","put back",
-            "bring up","bring back","call off","give up","set up","let in","let out")
+            "bring up","bring back","call off","give up","set up","let in","let out","throw out","chew up")
         private val SEPARABLE_PARTICLES = SEPARABLE_FRAMES.map { it.substringAfter(' ') }.toSet()
         private val NUMBER_WORDS = setOf("a","an","one","two","three","four","five","six","seven","eight","nine","ten",
             "eleven","twelve","twenty","thirty","forty","fifty","sixty","hundred","thousand")

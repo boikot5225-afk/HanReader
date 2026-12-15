@@ -259,7 +259,7 @@ fun PrepareChapterSheet(vm: ReaderViewModel, book: OpenBook, chapter: ChapterCon
                                     scope.launch {
                                         val fragments = withContext(Dispatchers.Default) {
                                             refineFragments(book.entity.id, chapter, book.epub.chapters.getOrNull(chapter.index)?.path.orEmpty(),
-                                                engine, userMeanings, targets)
+                                                engine, userMeanings, targets, com.hanreader.app.ai.bookContext(book.entity, aiConfig))
                                         }
                                         vm.checkAiChosen(fragments) { refining = false }
                                     }
@@ -298,11 +298,12 @@ internal fun refineTargets(chosen: List<StudyCandidate>): List<Pair<StudyCandida
 
 /** One request's worth of fragments: one per paragraph, with every chosen place in it as a term. */
 internal fun refineFragments(book: Long, chapter: ChapterContent, resource: String, engine: com.hanreader.app.lang.LanguageModule,
-    meanings: Map<String, String>, targets: List<Pair<StudyCandidate, List<MeaningGroup>>>): List<com.hanreader.app.ai.AiFragment> {
+    meanings: Map<String, String>, targets: List<Pair<StudyCandidate, List<MeaningGroup>>>,
+    bookInfo: String? = null): List<com.hanreader.app.ai.AiFragment> {
     val variant = com.hanreader.app.AppearanceStore.appearance.value.esVariant.name
     return targets.flatMap { it.second }.groupBy { it.block }.mapNotNull { (bi, groups) ->
         val parts = groups.mapNotNull { g ->
-            com.hanreader.app.ai.AiContext.build(book, chapter, bi, resource, engine, meanings, variant, range = g.start until g.end)
+            com.hanreader.app.ai.AiContext.build(book, chapter, bi, resource, engine, meanings, variant, range = g.start until g.end, bookInfo = bookInfo)
         }
         parts.firstOrNull()?.copy(terms = parts.flatMap { it.terms }.distinctBy { it.start }.sortedBy { it.start })
     }

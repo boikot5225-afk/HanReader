@@ -53,6 +53,15 @@ internal data class HanziStructureEntry(
         return if (missing.isEmpty()) null else regions.singleOrNull { it.strokes.containsAll(missing) }
     }
 
+    // Only the three-stroke form of 辶 has the bend at this position.
+    val walkBendIndex: Int?
+        get() {
+            if (sign == "辶") return 1.takeIf { strokeComponents.size == 3 }
+            val part = parts.indexOfFirst { it.ids == "辶" }
+            val strokes = if (part >= 0) strokesFor(part) else regions.singleOrNull { it.ids == "辶" }?.strokes
+            return strokes?.takeIf { it.size == 3 }?.get(1)
+        }
+
     fun strokesFor(part: Int): List<Int> = strokeComponents.indices.filter { strokeComponents[it] == part }
 }
 

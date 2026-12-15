@@ -103,7 +103,7 @@ class ReaderViewModel @JvmOverloads constructor(app: Application,
             withContext(Dispatchers.Default) {
                 val fresh = com.hanreader.app.ai.AiContext.build(fragment.book, chapter, fragment.block,
                     open.epub.chapters[chapter.index].path, engine, meanings, com.hanreader.app.AppearanceStore.appearance.value.esVariant.name,
-                    includeMissing = true)
+                    includeMissing = true, bookInfo = com.hanreader.app.ai.bookContext(open.entity, contextAi.settings.config.value))
                 fresh != null && fresh.contextHash == fragment.contextHash && fragment.terms.all { old ->
                     fresh.terms.any { it.start == old.start && it.base == old.base && it.lemma == old.lemma &&
                         (it.reading == old.reading || old.end > it.end) }
