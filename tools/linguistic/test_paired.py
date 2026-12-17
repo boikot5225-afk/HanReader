@@ -37,3 +37,40 @@ class PairedTest(unittest.TestCase):
             p[field]["full"] = value
             with self.assertRaises(ValueError):
                 summarize([p])
+
+    def test_diagnostics_keep_fallback_and_review_separate(self):
+        p = dict(sample(), routes="SFDMXR")
+        p["grades"] = dict(flash="CCACCB", selective="ACACCB", full="BAACCB")
+        p["calls"]["full"][0] = "z"
+        r = summarize([p])["routes"]
+        self.assertEqual(r["selected"]["grades"]["selective"], {"A": 1})
+        self.assertEqual(r["full_only"]["grades"]["full"], {"A": 1})
+        for name in ("missing", "duplicate"):
+            self.assertEqual(r[name]["grades"]["flash"], {"C": 1})
+        self.assertEqual(r["rejected"]["grades"]["full"], {"B": 1})
+        self.assertEqual(sum(group["targets"] for group in r.values()), 6)
+
+    def test_inconsistent_routes_fail_closed(self):
+        for routes in ("SSS", "DSS?", "SSFS", "DDSM", "SSXS", "DDDD", None):
+            with self.subTest(routes=routes), self.assertRaises(ValueError):
+                summarize([dict(sample(), routes=routes)])
+        first = dict(sample(), routes="DSSM")
+        self.assertEqual(summarize([first])["routes"]["selected"]["targets"], 2)
+        other = dict(sample(), page=2, calls=dict(flash=["a", 1, 1], selective=["b", 2, 2], full=["b", 2, 2]))
+        with self.assertRaises(ValueError):
+            summarize([first, other])
+
+    def test_unreviewed_grades_are_stable_with_different_pro_calls(self):
+        p = dict(sample(), routes="SFDM")
+        p["calls"]["full"][0] = "z"
+        with self.assertRaisesRegex(ValueError, "Selective grade"):
+            summarize([p])
+        p["grades"]["selective"] = p["grades"]["flash"]
+        with self.assertRaisesRegex(ValueError, "Full grade"):
+            summarize([p])
+
+    def test_incomplete_input_cannot_silently_undercount(self):
+        for item in (None, {}, dict(sample(), grades=None), dict(sample(), calls=None),
+                     dict(sample(), calls=dict(flash=None, full=None, selective=None))):
+            with self.assertRaises(ValueError):
+                summarize([item])
