@@ -107,6 +107,11 @@ server {
     location / { return 404; }
 }
 EOF
+# Keep the optional speech endpoint when refreshing the certificate configuration.
+if [[ -f "$site" ]] && grep -Fq 'location = /v1/speech {' "$site"; then
+    sed -n '/^    location = \/v1\/speech {$/,/^    }$/p' "$site" > "$work/speech"
+    sed -i "/^    ssl_protocols /r $work/speech" "$work/site"
+fi
 apply_site
 [[ $(check_health --resolve "$host:443:127.0.0.1" "https://$host/healthz") == "$revision" ]] || { echo "Local TLS check failed"; exit 1; }
 if [[ ! -e $hook ]]; then
