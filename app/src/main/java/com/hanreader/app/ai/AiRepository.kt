@@ -330,7 +330,10 @@ class AiRepository(
         val locations = ready.flatMap { it.fragment.wordLocations(c.model) }
         _wordFeedback.update { it.copy(checking = locations) }
         try {
-            val result = round(ready, c, null) {
+            // A hybrid review replaces only the model of this already budgeted request.
+            // Keep the original model for parsing, cache identity and the one-shot review marker.
+            val reviewer = if (c.hybridReview && c.canUseHybridReview) TextModel.PRO.id else c.model
+            val result = round(ready, c, null, requestModel = reviewer) {
                 // Reserve only after consent, key and quota checks. A timeout may still be billed.
                 db.withTransaction {
                     val markers = ready.flatMap { item ->
@@ -401,11 +404,11 @@ class AiRepository(
 
     /** One paid request for [parts]; [reason] tells the model what was wrong with its previous answer. */
     private suspend fun round(parts: List<AiVisibleCheck>, c: AiConfig, reason: AiResponseProblem?,
-        beforeCharge: suspend () -> Unit = {}): Round {
+        requestModel: String = c.model, beforeCharge: suspend () -> Unit = {}): Round {
         if (!c.shareBookInfo && parts.any { it.fragment.bookInfo != null }) throw AiFailure("Изменились настройки передачи данных книги.")
         val payload = (if (parts.size == 1) parts[0].fragment.json() else AiContext.groupJson(parts.map { it.fragment }))
             .apply { reason?.let { put("retry_reason", "Предыдущий ответ не принят: ${it.description}. Ответь строго по формату.") } }
-        val reply = request(payload, c, beforeCharge = beforeCharge)
+        val reply = request(payload, c, model = requestModel, beforeCharge = beforeCharge)
         if (!reply.finished) throw AiFailure("Ответ DeepSeek обрезан. Переводы не сохранены.")
         val problems = ArrayList<AiResponseProblem>()
         val again = ArrayList<AiVisibleCheck>()
@@ -413,7 +416,7 @@ class AiRepository(
         val contents = try {
             if (parts.size == 1) listOf(reply.content) else AiContext.splitGroup(reply.content, parts.size)
         } catch (e: AiResponseFailure) {
-            journal.record(c.model, listOf(e.problem), payload.toString(), reply.content)
+            journal.record(requestModel, listOf(e.problem), payload.toString(), reply.content)
             return Round(emptyList(), listOf(e.problem), parts)
         }
         for ((i, part) in parts.withIndex()) {
@@ -430,7 +433,7 @@ class AiRepository(
             out += save(part.fragment, parsed.rows, part.stillValid) ?: continue
             if (part.fragment.articleKey == null && part.fragment.review.isEmpty()) learn(part.fragment.book, parsed.bookTerms)
         }
-        if (problems.isNotEmpty()) journal.record(c.model, problems, payload.toString(), reply.content)
+        if (problems.isNotEmpty()) journal.record(requestModel, problems, payload.toString(), reply.content)
         return Round(out, problems, again)
     }
 

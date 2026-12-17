@@ -25,10 +25,13 @@ class AiRepositoryReviewTest {
     private val fragment = AiFragment(7, 0, 0, "test", term.sentence, "", "", "ANY", "",
         listOf(term), setOf(0, 3, 4, 9))
     private val calls = mutableListOf<Boolean>()
+    private val models = mutableListOf<String>()
     private var onReview: suspend () -> Unit = {}
     private var confirm = true
+    private var firstConfidence = "medium"
 
-    private fun repository() = AiRepository(db, AiClient { _, _, payload ->
+    private fun repository() = AiRepository(db, AiClient { _, model, payload ->
+        models += model
         val sent = payload.getJSONArray("terms")
         assertEquals(1, sent.length())
         val reviewing = sent.getJSONObject(0).has("review_proposal")
@@ -37,7 +40,7 @@ class AiRepositoryReviewTest {
         val change = !reviewing || confirm
         val row = JSONObject().put("term_id", term.id).put("needs_correction", change)
             .put("suggested_translation", if (change) "улика" else JSONObject.NULL)
-            .put("confidence", if (reviewing) "high" else "medium")
+            .put("confidence", if (reviewing) "high" else firstConfidence)
             .put("span", JSONObject().put("text", term.original))
         AiReply(JSONObject().put("results", JSONArray().put(row)).toString(), 11, true)
     }, { config }, { "mock-key" })
@@ -63,7 +66,53 @@ class AiRepositoryReviewTest {
         assertEquals(proposal.cacheKey, result.cacheKey)
         assertEquals(result, repository().check(fragment, false) { true }.single())
         assertEquals(listOf(false, true), calls)
+        assertEquals(listOf(config.model, config.model), models)
         assertEquals(22L, repo.usage.value.tokens)
+    }
+
+    @Test fun hybridUsesProOnlyForReviewAndKeepsFlashCacheAcrossModeChanges() = runBlocking {
+        config = config.copy(twoStage = true, hybridReview = true)
+        val repo = repository()
+        val result = repo.check(fragment, false) { true }.single()
+        assertEquals("accepted", result.state)
+        assertEquals(fragment.key(term, "deepseek-flash"), result.cacheKey)
+        assertNotNull(db.aiCheckDao().get(fragment.reviewKey(term, "deepseek-flash")))
+        assertNull(db.aiCheckDao().get(fragment.reviewKey(term, "deepseek-v4-pro")))
+        config = config.copy(hybridReview = false)
+        assertEquals(result, repository().check(fragment, false) { true }.single())
+        assertEquals(listOf("deepseek-flash", "deepseek-v4-pro"), models)
+        assertEquals(2, repo.usage.value.requests)
+        assertEquals(22L, repo.usage.value.tokens)
+    }
+
+    @Test fun hybridDoesNotEnableReviewOrReplaceACustomModel() = runBlocking {
+        config = config.copy(hybridReview = true)
+        val repo = repository()
+        assertEquals("proposed", repo.check(fragment, false) { true }.single().state)
+        assertEquals(listOf("deepseek-flash"), models)
+        config = config.copy(twoStage = true, model = "custom")
+        assertEquals("accepted", repo.check(fragment, false) { true }.single().state)
+        assertEquals(listOf("deepseek-flash", "custom", "custom"), models)
+    }
+
+    @Test fun hybridDoesNotSpendProRequestOnConfidentFlashAnswer() = runBlocking {
+        config = config.copy(twoStage = true, hybridReview = true)
+        firstConfidence = "high"
+        val repo = repository()
+        assertEquals("accepted", repo.check(fragment, false) { true }.single().state)
+        assertEquals(listOf("deepseek-flash"), models)
+        assertEquals(1, repo.usage.value.requests)
+        assertNull(db.aiCheckDao().get(fragment.reviewKey(term, config.model)))
+    }
+
+    @Test fun automaticReviewOnlySwitchesModelsWhenOptedIn() = runBlocking {
+        config = config.copy(automatic = true, twoStage = true, hybridReview = true)
+        val repo = repository()
+        val item = AiVisibleCheck(fragment, { true }, { true })
+        repo.checkVisibleGroup(listOf(item))
+        repo.checkVisibleGroup(listOf(item))
+        assertEquals(listOf("deepseek-flash", "deepseek-v4-pro"), models)
+        assertEquals("accepted", db.aiCheckDao().get(fragment.key(term, config.model))?.state)
     }
 
     @Test fun refusalRemovesTheProposalAndKeepsTheDictionaryValue() = runBlocking {
@@ -80,7 +129,7 @@ class AiRepositoryReviewTest {
     }
 
     @Test fun quotaDefersOnlyTheReviewAndDuplicateInputsCostNothingExtra() = runBlocking {
-        config = config.copy(twoStage = true, limit = 1)
+        config = config.copy(twoStage = true, limit = 1, hybridReview = true)
         val repo = repository()
         val item = AiVisibleCheck(fragment, { true }, { true })
         repo.checkGroup(listOf(item, item))
@@ -90,6 +139,7 @@ class AiRepositoryReviewTest {
         repo.checkGroup(listOf(item, item))
         assertEquals(listOf(false, true), calls)
         assertEquals(2, repo.usage.value.requests)
+        assertEquals(listOf("deepseek-flash", "deepseek-v4-pro"), models)
         assertEquals("accepted", db.aiCheckDao().get(fragment.key(term, config.model))?.state)
     }
 
@@ -103,7 +153,7 @@ class AiRepositoryReviewTest {
     }
 
     @Test fun timeoutCountsOnceAndDoesNotTriggerAnotherPaidReview() = runBlocking {
-        config = config.copy(twoStage = true)
+        config = config.copy(twoStage = true, hybridReview = true)
         val repo = repository()
         onReview = { throw java.io.IOException("synthetic timeout") }
         val result = repo.check(fragment, false) { true }.single()
@@ -111,5 +161,6 @@ class AiRepositoryReviewTest {
         assertEquals(1, repo.usage.value.unknown)
         assertEquals(result, repository().check(fragment, false) { true }.single())
         assertEquals(listOf(false, true), calls)
+        assertEquals(listOf("deepseek-flash", "deepseek-v4-pro"), models)
     }
 }

@@ -80,8 +80,9 @@ data class AiFragment(val book: Long, val chapter: Int, val block: Int, val reso
                     put("review_proposal", JSONObject().put("text", proposal.original)
                         .put("translation", proposal.translation ?: JSONObject.NULL)
                         .put("reading", proposal.pinyin ?: JSONObject.NULL)
-                        .put("decision_format", "При уверенном отказе тоже верни confidence=high и span.text " +
-                            "с точной цитатой исходной цели. При сомнении confidence=low."))
+                        .put("decision_format", "В каждом результате перепроверки обязателен span с полем text, " +
+                            "даже для одного слова и при отказе. Скопируй точную цитату из paragraph для выбранных " +
+                            "границ. При уверенном решении confidence=high, при сомнении confidence=low."))
                 }
             }) } }).apply {
             // One unknown word has no prior translation to echo. Give the model an exact

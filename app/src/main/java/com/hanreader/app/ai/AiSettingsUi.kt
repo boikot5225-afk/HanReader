@@ -94,6 +94,18 @@ fun AiSettingsDialog(onClose: () -> Unit) {
                 Text("Перепроверять сомнительные переводы при ручном запросе", Modifier.padding(12.dp))
             }
             Text("Перепроверка добавляет до одного платного запроса за проверку, в пределах дневного лимита. В автоматическом режиме она уже включена. Неполный ответ на первый запрос может потребовать отдельного платного повтора.", style = MaterialTheme.typography.bodySmall)
+            Row {
+                Switch(c.hybridReview, enabled = c.canUseHybridReview,
+                    onCheckedChange = { ai.settings.update(c.copy(hybridReview = it)) })
+                Text("Перепроверять через DeepSeek V4 Pro", Modifier.padding(12.dp))
+            }
+            Text("Если включить, Flash выполнит первую проверку, а Pro перепроверит спорные ответы в обоих режимах. " +
+                "Токены Pro дороже. Дневной лимит ограничивает число запросов. Сумма списаний зависит от объёма текста и тарифа.",
+                style = MaterialTheme.typography.bodySmall)
+            if (!c.canUseHybridReview) {
+                Text("Для V4 Pro выбери модель deepseek-flash и включи перепроверку при ручном запросе.",
+                    style = MaterialTheme.typography.bodySmall)
+            }
             if (appearance.gloss == com.hanreader.app.GlossMode.OFF) {
                 TextButton(onClick = { com.hanreader.app.AppearanceStore.update { it.copy(gloss = com.hanreader.app.GlossMode.UNKNOWN) } }) { Text("Показать переводы над незнакомыми словами") }
             }
