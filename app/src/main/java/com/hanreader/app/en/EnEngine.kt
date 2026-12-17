@@ -23,7 +23,7 @@ class EnEngine(val dictionary: EnDictionary, override val loadMs: Long = 0, priv
 
     private fun convert(a: EnAnalysis, possessive: Boolean = false, canonical: EnAnalysis? = null): LexAnalysis {
         val e = a.entry
-        val entry = LexEntry(canonical?.entry?.word ?: e.word, posNames[e.pos] ?: e.pos, e.russian.sortedBy { if (LOW_PRIORITY.containsMatchIn(it)) 1 else 0 }, e.english, rank = canonical?.entry?.rank ?: e.rank,
+        val entry = LexEntry(canonical?.entry?.word ?: e.word, if (EnDictionary.exclusivelyName(e)) "имя" else posNames[e.pos] ?: e.pos, e.russian.sortedBy { if (LOW_PRIORITY.containsMatchIn(it)) 1 else 0 }, e.english, rank = canonical?.entry?.rank ?: e.rank,
             key = (canonical?.entry?.word ?: e.word) + "/" + e.pos,
             pronunciation = (canonical?.entry ?: e).pronunciations.map { it.ipa.trim() }
                 .distinctBy { it.removeSurrounding("[", "]").removeSurrounding("/").trim() }
@@ -140,6 +140,37 @@ class EnEngine(val dictionary: EnDictionary, override val loadMs: Long = 0, priv
         val title = key in setOf("private","general","major","captain","colonel","lieutenant","corporal") &&
             word.firstOrNull()?.isUpperCase()==true && after?.firstOrNull()?.isUpperCase()==true
         val secondBefore = before2?.let(EnForms::key)
+        // Generic verb cues ("... him", "... the") also fit prepositions and
+        // conjunctions. Prefer the attested grammatical reading in these frames,
+        // retaining all alternatives for the dictionary panel.
+        val preferredKey = when (key) {
+            "with" -> "with/prep"
+            "and" -> "and/conj"
+            "the" -> if ((following in COMPARATIVES || next.any { "сравнительная степень" in it.grammar }) &&
+                (after2 == null || EnForms.key(after2) in SUBJECTS)) "the/adv" else "the/article"
+            "for" -> if (following in SUBJECTS && after2 != null &&
+                (EnForms.key(after2) in MODALS || lexical(after2).any { it.entry.isVerb }))
+                "for/conj" else "for/prep"
+            "just" -> when {
+                previous in NOUN_MARKERS && next.any { it.entry.pos == "сущ." } -> "just/adj"
+                previous in BE_FORMS && following == null -> "just/adj"
+                else -> "just/adv"
+            }
+            "minutes" -> if (following in NOUN_MARKERS &&
+                (previous in THIRD_PERSON || previousChoices.firstOrNull()?.entry?.pos == "сущ." && previous !in TIME_QUANTIFIERS))
+                "minute/verb" else "minute/noun"
+            "minute" -> when {
+                previous == "to" && following in NOUN_MARKERS -> "minute/verb"
+                following in PRECISION_NOUNS -> "minute/adj"
+                previous in TIME_QUANTIFIERS || following in TIME_FOLLOWERS || following == null -> "minute/noun"
+                else -> null
+            }
+            "can" -> when {
+                following == "of" || previous in CAN_NOUN_MARKERS -> "can/noun"
+                else -> "can/verb"
+            }
+            else -> null
+        }
         fun score(a: LexAnalysis): Int {
             var value = if (a.entry.ru.isEmpty()) 5 else 0
             if (a.entry.isName) value += 3
@@ -167,7 +198,10 @@ class EnEngine(val dictionary: EnDictionary, override val loadMs: Long = 0, priv
             if (key == "left" && next.any { it.entry.pos == "сущ." } && a.entry.pos == "прил.") value -= 20
             return value
         }
-        return ordinary.sortedWith(compareBy<LexAnalysis>(::score).thenBy { if (it.entry.isVerb && it.grammar.isNotEmpty()) it.entry.rank.takeIf { r -> r>0 } ?: Int.MAX_VALUE else 0 })
+        return ordinary.sortedWith(compareBy<LexAnalysis> { it.entry.key != preferredKey }
+            .thenBy(::score).thenBy {
+                if (it.entry.isVerb && it.grammar.isNotEmpty()) it.entry.rank.takeIf { r -> r > 0 } ?: Int.MAX_VALUE else 0
+            })
     }
 
     fun tokenize(text: String): List<RToken> {
@@ -224,6 +258,31 @@ class EnEngine(val dictionary: EnDictionary, override val loadMs: Long = 0, priv
             } else i++
         }
         applySenses(out,text)
+        for ((index, token) in out.withIndex()) {
+            if (token.contextMeaning != null || token.phraseLemma != null) continue
+            val meaning = when (token.pinyin) {
+                "minute/noun" -> if (token.text.equals("minutes", ignoreCase = true)) {
+                    val previous = nextWord(out, index, -1)?.let { EnForms.key(out[it].text) }
+                    val following = nextWord(out, index, 1)?.let { EnForms.key(out[it].text) }
+                    val beforePrevious = nextWord(out, index, -1)?.let { nextWord(out, it, -1) }?.let { EnForms.key(out[it].text) }
+                    if (previous in MINUTE_RECORDS || previous == "the" &&
+                        (beforePrevious in MINUTE_RECORDS || following == "of")) "протокол" else "минуты"
+                } else null
+                "just/adv" -> {
+                    val next = nextWord(out, index, 1)?.let { out[it] }
+                    when {
+                        next != null && (next.pinyin.endsWith("/verb") || next.phraseLemma != null) && lexical(next.text).any {
+                            "Past Simple" in it.grammar || "причастие прошедшего" in it.grammar
+                        } -> "только что"
+                        next?.text?.lowercase() in NUMBER_WORDS -> "всего"
+                        else -> "просто"
+                    }
+                }
+                else -> null
+            }
+            if (meaning != null) out[index] = token.copy(contextMeaning = meaning)
+        }
+        applyEnglishContext(out, text)
         PreparedText(text, text, out)
     }
 
@@ -239,6 +298,15 @@ class EnEngine(val dictionary: EnDictionary, override val loadMs: Long = 0, priv
             else choices(word, nextWord(tokens,a,-1)?.let { tokens[it].text },nextWord(tokens,a,1)?.let { tokens[it].text },
                 nextWord(tokens,a,-1)?.let { nextWord(tokens,it,-1) }?.let { tokens[it].text },
                 nextWord(tokens,a,1)?.let { nextWord(tokens,it,1) }?.let { tokens[it].text }).sortedBy { if(it.entry.key==reading) 0 else 1 }
+        val annotated = contextualRange(tokens, a)
+        if (annotated != null && annotated.first == a && (b == a || b == annotated.last)) {
+            val lemma = tokens[a].phraseLemma!!
+            val meaning = tokens[a].contextMeaning!!
+            val entry = LexEntry(lemma, "выраж.", listOf(meaning), emptyList(),
+                contextMeaning = meaning, source = "Локальный выбор по контексту")
+            return listOf(LexAnalysis(text.substring(tokens[a].start, tokens[annotated.last].end), entry, "")) +
+                all.filterNot { it.entry.lemma == lemma }
+        }
         val selected = tokens[head].contextMeaning.takeIf { a==b || phrase==reading }
         return all.mapIndexed { i,analysis -> if(i!=0 || selected==null || analysis.entry.pos=="сокр.") analysis
             else analysis.copy(entry=analysis.entry.copy(contextMeaning=selected,source=(analysis.entry.source ?: "Словарь") + "; локальный выбор по контексту")) }
@@ -296,8 +364,27 @@ class EnEngine(val dictionary: EnDictionary, override val loadMs: Long = 0, priv
         }
     }
 
+    // A locally recognised contiguous expression may have no standalone dictionary article.
+    private fun contextualRange(tokens: List<RToken>, index: Int): IntRange? {
+        val lemma = tokens.getOrNull(index)?.phraseLemma ?: return null
+        var start = index
+        while (tokens[start].pinyin == IN_PHRASE) {
+            start = nextWord(tokens, start, -1) ?: return null
+            if (tokens[start].phraseLemma != lemma) return null
+        }
+        if (tokens[start].contextMeaning == null) return null
+        var end = start
+        while (true) {
+            val j = nextWord(tokens, end, 1) ?: break
+            if (tokens[j].phraseLemma != lemma || tokens[j].pinyin != IN_PHRASE) break
+            end = j
+        }
+        return (start..end).takeIf { end > start }
+    }
+
     override fun phraseKey(tokens: List<RToken>, text: String, a: Int, b: Int): String? {
         if (a >= b || tokens[a].kind != TokenKind.HAN || tokens[b].kind != TokenKind.HAN) return null
+        if (tokens[a].contextMeaning != null && contextualRange(tokens, a) == a..b) return tokens[a].phraseLemma
         val selected = tokens.subList(a, b + 1)
         if (selected.any { it.kind !in setOf(TokenKind.HAN, TokenKind.SPACE) || '\n' in it.text || '\r' in it.text }) return null
         separatedStarting(tokens,a)?.takeIf { it.first.last == b }?.let { return it.second }
@@ -331,6 +418,7 @@ class EnEngine(val dictionary: EnDictionary, override val loadMs: Long = 0, priv
 
     override fun phraseAt(tokens: List<RToken>, text: String, index: Int): IntRange? {
         if (tokens.getOrNull(index)?.kind != TokenKind.HAN) return null
+        contextualRange(tokens, index)?.let { return it }
         separatedAt(tokens,index)?.let { return it.first }
         var best: IntRange? = null
         val left = generateSequence(index) { nextWord(tokens, it, -1) }.take(6).toList()
@@ -382,9 +470,17 @@ class EnEngine(val dictionary: EnDictionary, override val loadMs: Long = 0, priv
         return best
     }
 
-    private fun short(entry: LexEntry): String? = entry.ru.firstOrNull()?.let {
-        it.substringBefore(';').substringBefore(',').take(48)
-    } ?: entry.en.firstOrNull()?.take(48)
+    private fun short(entry: LexEntry): String? = when (entry.key) {
+        "huh/intj" -> "а? / да?"
+        "dinge/noun" -> "устар. расистское оскорбление"
+        "with/prep" -> "с"
+        "the/article" -> "определённый артикль"
+        "the/adv" -> "чем … тем"
+        "can/noun" -> "банка"
+        else -> entry.ru.firstOrNull()?.let {
+            it.substringBefore(';').substringBefore(',').take(48)
+        } ?: entry.en.firstOrNull()?.take(48)
+    }
 
     private fun pick(word: String, reading: String?): LexEntry? {
         if (reading == IN_PHRASE) return null
@@ -504,6 +600,14 @@ class EnEngine(val dictionary: EnDictionary, override val loadMs: Long = 0, priv
         private val UNCHANGED_PARTICIPLES = setOf("read", "cut", "put", "set", "hit", "hurt", "let", "shut", "split",
             "spread", "cost", "cast", "burst", "fit", "bet", "quit", "come", "become", "run")
         private val NOUN_MARKERS = setOf("a", "an", "the", "my", "your", "his", "her", "its", "our", "their", "this", "that", "these", "those")
+        private val COMPARATIVES = setOf("more", "less", "better", "worse", "fewer")
+        private val THIRD_PERSON = setOf("he", "she", "it")
+        private val TIME_QUANTIFIERS = NUMBER_WORDS + setOf("few", "several", "many", "some", "couple", "every", "each")
+        private val PRECISION_NOUNS = setOf("detail", "details", "particle", "particles", "amount", "amounts", "difference", "differences")
+        private val MINUTE_RECORDS = setOf("approve", "approved", "record", "recorded", "read", "meeting", "take", "taking", "took", "sign", "signed")
+        private val TIME_FOLLOWERS = setOf("later", "earlier", "ago", "after", "before", "of", "or", "to", "and")
+        private val CAN_NOUN_MARKERS = setOf("a", "an", "the", "my", "your", "his", "her", "its", "our", "their",
+            "tin", "soda", "beer", "garbage", "trash", "empty", "metal", "aluminium", "aluminum", "watering")
         private val PAST_FIRST = mapOf("went" to "go", "gone" to "go", "saw" to "see", "left" to "leave", "found" to "find",
             "was" to "be", "were" to "be", "is" to "be", "are" to "be", "am" to "be", "been" to "be", "did" to "do", "does" to "do", "has" to "have", "had" to "have")
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)

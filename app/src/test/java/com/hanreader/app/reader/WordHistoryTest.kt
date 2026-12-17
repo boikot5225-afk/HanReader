@@ -50,6 +50,38 @@ class WordHistoryTest {
         assertEquals(1L, after.familiarity!!.lookups)
     }
 
+    @Test fun differentPartsOfSpeechUseOnlyTheirOwnRegisteredLocations() = runBlocking {
+        val dao = db.wordHistoryDao()
+        val en = EnEngineTest.engine
+        val text = "A block. A block. A block. They block. A block."
+        val chapter = ChapterBuilder.build(TxtBook(text.toByteArray(), "Test"), 0, en)
+        val batch = WordHistory.batch(source, chapter, listOf(WikiVisibleSpan(0, 0, text.length)), en, adaptive = true)
+        val words = batch.words.filter { it.lemma == "block" }
+        assertEquals(5, words.size)
+        val requests = ReadingRequests()
+        val noun = "block/noun"
+        val verb = "block/verb"
+        val blocks = batch.fragments.associate { it.id to it.block }
+        val keys = adaptiveScopes(chapter, words, blocks, en)
+        assertEquals(listOf(noun, noun, noun, verb, noun), words.map { keys[it.id] })
+        requests.places(words.take(3).associate { it.id to keys.getValue(it.id) })
+        dao.record(batch.copy(words = words.take(3)))
+        repeat(2) { dao.record(batch.copy(words = words.take(1)), lookup = true) }
+        val fresh = words.takeLast(2)
+        val scopes = requests.places(fresh.associate { it.id to keys.getValue(it.id) })
+        val history = exposureSnapshot(dao, en.info.tag, fresh, scopes)
+        assertEquals(Exposure(WordFamiliarity(verb, 0, 0, 0, 0), 1), history[fresh.first().id])
+        assertEquals(Exposure(WordFamiliarity(noun, 3, 1, 0, 0), 1), history[fresh.last().id])
+        assertEquals(WordHistoryStats(3, 2, 1), dao.stats(en.info.tag, "block").first())
+        requests.request(noun, ReadingPlace(0, 0, 1))
+        val next = ReadingPlace(0, 0, 10)
+        assertFalse(requests.wants(verb, next))
+        assertTrue(requests.wants(noun, next))
+        dao.clearWord(en.info.tag, "block")
+        assertEquals(0L, exposureSnapshot(dao, en.info.tag, fresh, scopes)
+            .getValue(fresh.last().id).familiarity!!.encounters)
+    }
+
     @Test fun dictionaryRequestCanCrossChaptersAndBeRenewed() {
         val requests = ReadingRequests()
         val first = ReadingPlace(0, 0, 0)

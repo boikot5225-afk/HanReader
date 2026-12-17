@@ -9,6 +9,30 @@ import java.io.File
 
 /** Original synthetic examples; no complete book or quoted prose is required by CI. */
 class ZhContextRegressionTest {
+    @Test fun pastExperienceAndSecurityScreeningUseDifferentGuo() {
+        val seen = token("我见过这位保安。", "过")
+        assertEquals("guo", seen.pinyin)
+        assertEquals("частица опыта · доводилось", sense(seen))
+        val bags = "所有箱包都要过安检。"
+        assertEquals("нужно", sense(token(bags, "要")))
+        assertEquals("guò", token(bags, "过").pinyin)
+        assertEquals("пройти", sense(token(bags, "过")))
+        assertEquals("досмотр", sense(token(bags, "安检")))
+        assertEquals("guo", token("你见过安检员吗？", "过").pinyin)
+    }
+
+    @Test fun raindropsAndTimeRemainDistinct() {
+        assertEquals("несколько капель", sense(token("几点冷雨落在窗上。", "几点")))
+        assertEquals("который час", sense(token("现在几点了？", "几点")))
+        assertNull(token("明天几点下雨？", "几点").contextMeaning)
+    }
+
+    @Test fun disparagingPassengerLabelRequiresBothCuesInOneClause() {
+        assertEquals("деревенщина (пренебр.)", sense(token("他嘲笑第一次坐地铁的土人。", "土人")))
+        assertNull(token("博物馆里有一个小小的土人。", "土人").contextMeaning)
+        assertNull(token("第一次坐地铁。那是他捏的土人。", "土人").contextMeaning)
+    }
+
     @Test fun politicalAlignmentsUseTheirOwnDictionaryGlosses() {
         val text = "他们想扶植一个亲西方政府，而库奇马从2000年开始亲俄。另一派亲中。"
         val prepared = engine.chapter(listOf(text), TextOptions())(text)

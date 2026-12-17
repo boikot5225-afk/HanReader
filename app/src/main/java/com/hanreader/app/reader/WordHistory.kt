@@ -22,6 +22,8 @@ data class WordEncounter(@PrimaryKey val id: String, val fragmentId: String, val
     val lemma: String, val original: String, val start: Int, val end: Int, val firstSeen: Long, val lookups: Int = 0,
     val firstWithoutHint: Long? = null)
 
+data class AdaptiveEncounter(val id: String, val lookups: Int, val unassistedDay: String?)
+
 data class WordHistoryStats(val encounters: Int, val lookups: Int, val sources: Int)
 data class WordHistoryContext(val original: String, val start: Int, val end: Int, val firstSeen: Long,
     val lookups: Int, val title: String, val chapterTitle: String, val textStart: Int, val text: String)
@@ -36,6 +38,14 @@ abstract class WordHistoryDao {
         FROM word_encounters WHERE language = :language AND lemma IN (:lemmas) GROUP BY lemma
     """)
     abstract suspend fun adaptiveHistory(language: String, lemmas: List<String>): List<WordFamiliarity>
+
+    // Only previously registered positions can contribute to the scoped adaptive count.
+    @Query("""
+        SELECT id, lookups, CASE WHEN lookups = 0
+            THEN date(firstWithoutHint / 1000, 'unixepoch', 'localtime') END AS unassistedDay
+        FROM word_encounters WHERE language = :language AND id IN (:ids)
+    """)
+    abstract suspend fun adaptivePlaces(language: String, ids: List<String>): List<AdaptiveEncounter>
 
     @Query("SELECT id FROM word_encounters WHERE id IN (:ids)")
     abstract suspend fun registered(ids: List<String>): List<String>

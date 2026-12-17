@@ -1,6 +1,7 @@
 package com.hanreader.app.reader
 
 import com.hanreader.app.WordCard
+import com.hanreader.app.en.EnEngine
 import com.hanreader.app.lang.AlphabeticModule
 import com.hanreader.app.lang.ContextRules
 import com.hanreader.app.lang.IN_PHRASE
@@ -16,6 +17,22 @@ internal fun adaptiveUnit(token: RToken, engine: LanguageModule): String {
         if (key.isNotBlank()) return key
     }
     return engine.lemma(token.text)
+}
+
+/**
+ * In-memory key for a recall trial or the next requested hint. Keep the stored lemma, history
+ * position ID and card lookup unchanged. Phrases are one unit, including their trailing particle.
+ */
+internal fun adaptiveKey(token: RToken, engine: LanguageModule, lemma: String = adaptiveUnit(token, engine)): String {
+    val key = ContextRules.key(token.pinyin)
+    val pos = key.substringAfterLast('/', "")
+    val split = token.phraseLemma.isNullOrBlank() && engine is AlphabeticModule && pos.isNotBlank() &&
+        (engine !is EnEngine || engine.dictionary.analyses(lemma).any {
+            it.entry.word.equals(lemma, ignoreCase = true) && it.entry.pos != pos
+        })
+    val unit = if (split) "$lemma/$pos" else lemma
+    val sense = token.contextMeaning ?: ContextRules.chosen(token.pinyin)
+    return if (sense.isNullOrBlank()) unit else "$unit#${senseText(sense)}"
 }
 
 private fun senseText(value: String): String = value.trim().lowercase().replace('ё', 'е')

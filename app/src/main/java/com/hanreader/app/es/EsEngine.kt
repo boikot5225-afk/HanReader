@@ -378,6 +378,10 @@ class EsEngine(
             // A reflexive pronoun before the verb: the reflexive phrase first (me di cuenta: darse cuenta).
             if ((reflexive || an.grammar.contains("+")) && dict.contains(lemma + "se" + rest)) return lemma + "se" + rest
             if (dict.contains(lemma + rest)) return lemma + rest
+            // The dictionary spells this idiom with an attached indirect object. In running
+            // text it may precede the verb (le bajó los humos), vary (bajarles), or be omitted.
+            if (lemma == "bajar" && an.entry.isVerb && rest == " los humos" &&
+                dict.contains("bajarle los humos")) return "bajarle los humos"
         }
         return null
     }

@@ -153,3 +153,15 @@ sense	所	prev:一两二三四五六七八九十几这那每 & after:(?:大学|�
 sense	一股	after:(?:强大的|巨大的|无形的|神秘的)?力量	сила, мощный импульс	一股力量
 sense	一股	after:热流	поток тепла	一股热流
 sense	一股	after:(?:冷风|寒风|热风|气流|水流)	порыв, поток	一股冷风
+
+# Experiential 过 after a perception verb, versus passing through security.
+set	EXPERIENCE_VERBS	见,看见,遇见,听见
+read	过	prev=$EXPERIENCE_VERBS	guo	见过、听见过
+sense	过	prev=$EXPERIENCE_VERBS	частица опыта · доводилось	见过
+sense	要	after:过安检	нужно	都要过安检
+sense	过	next=安检	пройти	过安检
+sense	安检	prev=过	досмотр	过安检
+# A few drops of rain. Keep the time sense in 几点下雨 and 几点了.
+sense	几点	after:(?:冷雨|雨滴|雨水|雨点|细雨|小雨|春雨|秋雨)	несколько капель	几点冷雨
+# A disparaging description of an inexperienced passenger requires both cues.
+sense	土人	prev=的 & earlier:第一次,头一次,初次 & earlier:地铁	деревенщина (пренебр.)	第一次坐地铁的土人

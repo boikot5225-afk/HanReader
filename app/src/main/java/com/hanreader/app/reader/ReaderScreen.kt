@@ -419,7 +419,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
                     }
                     // A phrase the reader marked «Знаю» (in the chapter review) gets no hint.
                     if (!hinted || matcher.isDirectlyKnown(t)) continue
-                    eng.glossShort(t.text, t.pinyin)?.let { put(t.text + "|" + t.pinyin, it) }
+                    eng.glossShort(t)?.let { put(t.glossKey, it) }
                     for (k in i + 1 until j) if (tokens[k].kind == TokenKind.HAN) put(tokens[k].text + "|" + tokens[k].pinyin, "")
                 }
                 tokens.forEach { t ->
@@ -1216,7 +1216,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
             WikiVisibleSpan(sel.block, start, end), adaptive = adaptive)
         if (adaptive) LaunchedEffect(requests, chapter.index, sel.block, start, end) {
             val unit = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                adaptiveUnit(block.tokens[sel.first], eng)
+                adaptiveKey(block.tokens[sel.first], eng)
             }
             requests.request(unit, ReadingPlace(chapter.index, sel.block, start))
         }

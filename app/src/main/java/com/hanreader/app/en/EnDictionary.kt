@@ -143,6 +143,14 @@ class EnDictionary private constructor(private val words: SortedTsv, private val
     }
 
     companion object {
+        // Some dictionaries label a proper name as a noun. Mixed definitions must
+        // remain available to readers even when one definition is a surname.
+        internal fun exclusivelyName(e: EnEntry): Boolean {
+            if (!e.caseSensitive || e.pos != "noun" || e.word.firstOrNull()?.isUpperCase() != true) return false
+            val definitions = e.nativeRussian + e.english
+            return definitions.isNotEmpty() && definitions.all { PROPER_DEFINITION.containsMatchIn(it) }
+        }
+
         private val PROPER_DEFINITION = Regex("фамилия|(?:мужское|женское|личное) имя|surname|given name",RegexOption.IGNORE_CASE)
         private fun JSONArray.strings(): List<String> = (0 until length()).map { getString(it) }
         private fun JSONArray.objects(): List<JSONObject> = (0 until length()).map { getJSONObject(it) }

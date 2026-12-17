@@ -28,6 +28,28 @@ class AdaptiveUnitsTest {
         assertEquals("saw", adaptiveUnit(token("saw", "saw/noun"), engine))
     }
 
+    @Test fun blockNounAndVerbShareStatisticsButNotAdaptiveRequests() {
+        val engine = EnEngineTest.engine
+        val noun = token("block", "block/noun")
+        val verb = token("blocked", "block/verb")
+        assertEquals("block", adaptiveUnit(noun, engine))
+        assertEquals("block", adaptiveUnit(verb, engine))
+        assertEquals("block/noun", adaptiveKey(noun, engine))
+        assertEquals("block/verb", adaptiveKey(verb, engine))
+        assertEquals(adaptiveKey(verb, engine), adaptiveKey(token("blocks", "block/verb"), engine))
+        assertEquals("motionless", adaptiveKey(token("motionless", "motionless/adj"), engine))
+    }
+
+    @Test fun onePartOfSpeechCanHaveDifferentContextualSenses() {
+        val engine = EnEngineTest.engine
+        val noun = token("charge", "charge/noun")
+        val fee = noun.copy(contextMeaning = "Плата")
+        val accusation = noun.copy(contextMeaning = "обвинение")
+        assertEquals(adaptiveKey(fee, engine), adaptiveKey(token("charge", "charge/noun#плата"), engine))
+        assertFalse(adaptiveKey(fee, engine) == adaptiveKey(accusation, engine))
+        assertFalse(adaptiveKey(fee, engine) == adaptiveKey(noun, engine))
+    }
+
     @Test fun spanishPhraseUsesItsLemmaAndRuleMeaningStaysLocal() {
         val engine = EsEngineTest.load()
         val head = token("trajeron", "traer cola#иметь последствия")

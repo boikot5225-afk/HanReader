@@ -14,6 +14,19 @@ internal data class ReadingPlace(val chapter: Int, val block: Int, val start: In
 
 /** A dictionary lookup asks for help at one more location, even across a chapter boundary. */
 internal class ReadingRequests {
+    // Legacy history does not store POS or sense. Only classify locations actually analysed
+    // in this book session. The DAO still decides whether a location was read or looked up.
+    private val scoped = object : LinkedHashMap<String, String>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > 4096
+    }
+
+    @Synchronized fun places(keys: Map<String, String>): Map<String, String> {
+        if (keys.isEmpty()) return emptyMap()
+        scoped.putAll(keys)
+        val units = keys.values.toSet()
+        return scoped.filterValues { it in units }
+    }
+
     private val pending = mutableMapOf<String, ReadingPlace>()
     private val granted = mutableMapOf<ReadingPlace, String>()
     var revision by mutableIntStateOf(0)
@@ -42,20 +55,36 @@ internal data class AdaptivePage(val decisions: Map<Int, Map<Int, AdaptiveDecisi
     fun at(block: Int, token: RToken) = decisions[block]?.get(token.start)
 }
 
+internal fun adaptiveScopes(chapter: ChapterContent, words: List<WordEncounter>, blocks: Map<String, Int>,
+    engine: LanguageModule): Map<String, String> = buildMap {
+    for (word in words) {
+        val tokens = (chapter.blocks[blocks.getValue(word.fragmentId)] as ReaderBlock.Text).tokens
+        val token = tokens.getOrNull(tokens.binarySearchBy(word.start) { it.start }) ?: continue
+        val key = adaptiveKey(token, engine, word.lemma)
+        if (key != word.lemma) put(word.id, key)
+    }
+}
+
 internal data class Exposure(val familiarity: WordFamiliarity?, val ordinal: Int)
 
 /** Snapshot taken before logging this viewport. A previously recorded location never counts twice. */
 internal suspend fun exposureSnapshot(dao: WordHistoryDao?, language: String,
-    words: List<WordEncounter>): Map<String, Exposure> {
+    words: List<WordEncounter>, scoped: Map<String, String> = emptyMap()): Map<String, Exposure> {
     if (dao == null || words.isEmpty()) return emptyMap()
     return try {
-        val history = words.map { it.lemma }.distinct().chunked(500)
+        val history = words.filterNot { it.id in scoped }.map { it.lemma }.distinct().chunked(500)
             .flatMap { dao.adaptiveHistory(language, it) }.associateBy { it.lemma }
+        val scopedHistory = scoped.keys.chunked(500).flatMap { dao.adaptivePlaces(language, it) }
+            .groupBy { scoped.getValue(it.id) }.mapValues { (key, rows) ->
+                val days = rows.mapNotNull { it.unassistedDay }
+                WordFamiliarity(key, rows.size.toLong(), rows.count { it.lookups > 0 }.toLong(),
+                    days.size.toLong(), days.distinct().size)
+            }
         val seen = words.map { it.id }.chunked(500).flatMap { dao.registered(it) }.toSet()
         val count = mutableMapOf<String, Int>()
         words.associate { word ->
-            val unit = word.lemma
-            val row = history[unit] ?: WordFamiliarity(unit, 0, 0, 0, 0)
+            val unit = scoped[word.id] ?: word.lemma
+            val row = scopedHistory[unit] ?: history[unit] ?: WordFamiliarity(unit, 0, 0, 0, 0)
             word.id to if (word.id in seen) Exposure(row.copy(encounters = (row.encounters - 1).coerceAtLeast(0)), 1)
             else Exposure(row, count.merge(unit, 1, Int::plus)!!)
         }
@@ -103,11 +132,15 @@ internal fun rememberAdaptivePage(
             val batch = withContext(Dispatchers.Default) {
                 WordHistory.batch(source, chapter, visible, engine, textHashes = hashes, adaptive = true)
             }
+            val blocks = batch.fragments.associate { it.id to it.block }
+            val keys = withContext(Dispatchers.Default) {
+                adaptiveScopes(chapter, batch.words, blocks, engine)
+            }
             if (history) {
                 val fresh = batch.words.filterNot { it.id in snapshot }
-                snapshot.putAll(exposureSnapshot(LexiconDatabase.get(context).wordHistoryDao(), engine.info.tag, fresh))
+                if (fresh.isNotEmpty()) snapshot.putAll(exposureSnapshot(LexiconDatabase.get(context).wordHistoryDao(),
+                    engine.info.tag, fresh, requests.places(keys)))
             }
-            val blocks = batch.fragments.associate { it.id to it.block }
             val unknown = (known as? KnownWords)?.unknown.orEmpty()
             val grants = mutableMapOf<String, ReadingPlace>()
             val result = withContext(Dispatchers.Default) {
@@ -118,24 +151,25 @@ internal fun rememberAdaptivePage(
                     val bi = blocks.getValue(word.fragmentId)
                     val tokens = (chapter.blocks[bi] as ReaderBlock.Text).tokens
                     val t = tokens.getOrNull(tokens.binarySearchBy(word.start) { it.start }) ?: continue
-                    val unit = word.lemma
+                    val lemma = word.lemma
+                    val unit = keys[word.id] ?: lemma
                     val at = ReadingPlace(chapter.index, bi, t.start)
                     val address = "@$bi:${t.start}"
                     val values = ready.values.orEmpty()
-                    if (values[address] == "" || unit in names || t.text in names) continue
-                    val related = cards[unit] ?: cards[t.text].orEmpty()
+                    if (values[address] == "" || lemma in names || t.text in names) continue
+                    val related = cards[lemma] ?: cards[t.text].orEmpty()
                     val signal = signals.getOrPut(unit) { adaptiveCardSignals(related) }
                     val requested = unit !in grants && requests.wants(unit, at)
-                    val explicit = t.text in marked || unit in marked
-                    val need = requested || requests.restored(unit, at) || t.text in unknown || unit in unknown
+                    val explicit = t.text in marked || lemma in marked
+                    val need = requested || requests.restored(unit, at) || t.text in unknown || lemma in unknown
                     val original = glossOf(values, t, bi)
-                    val extra = if (original == null && includeUnknown &&
-                        (need || related.isNotEmpty() || t.contextMeaning != null || t.phraseLemma != null))
+                    val extra = if (original == null && includeUnknown && !engine.isName(t.text) &&
+                        (unit != lemma || need || related.isNotEmpty() || t.contextMeaning != null || t.phraseLemma != null))
                         engine.glossShort(t)?.takeIf { it.isNotBlank() } else null
                     val gloss = original ?: extra
                     if (requested && gloss != null && ready.values != null) grants[unit] = at
                     val decision = decideAdaptive(t, gloss, related, signal, snapshot[word.id],
-                        address in values || t.text in hints, need, matcher.isDirectlyKnown(t),
+                        address in values || t.text in hints, need, unit == lemma && matcher.isDirectlyKnown(t),
                         explicit, t.text in knownHere)
                     out.getOrPut(bi) { mutableMapOf() }[t.start] = decision.copy(extra = extra?.takeUnless { decision.hide })
                 }
