@@ -20,7 +20,7 @@ import kotlinx.coroutines.withContext
 @Composable
 fun AiSettingsSection() {
     var show by remember { mutableStateOf(false) }
-    TextButton(onClick = { show = true }) { Text("Контекстный ИИ · DeepSeek") }
+    TextButton(onClick = { show = true }) { Text("Сервер Amauta · DeepSeek и Kokoro") }
     if (show) AiSettingsDialog { show = false }
 }
 
@@ -51,39 +51,51 @@ fun AiSettingsDialog(onClose: () -> Unit) {
             saving = true
             try { work() }
             catch (e: kotlinx.coroutines.CancellationException) { throw e }
-            catch (_: Exception) { localMessage = "Не удалось сохранить настройки или ключ. Попробуй ещё раз." }
+            catch (e: AiFailure) { localMessage = e.userMessage }
+            catch (_: Exception) { localMessage = "Не удалось сохранить настройки или подключиться к серверу Amauta." }
             finally { saving = false }
         }
     }
-    ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    ModalBottomSheet(onDismissRequest = { if (!saving) onClose() }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().heightIn(max = 760.dp).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("Контекстный ИИ", style = MaterialTheme.typography.titleLarge)
-            Text("Проверка испанских, английских, китайских и японских подсказок на русском языке. Фрагменты книг и статей Википедии будут переданы DeepSeek. При объяснении английского текста из книги добавляется до 700 символов из каждого соседнего абзаца. Запросы, включая проверку подключения, оплачиваются с твоего личного API-баланса.")
-            Text("Ключ и дневной лимит также используются для генерации текстов в библиотеке.", style = MaterialTheme.typography.bodySmall)
+            Text("Сервер Amauta", style = MaterialTheme.typography.titleLarge)
+            Text("amauta.saintjust.space · DeepSeek и Kokoro", style = MaterialTheme.typography.bodySmall)
+            if (c.hasKey) {
+                val number = ai.settings.deviceId?.let { " №$it" }.orEmpty()
+                Text("Устройство$number привязано. Настройки DeepSeek и голоса выбираются отдельно.")
+                TextButton(enabled = !saving && !busy, onClick = {
+                    action {
+                        val revoked = withContext(Dispatchers.IO) { AmautaDevice.unpair(ai.settings) }
+                        localMessage = if (revoked) "Устройство отключено."
+                            else "Доступ удалён с телефона. Отзови токен устройства$number на VPS."
+                    }
+                }) { Text("Отключить устройство") }
+            } else {
+                Text("Введи одноразовый код с VPS. Код действует 10 минут. При подключении старые ключи DeepSeek и Kokoro удалятся с телефона.")
+                OutlinedTextField(secret, { secret = it.trim().uppercase() }, label = { Text("Одноразовый код") },
+                    enabled = !saving, visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password),
+                    singleLine = true, modifier = Modifier.fillMaxWidth())
+                TextButton(enabled = !saving && AmautaDevice.codePattern.matches(secret), onClick = {
+                    val value = secret
+                    secret = ""
+                    action {
+                        withContext(Dispatchers.IO) { AmautaDevice.pair(context.applicationContext, ai.settings, value) }
+                        localMessage = "Устройство подключено. Для Kokoro выбери голос при чтении китайской книги."
+                    }
+                }) { Text(if (saving) "Подключение…" else "Подключить устройство") }
+            }
+            localMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            HorizontalDivider()
+            Text("Контекстный ИИ", style = MaterialTheme.typography.titleMedium)
+            Text("Сервер Amauta получит фрагменты книг и статей и передаст их в DeepSeek. При объяснении английского текста из книги добавляется до 700 символов из каждого соседнего абзаца. Запросы оплачиваются с баланса владельца сервера.")
+            Text("Дневной лимит действует и для генерации текстов в библиотеке.", style = MaterialTheme.typography.bodySmall)
             Row {
-                Checkbox(c.consent, onCheckedChange = { ai.settings.update(c.copy(consent = it, enabled = c.enabled && it)) })
+                Checkbox(c.consent, enabled = c.hasKey && !saving, onCheckedChange = { ai.settings.update(c.copy(consent = it, enabled = c.enabled && it)) })
                 Text("Согласен передавать фрагменты и оплачивать запросы", Modifier.weight(1f))
             }
-            OutlinedTextField(secret, { secret = it }, label = { Text(if (c.hasKey) "Новый API-ключ (ключ сохранён)" else "API-ключ DeepSeek") },
-                visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password),
-                singleLine = true, modifier = Modifier.fillMaxWidth())
             Row {
-                TextButton(enabled = !saving && secret.isNotBlank(), onClick = {
-                    val value = secret.trim(); secret = ""
-                    ai.settings.update(c.copy(enabled = false))
-                    action {
-                        withContext(Dispatchers.IO) { ai.settings.vault.save(value) }
-                        ai.settings.refresh(); localMessage = "Ключ зашифрован и сохранён на устройстве."
-                    }
-                }) { Text("Сохранить ключ") }
-                TextButton(enabled = !saving && c.hasKey, onClick = {
-                    secret = ""; ai.settings.update(c.copy(enabled = false, automatic = false))
-                    action { withContext(Dispatchers.IO) { ai.settings.vault.delete() }; ai.settings.refresh(); localMessage = "Ключ удалён." }
-                }) { Text("Удалить ключ") }
-            }
-            Row {
-                Switch(c.enabled, onCheckedChange = { ai.settings.update(c.copy(enabled = it)) }, enabled = c.consent && c.hasKey)
+                Switch(c.enabled, onCheckedChange = { ai.settings.update(c.copy(enabled = it)) }, enabled = !saving && c.consent && c.hasKey)
                 Text("Включить ИИ", Modifier.padding(12.dp))
             }
             Text("Режим")
@@ -153,9 +165,16 @@ fun AiSettingsDialog(onClose: () -> Unit) {
             if (appearance.gloss == com.hanreader.app.GlossMode.OFF) {
                 TextButton(onClick = { com.hanreader.app.AppearanceStore.update { it.copy(gloss = com.hanreader.app.GlossMode.UNKNOWN) } }) { Text("Показать переводы над незнакомыми словами") }
             }
-            OutlinedTextField(model, { model = it }, label = { Text("Модель") }, singleLine = true)
+            Text("Модель DeepSeek")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (name in AiSettings.MODELS) {
+                    FilterChip(model == name, { model = name }, label = {
+                        Text(if (name == "deepseek-flash") "Flash" else "V4 Pro")
+                    })
+                }
+            }
             OutlinedTextField(limit, { limit = it }, label = { Text("Лимит запросов в день (1–${AiSettings.MAX_LIMIT})") }, singleLine = true)
-            TextButton(enabled = model.matches(Regex("[a-zA-Z0-9._-]{1,80}")) && (limit.toIntOrNull() ?: 0) in 1..AiSettings.MAX_LIMIT,
+            TextButton(enabled = model in AiSettings.MODELS && (limit.toIntOrNull() ?: 0) in 1..AiSettings.MAX_LIMIT,
                 onClick = { ai.settings.update(c.copy(model = model, limit = limit.toInt())); localMessage = "Настройки сохранены." }) { Text("Сохранить модель и лимит") }
             Row {
                 Switch(c.shareBookInfo, onCheckedChange = { ai.settings.update(c.copy(shareBookInfo = it)) })
@@ -170,7 +189,7 @@ fun AiSettingsDialog(onClose: () -> Unit) {
             Text("Счётчик общий для проверки, объяснений и генерации. Он обнуляется в полночь. Один запрос на проверку охватывает до ${AiContext.BATCH} видимых слов.", style = MaterialTheme.typography.bodySmall)
             TextButton(enabled = c.enabled && c.hasKey && c.consent && !busy && !saving,
                 onClick = { localMessage = null; action { ai.repository.probe() } }) { Text(if (busy) "Проверяю…" else "Проверить подключение (платный запрос)") }
-            (localMessage ?: message)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             HorizontalDivider()
             TextButton(enabled = !busy && !saving, onClick = { action { ai.repository.clear(false); localMessage = "Кеш проверок очищен. Принятые исправления и отказы сохранены." } }) { Text("Очистить кеш проверок") }
             TextButton(enabled = !busy && !saving, onClick = { confirmClear = true }) { Text("Удалить все результаты ИИ…") }
@@ -185,8 +204,8 @@ fun AiSettingsDialog(onClose: () -> Unit) {
                 TextButton(onClick = { action { withContext(Dispatchers.IO) { ai.repository.journal.clear() }; journal = emptyList() } }) { Text("Удалить") }
             }
             HorizontalDivider()
-            Text("Исправления книг сохраняются в резервной копии вместе с книгами. Статьи Википедии и их исправления пока хранятся только на этом устройстве. После восстановления ключ DeepSeek нужно ввести заново.", style = MaterialTheme.typography.bodySmall)
-            TextButton(onClick = onClose) { Text("Готово") }
+            Text("Исправления книг сохраняются в резервной копии вместе с книгами. Статьи Википедии и их исправления пока хранятся только на этом устройстве. После восстановления подключи устройство к серверу заново.", style = MaterialTheme.typography.bodySmall)
+            TextButton(enabled = !saving, onClick = onClose) { Text("Готово") }
         }
     }
     if (showJournal) AlertDialog(onDismissRequest = { showJournal = false }, title = { Text("Неудачные ответы DeepSeek") },

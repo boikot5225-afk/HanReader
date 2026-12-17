@@ -42,4 +42,26 @@ class AiKeyVaultTest {
         settings.update(settings.config.value.copy(enabled = true, consent = false))
         assertFalse(settings.config.value.enabled)
     }
+
+    @Test fun oldProviderKeyAndConsentDoNotEnableGateway() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        val old = AiKeyVault(app) { key }
+        val prefs = app.getSharedPreferences("context_ai", 0)
+        prefs.edit().clear().putBoolean("enabled", true).putBoolean("auto", true)
+            .putBoolean("consent", true).commit()
+        old.save("sk-no-network-allowed")
+        try {
+            val c = AiSettings(app).config.value
+            assertFalse(c.enabled || c.consent || c.hasKey || c.automatic)
+            assertFalse(AmautaDevice.paired(app))
+            assertFalse(AmautaDevice.tokenPattern.matches(old.read()!!))
+            assertTrue(AmautaDevice.tokenPattern.matches("a".repeat(64)))
+            assertTrue(AmautaDevice.codePattern.matches("ABCDEF012345"))
+            assertEquals("https://amauta.saintjust.space/v1/chat/completions", DeepSeekClient.ENDPOINT)
+        } finally {
+            old.delete()
+            prefs.edit().clear().commit()
+        }
+    }
 }

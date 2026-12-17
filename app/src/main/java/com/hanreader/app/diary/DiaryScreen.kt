@@ -168,7 +168,7 @@ private fun DiaryEditor(entry: DiaryEntry, vm: DiaryViewModel, padding: PaddingV
                 { Text("Для перевода сократи фрагмент до ${DiaryAi.MAX_QUERY} символов.") }
             } else null)
         Text("Перевод, проверка и запрос естественного варианта отправляют текст в DeepSeek.", style = MaterialTheme.typography.bodySmall)
-        if (!canAsk) Text("Для запросов включи Контекстный ИИ и сохрани ключ в настройках.",
+        if (!canAsk) Text("Подключи сервер Amauta в библиотеке и включи Контекстный ИИ.",
             style = MaterialTheme.typography.bodySmall)
         OutlinedButton(onClick = vm::translate, enabled = ready && canAsk && entry.query.trim().length in 1..DiaryAi.MAX_QUERY) { Text("Перевести") }
         if (translation != null) TranslationResult(translation, ready, { clipboard.setText(AnnotatedString(it)) },

@@ -15,9 +15,13 @@ data class AiReply(val content: String, val tokens: Long?, val finished: Boolean
 fun interface AiClient { suspend fun complete(key: String, model: String, payload: JSONObject): AiReply }
 open class AiFailure(val userMessage: String) : Exception(userMessage)
 
-/** No redirects, SDK logging, retries, custom endpoints or server-side key storage. */
+/** Only an Amauta device bearer goes to the fixed HTTPS gateway. */
 class DeepSeekClient : AiClient {
     override suspend fun complete(key: String, model: String, payload: JSONObject): AiReply = suspendCancellableCoroutine { cont ->
+        if (!AmautaDevice.tokenPattern.matches(key)) {
+            cont.resumeWithException(AiFailure("Подключи устройство к серверу Amauta."))
+            return@suspendCancellableCoroutine
+        }
         val connection = URL(ENDPOINT).openConnection() as HttpsURLConnection
         cont.invokeOnCancellation { connection.disconnect() }
         executor.execute {
@@ -26,6 +30,7 @@ class DeepSeekClient : AiClient {
                 val task = payload.optString("task")
                 connection.requestMethod = "POST"
                 connection.instanceFollowRedirects = false
+                connection.useCaches = false
                 connection.connectTimeout = 15_000
                 connection.readTimeout = if (task in setOf(GeneratedText.TASK, DiaryAi.REVIEW, DiaryAi.NATURAL)) 150_000 else 45_000
                 connection.doOutput = true
@@ -55,12 +60,15 @@ class DeepSeekClient : AiClient {
                             else -> SYSTEM
                         }))
                         .put(JSONObject().put("role", "user").put("content", payload.toString())))
-                connection.outputStream.use { it.write(request.toString().toByteArray(Charsets.UTF_8)) }
+                val bytesOut = request.toString().toByteArray(Charsets.UTF_8)
+                connection.setFixedLengthStreamingMode(bytesOut.size)
+                connection.outputStream.use { it.write(bytesOut) }
                 val status = connection.responseCode
                 if (status != 200) throw AiFailure(when (status) {
-                    401 -> "Неверный ключ DeepSeek. Замени ключ в настройках."
+                    401, 403 -> "Доступ устройства отклонён. Отключи его и подключи заново в настройках сервера Amauta."
+                    502 -> "Сервер Amauta не получил ответ DeepSeek. Проверь ключ на VPS."
                     402 -> "Недостаточно средств на балансе DeepSeek."
-                    429 -> "Лимит запросов DeepSeek. Попробуй позже вручную."
+                    429 -> "Достигнут лимит запросов. Попробуй позже вручную."
                     400, 404, 422 -> "DeepSeek отклонил запрос. Проверь имя модели в настройках."
                     else -> "DeepSeek временно недоступен (HTTP $status)."
                 })
@@ -83,7 +91,7 @@ class DeepSeekClient : AiClient {
     }
 
     companion object {
-        const val ENDPOINT = "https://api.deepseek.com/chat/completions"
+        const val ENDPOINT = AmautaDevice.BASE + "/chat/completions"
         private val executor = Executors.newSingleThreadExecutor { r -> Thread(r, "context-ai-network").apply { isDaemon = true } }
         private fun java.io.InputStream.readBytesLimited(max: Int): ByteArray {
             val out = java.io.ByteArrayOutputStream()

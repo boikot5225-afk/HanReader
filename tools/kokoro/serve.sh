@@ -5,7 +5,14 @@ umask 077
 site=/etc/nginx/sites-enabled/zz-amauta.conf
 dir=/etc/amauta-kokoro
 [[ $EUID == 0 && -f $site && ! -L $site ]]
-exec 9>/run/amauta-https.lock
+if [[ ${AMAUTA_GATEWAY:-0} == 1 ]]; then
+    exec 9>/run/amauta-voice.lock
+elif [[ -f /etc/systemd/system/amauta-gateway.service ]]; then
+    echo "Use the unified Amauta installer"
+    exit 1
+else
+    exec 9>/run/amauta-https.lock
+fi
 flock -n 9
 grep -Fxq "# Managed Amauta HTTPS v1" "$site"
 if systemctl is-active -q kokoro-lab.service; then echo 'Kokoro lab busy'; exit 1; fi
@@ -154,8 +161,14 @@ TasksMax=16
 LimitCORE=0
 UNIT
 chmod 644 /etc/systemd/system/amauta-voice.{socket,service}
+if [[ ${AMAUTA_GATEWAY:-0} == 1 ]]; then
+    sed -i 's/^SocketUser=www-data$/SocketUser=root/;s/^SocketMode=0600$/SocketGroup=amauta-gateway\nSocketMode=0660/' /etc/systemd/system/amauta-voice.socket
+    systemctl daemon-reload
+    systemctl stop amauta-voice.socket amauta-voice.service
+fi
 systemctl daemon-reload
 systemctl enable --now amauta-voice.socket
+if [[ ${AMAUTA_GATEWAY:-0} == 1 ]]; then exit 0; fi
 systemctl try-restart amauta-voice.service
 cp -p "$site" "$dir/previous.conf"
 python3 -I - "$site" <<'PY'

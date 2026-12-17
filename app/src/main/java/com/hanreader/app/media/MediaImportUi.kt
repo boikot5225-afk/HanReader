@@ -34,7 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import com.hanreader.app.ai.AiKeyVault
+import com.hanreader.app.ai.AmautaDevice
 import com.hanreader.app.reader.ReaderViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -166,8 +166,8 @@ private fun MediaImportDialog(vm: ReaderViewModel, uri: Uri, onStart: (String, B
     var problem by remember(uri) { mutableStateOf<String?>(null) }
     var title by remember(uri) { mutableStateOf(vm.mediaName(uri) ?: "Запись") }
     LaunchedEffect(uri) {
-        hasDeepSeek = withContext(Dispatchers.IO) { AiKeyVault(context).exists() }
-        reviewText = hasDeepSeek
+        hasDeepSeek = withContext(Dispatchers.IO) { AmautaDevice.paired(context) }
+
         hasKey = withContext(Dispatchers.IO) { vault.exists() }
         runCatching { withContext(Dispatchers.IO) { MediaAudio.info(context, uri) } }
             .onSuccess { info = it }
@@ -198,9 +198,9 @@ private fun MediaImportDialog(vm: ReaderViewModel, uri: Uri, onStart: (String, B
                     Checkbox(reviewText, { reviewText = it }, enabled = hasDeepSeek)
                     Text("Исправить текст и оформить диалоги через DeepSeek")
                 }
-                if (reviewText) Text("Перед созданием книги DeepSeek Flash получит текст записи. Проверка оплачивается отдельно с баланса DeepSeek.",
+                if (reviewText) Text("Перед созданием книги сервер Amauta передаст текст записи в DeepSeek Flash. Проверка оплачивается отдельно с баланса DeepSeek.",
                     style = MaterialTheme.typography.bodySmall)
-                else if (!hasDeepSeek) Text("Для проверки текста сохрани ключ DeepSeek в настройках.",
+                else if (!hasDeepSeek) Text("Для проверки текста подключи сервер Amauta в библиотеке.",
                     style = MaterialTheme.typography.bodySmall)
                 if (hasKey == false) {
                     OutlinedTextField(secret, { secret = it }, label = { Text("API-ключ OpenRouter") }, singleLine = true,

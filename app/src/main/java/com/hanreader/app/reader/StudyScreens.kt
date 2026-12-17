@@ -270,7 +270,7 @@ fun PrepareChapterSheet(vm: ReaderViewModel, book: OpenBook, chapter: ChapterCon
                                 Text(if (refining) "DeepSeek проверяет…" else "Уточнить у DeepSeek: ${targets.sumOf { it.second.size }} мест")
                             }
                             Text(
-                                if (!aiConfig.hasKey || !aiConfig.consent) "Чтобы уточнять значения, добавь ключ DeepSeek в настройках ИИ."
+                                if (!aiConfig.hasKey || !aiConfig.consent) "Подключи сервер Amauta и разреши отправку фрагментов в настройках ИИ."
                                 else if (targets.isEmpty()) "У выбранных слов значения уже взяты из контекста."
                                 else "Проверка в контексте оплачивается с баланса DeepSeek. Неполный ответ может потребовать повтора." +
                                     if (aiConfig.twoStage) " Для сомнительных переводов возможен ещё один платный запрос." else "",

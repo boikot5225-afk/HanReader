@@ -1,36 +1,23 @@
 package com.hanreader.app.reader
 
 import android.content.Context
-import com.hanreader.app.ai.AiKeyVault
+import com.hanreader.app.ai.AmautaDevice
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 internal object Kokoro {
     val voices = listOf("zf_xiaobei", "zf_xiaoni", "zf_xiaoxiao", "zf_xiaoyi",
         "zm_yunjian", "zm_yunxi", "zm_yunxia", "zm_yunyang")
-    private fun vault(context: Context) = AiKeyVault(context, "kokoro.aes", "amauta.kokoro.v1")
     private fun settings(context: Context) = context.getSharedPreferences("kokoro", Context.MODE_PRIVATE)
     fun voice(context: Context): String? = settings(context).getString("voice", null)
-        ?.takeIf { it in voices && vault(context).exists() }
+        ?.takeIf { it in voices && AmautaDevice.paired(context) }
 
-    suspend fun configure(context: Context, voice: String?, token: String) = withContext(Dispatchers.IO) {
-        if (voice == null) {
-            settings(context).edit().clear().apply()
-            vault(context).delete()
-        } else {
-            require(voice in voices)
-            if (token.isNotBlank()) {
-                require(token.matches(Regex("[0-9a-f]{64}")))
-                vault(context).save(token)
-            }
-            require(vault(context).exists())
-            settings(context).edit().putString("voice", voice).apply()
-        }
+    fun configure(context: Context, voice: String?) {
+        require(voice == null || voice in voices && AmautaDevice.paired(context))
+        settings(context).edit().putString("voice", voice).apply()
     }
 
     // A local cache is keyed by voice and exact input, never by a public URL or book title.
@@ -39,9 +26,9 @@ internal object Kokoro {
         val hash = MessageDigest.getInstance("SHA-256").digest("$voice|$text".toByteArray())
         val file = File(folder, hash.joinToString("") { "%02x".format(it) })
         if (file.length() in 45L..5000000L) return file.readBytes()
-        val token = requireNotNull(vault(context).read())
+        val token = requireNotNull(AmautaDevice.token(context))
         check(live())
-        val connection = URL("https://amauta.saintjust.space/v1/speech").openConnection() as HttpURLConnection
+        val connection = URL(AmautaDevice.BASE + "/speech").openConnection() as HttpURLConnection
         val bytes = try {
             connection.instanceFollowRedirects = false
             connection.useCaches = false

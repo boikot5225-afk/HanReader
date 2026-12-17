@@ -169,10 +169,10 @@ class AiRepository(
         beforeCharge: suspend () -> Unit = {}): AiReply {
         val c = config()
         if (payload.has("book_info") && !c.shareBookInfo) throw AiFailure("Изменились настройки передачи данных книги.")
-        if (c != expected || !c.enabled || !c.consent || !c.hasKey) throw AiFailure("Включи Контекстный ИИ и сохрани ключ в настройках.")
+        if (c != expected || !c.enabled || !c.consent || !c.hasKey) throw AiFailure("Подключи устройство к серверу Amauta и включи Контекстный ИИ.")
         refreshUsage()
         if (_usage.value.requests >= c.limit) throw AiFailure(AI_LIMIT_MESSAGE)
-        val secret = withContext(Dispatchers.IO) { key() } ?: throw AiFailure("Ключ DeepSeek отсутствует.")
+        val secret = withContext(Dispatchers.IO) { key() } ?: throw AiFailure("Подключи устройство к серверу Amauta.")
         beforeCharge()
         currentCoroutineContext().ensureActive()
         if (config() != c) throw AiFailure("Настройки ИИ изменились.")

@@ -76,11 +76,11 @@ class AiKeyVault(context: Context, fileName: String = "deepseek-key.aes", privat
     }
 }
 
-class AiSettings(context: Context, val vault: AiKeyVault = AiKeyVault(context)) {
+class AiSettings(context: Context, val vault: AiKeyVault = AmautaDevice.vault(context)) {
     private val prefs = context.getSharedPreferences("context_ai", Context.MODE_PRIVATE)
-    private fun load() = AiConfig(prefs.getBoolean("enabled", false), prefs.getBoolean("auto", false),
-        prefs.getBoolean("consent", false), prefs.getBoolean("indicators", true),
-        prefs.getString("model", "deepseek-flash")!!, prefs.getInt("daily_limit", 100).coerceIn(1, MAX_LIMIT), vault.exists(),
+    private fun load() = AiConfig(prefs.getBoolean("gateway_enabled", false), prefs.getBoolean("gateway_auto", false),
+        prefs.getBoolean("gateway_consent", false), prefs.getBoolean("indicators", true),
+        prefs.getString("model", null)?.takeIf { it in MODELS } ?: "deepseek-flash", prefs.getInt("daily_limit", 100).coerceIn(1, MAX_LIMIT), vault.exists(),
         prefs.getBoolean("shareBookInfo", false), prefs.getBoolean("twoStage", false),
         prefs.getBoolean("hybridReview", false),
         prefs.getBoolean("independentFlash", false), prefs.getBoolean("independentPro", false),
@@ -88,10 +88,10 @@ class AiSettings(context: Context, val vault: AiKeyVault = AiKeyVault(context)) 
     private val _config = MutableStateFlow(load())
     val config = _config.asStateFlow()
     fun update(value: AiConfig) {
-        require(value.model.matches(Regex("[a-zA-Z0-9._-]{1,80}")))
+        require(value.model in MODELS)
         require(value.limit in 1..MAX_LIMIT)
-        prefs.edit().putBoolean("enabled", value.enabled && value.consent).putBoolean("auto", value.automatic)
-            .putBoolean("consent", value.consent).putBoolean("indicators", value.indicators)
+        prefs.edit().putBoolean("gateway_enabled", value.enabled && value.consent).putBoolean("gateway_auto", value.automatic)
+            .putBoolean("gateway_consent", value.consent).putBoolean("indicators", value.indicators)
             .putBoolean("shareBookInfo", value.shareBookInfo).putBoolean("twoStage", value.twoStage)
             .putBoolean("hybridReview", value.hybridReview && value.canUseHybridReview)
             .putBoolean("independentFlash", value.useIndependent)
@@ -102,5 +102,17 @@ class AiSettings(context: Context, val vault: AiKeyVault = AiKeyVault(context)) 
     }
     fun refresh() { _config.value = load() }
 
-    companion object { const val MAX_LIMIT = 1000 }
+    internal val deviceId: Long? get() = prefs.getLong("device_id", 0L).takeIf { it > 0 }
+
+    internal fun resetPermission(device: Long = 0L) {
+        check(prefs.edit().putLong("device_id", device).remove("enabled").remove("auto").remove("consent")
+            .remove("gateway_enabled").remove("gateway_auto").remove("gateway_consent")
+            .remove("shareBookInfo").remove("hybridReview").remove("independentPro").remove("selectivePro").commit())
+        refresh()
+    }
+
+    companion object {
+        const val MAX_LIMIT = 1000
+        val MODELS = listOf("deepseek-flash", "deepseek-v4-pro")
+    }
 }

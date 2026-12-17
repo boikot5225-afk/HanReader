@@ -4,7 +4,7 @@ import android.content.Context
 import android.net.Uri
 import com.hanreader.app.ai.AiClient
 import com.hanreader.app.ai.AiFailure
-import com.hanreader.app.ai.AiKeyVault
+import com.hanreader.app.ai.AmautaDevice
 import com.hanreader.app.ai.DeepSeekClient
 import kotlinx.coroutines.delay
 
@@ -45,7 +45,7 @@ class MediaImporter(
             encode = { MediaAudio.encodeAac(job.pcm, it.first, it.second) },
             send = { transcriber.transcribe(key, it, "aac", spec.language) })
         val paragraphs = prepareText(job, spec, layout, recognized, report) {
-            AiKeyVault(context).read() ?: throw AiFailure("Сохрани ключ DeepSeek в настройках и продолжи проверку текста.")
+            AmautaDevice.token(context) ?: throw AiFailure("Подключи сервер Amauta в библиотеке и продолжи проверку текста.")
         }
         if (paragraphs.isEmpty()) throw AiFailure("В записи не нашлось речи.")
         report(MediaImportState.Working("Собираю текст…", null))

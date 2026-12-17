@@ -8,9 +8,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.input.PasswordVisualTransformation
+import com.hanreader.app.ai.AmautaDevice
 import com.hanreader.app.lang.Languages
-import kotlinx.coroutines.launch
 
 @Composable
 fun VoiceDialog(onDismiss: () -> Unit, onChanged: () -> Unit = {}) {
@@ -23,38 +22,25 @@ fun VoiceDialog(onDismiss: () -> Unit, onChanged: () -> Unit = {}) {
     val app = LocalContext.current.applicationContext
     val current = remember { Kokoro.voice(app) }
     var selected by remember { mutableStateOf(current) }
-    var token by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    AlertDialog(onDismissRequest = { if (!busy) onDismiss() },
+    val paired = AmautaDevice.paired(app)
+    AlertDialog(onDismissRequest = onDismiss,
         title = { Text("Голос для китайского") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text("Kokoro отправляет текущее и до двух следующих предложений на amauta.saintjust.space. Звук сохраняется в кэше телефона. При сбое используется Android.")
+                if (!paired) Text("Для Kokoro открой библиотеку, выбери «Сервер Amauta» и введи одноразовый код. Включать ИИ для озвучки не нужно.")
+                else Text("Kokoro получает текущее и до двух следующих предложений через amauta.saintjust.space. Аудио сохраняется в кэше телефона. При сбое используется Android.")
                 for (voice in listOf<String?>(null) + Kokoro.voices) {
-                    TextButton(enabled = !busy, onClick = { selected = voice }, modifier = Modifier.fillMaxWidth()) {
+                    TextButton(enabled = voice == null || paired, onClick = { selected = voice }, modifier = Modifier.fillMaxWidth()) {
                         val label = voice?.let { "Kokoro · " + it.substringAfter('_').replaceFirstChar { c -> c.uppercase() } } ?: "Android"
                         Text(if (voice == selected) "✓ $label" else label)
                     }
                 }
-                if (selected != null) OutlinedTextField(value = token, onValueChange = { token = it.trim(); error = false },
-                    enabled = !busy, singleLine = true, visualTransformation = PasswordVisualTransformation(),
-                    label = { Text(if (current == null) "Ключ сервера" else "Новый ключ (по желанию)") })
-                if (error) Text("Не удалось сохранить настройки. Проверьте ключ сервера.", color = MaterialTheme.colorScheme.error)
             }
         },
-        confirmButton = { TextButton(enabled = !busy, onClick = {
-            busy = true
-            scope.launch {
-                try {
-                    Kokoro.configure(app, selected, token)
-                    onChanged()
-                    onDismiss()
-                } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                catch (_: Exception) { error = true }
-                finally { busy = false }
-            }
+        confirmButton = { TextButton(onClick = {
+            Kokoro.configure(app, selected.takeIf { AmautaDevice.paired(app) })
+            onChanged()
+            onDismiss()
         }) { Text("Сохранить") } },
-        dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text("Отмена") } })
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } })
 }

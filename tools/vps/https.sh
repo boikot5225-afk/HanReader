@@ -108,7 +108,9 @@ server {
 }
 EOF
 # Keep the optional speech endpoint when refreshing the certificate configuration.
-if [[ -f "$site" ]] && grep -Fq 'location = /v1/speech {' "$site"; then
+if [[ -f /etc/nginx/snippets/amauta-gateway.conf ]]; then
+    sed -i '/^    ssl_protocols /a\    include /etc/nginx/snippets/amauta-gateway.conf;' "$work/site"
+elif [[ -f "$site" ]] && grep -Fq 'location = /v1/speech {' "$site"; then
     sed -n '/^    location = \/v1\/speech {$/,/^    }$/p' "$site" > "$work/speech"
     sed -i "/^    ssl_protocols /r $work/speech" "$work/site"
 fi
