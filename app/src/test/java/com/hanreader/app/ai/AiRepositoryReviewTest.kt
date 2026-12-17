@@ -29,6 +29,9 @@ class AiRepositoryReviewTest {
     private var onReview: suspend () -> Unit = {}
     private var confirm = true
     private var firstConfidence = "medium"
+    private val hiddenTerm = AiTerm("t", "I see", "I see", "понимаю", 0, 5, "I see the door.")
+    private val hidden = fragment.copy(text = hiddenTerm.sentence, language = "en-US",
+        terms = listOf(hiddenTerm), boundaries = setOf(0, 1, 2, 5, 6, 9, 10, 14))
 
     private fun repository() = AiRepository(db, AiClient { _, model, payload ->
         models += model
@@ -37,11 +40,20 @@ class AiRepositoryReviewTest {
         val reviewing = sent.getJSONObject(0).has("review_proposal")
         calls += reviewing
         if (reviewing) onReview()
-        val change = !reviewing || confirm
-        val row = JSONObject().put("term_id", term.id).put("needs_correction", change)
-            .put("suggested_translation", if (change) "улика" else JSONObject.NULL)
-            .put("confidence", if (reviewing) "high" else firstConfidence)
-            .put("span", JSONObject().put("text", term.original))
+        val target = sent.getJSONObject(0)
+        val risk = target.getString("original") == hiddenTerm.original
+        if (risk && reviewing) {
+            val proposal = target.getJSONObject("review_proposal")
+            assertTrue(proposal.isNull("translation"))
+            assertTrue(proposal.isNull("reading"))
+            assertTrue(proposal.getString("risk").isNotBlank())
+        }
+        val change = if (reviewing) confirm else !risk
+        val gloss = if (risk) "вижу" else "улика"
+        val row = JSONObject().put("term_id", target.getString("term_id")).put("needs_correction", change)
+            .put("suggested_translation", if (change) gloss else JSONObject.NULL)
+            .put("confidence", if (reviewing || risk) "high" else firstConfidence)
+            .put("span", JSONObject().put("text", target.getString("original")))
         AiReply(JSONObject().put("results", JSONArray().put(row)).toString(), 11, true)
     }, { config }, { "mock-key" })
 
@@ -54,6 +66,32 @@ class AiRepositoryReviewTest {
     }
 
     @After fun close() = db.close()
+
+    @Test fun hiddenRiskDoesNotExposeAnEmptyProposalAndCanBeReviewedLater() = runBlocking {
+        val first = repository().check(hidden, false) { true }.single()
+        assertEquals("checked", first.state)
+        assertNull(first.translation)
+        assertEquals(listOf(false), calls)
+        config = config.copy(twoStage = true)
+        val corrected = repository().check(hidden, false) { true }.single()
+        assertEquals("accepted", corrected.state)
+        assertEquals("вижу", corrected.translation)
+        assertEquals(first.cacheKey, corrected.cacheKey)
+        assertEquals(corrected, repository().check(hidden, false) { true }.single())
+        assertEquals(listOf(false, true), calls)
+    }
+
+    @Test fun hiddenRiskRefusalKeepsDictionaryAndDoesNotBillAgain() = runBlocking {
+        config = config.copy(automatic = true)
+        confirm = false
+        val item = AiVisibleCheck(hidden, { true }, { true })
+        repeat(2) { repository().checkVisibleGroup(listOf(item)) }
+        assertEquals(listOf(false, true), calls)
+        val row = db.aiCheckDao().get(hidden.key(hiddenTerm, config.model))!!
+        assertEquals("checked", row.state)
+        assertNull(row.translation)
+        assertTrue(db.aiCheckDao().all().all { it.state == "checked" })
+    }
 
     @Test fun optInReusesCachedProposalAndReturnsTheFinalState() = runBlocking {
         val repo = repository()

@@ -80,6 +80,13 @@ data class AiFragment(val book: Long, val chapter: Int, val block: Int, val reso
                     put("review_proposal", JSONObject().put("text", proposal.original)
                         .put("translation", proposal.translation ?: JSONObject.NULL)
                         .put("reading", proposal.pinyin ?: JSONObject.NULL)
+                        .apply {
+                            if (proposal.translation == null && proposal.pinyin == null) {
+                                AiContext.glossRisk(this@AiFragment, t, proposal.confidence)?.let { hint ->
+                                    put("risk", "Независимо проверь current_translation. $hint Если подходит, сохрани.")
+                                }
+                            }
+                        }
                         .put("decision_format", "В каждом результате перепроверки обязателен span с полем text, " +
                             "даже для одного слова и при отказе. Скопируй точную цитату из paragraph для выбранных " +
                             "границ. При уверенном решении confidence=high, при сомнении confidence=low."))
@@ -394,6 +401,7 @@ object AiContext {
                 flag == null) -> "proposed"
             reviewing && flag == false -> if (r.has("suggested_translation") &&
                 r.isNull("suggested_translation") && pinyin == null) "checked" else "proposed"
+            !reviewing && translation == null && pinyin == null && needsGlossReview(fragment, t, confidence) -> "proposed"
             translation == null && pinyin == null -> "checked"
             translation != null && flag == false -> "proposed"
             spanLost -> "proposed"
@@ -423,6 +431,72 @@ object AiContext {
     private val NEGATIVE_GLOSS = Regex("""(?i)^(?:не|нет|ни|никогда)(?:\s|$)""")
     private val WORDS = Regex("""\p{L}+""")
 
+    /** A routing hint only. Never write the heuristic itself as a translation or change a reading. */
+    internal fun needsGlossReview(f: AiFragment, t: AiTerm, confidence: String) = glossRisk(f, t, confidence) != null
+
+    private val LATIN_WORD = Regex("""[a-zA-ZáéíóúüñÁÉÍÓÚÜÑ]{2,}""")
+    private val RU_ADJECTIVE = Regex("""[а-яё]+(?:ый|ий|ая|ые|ие|ое)""")
+    private val EN_OBJECT = Regex("""^(?:a|an|the|another|my|your|our|his|her|their|this|some|two|several)\s+\p{L}""")
+    private val EN_PREPOSITION = Regex("""(?:^|\s)(?:of|about|for|with|at|to|from|by|on|like)$""")
+    private val ES_INFINITIVE = Regex("""^\p{L}+(?:ar|er|ir)(?:me|te|se|nos|os|les?|l[ao]s?)?\b""")
+    private val ES_TIME = Regex("""^est[ae]\s+(?:mañana|tarde|noche|semana|mes|año)\b""")
+    private val ZH_MODIFIER = Regex("""(?:[很更最挺极太较]|非常|特别)[一-鿿]{1,3}$|(?:合适|合適|美丽|漂亮|重要|必要|清楚|简单|不同|相同|奇怪)$""")
+    private val ZH_THOUGHT = Regex("""困惑|疑惑|疑问|疑問|谜团|问题|問題|思路|心情|心中|明白|理解|解释|解釋|想通""")
+
+    /** Examine only neighbours of the selected occurrence. Another sentence must not trigger a review. */
+    internal fun glossRisk(f: AiFragment, t: AiTerm, confidence: String): String? {
+        if (f.language !in setOf("en-US", "es-ES", "zh-CN") || t.base.isBlank()) return null
+        if (confidence == "medium" || confidence == "low")
+            return "Сопоставь словарное значение с ролью слова в отмеченном месте. Если контекста мало, не угадывай."
+        val gloss = t.base.trim().lowercase()
+        if (gloss.none { it in 'а'..'я' || it == 'ё' } &&
+            LATIN_WORD.findAll(t.base).filter { it.value.first().isLowerCase() }.take(2).count() == 2)
+            return "Возможно, осталась иноязычная дефиниция вместо русской подсказки."
+        val left = f.text.substring(maxOf(0, t.start - 36), t.start).trimEnd().lowercase()
+        val right = f.text.substring(t.end, minOf(f.text.length, t.end + 36)).trimStart().lowercase()
+        val word = t.original.lowercase()
+        val grammar = "Проверь роль служебного слова именно в отмеченной конструкции."
+        return when (f.language) {
+            "en-US" -> when {
+                word == "i see" && "понима" in gloss && EN_OBJECT.containsMatchIn(right) ->
+                    "Проверь, есть ли у глагола прямое дополнение и буквальный смысл."
+                word == "that" && gloss == "что" && EN_PREPOSITION.containsMatchIn(left) &&
+                    (right.isEmpty() || !right.first().isLetter()) -> grammar
+                word == "who" && gloss == "кто?" && left.lastOrNull()?.isLetter() == true -> grammar
+                word == "i" && gloss == "ай" && right.firstOrNull()?.isLetter() == true -> grammar
+                word == "it" && (gloss == "вода" || gloss == "этот" && EN_PREPOSITION.containsMatchIn(left)) -> grammar
+                word in setOf("more", "less", "most", "least") && RU_ADJECTIVE.matches(gloss) &&
+                    right.firstOrNull()?.isLetter() == true ->
+                    "Проверь, не приписано ли количественному слову значение соседнего прилагательного."
+                word in setOf("would", "could", "should", "might", "must") &&
+                    WORDS.findAll(gloss).take(3).count() == 3 && gloss.last() in ".?!" ->
+                    "Проверь, не попал ли в подсказку словарный пример целиком."
+                word in setOf("been", "be", "was", "were", "is", "are") &&
+                    gloss in setOf("есть", "быть") && right.substringBefore(' ').endsWith("ing") -> grammar
+                else -> null
+            }
+            "es-ES" -> when {
+                word == "a" && gloss in setOf("в", "к", "на") && ES_INFINITIVE.containsMatchIn(right) -> grammar
+                word == "de" && gloss == "из" && (right.startsWith("que ") || ES_TIME.containsMatchIn(right) ||
+                    ES_INFINITIVE.containsMatchIn(right)) -> grammar
+                word == "que" && gloss == "что" && left.endsWith(',') ->
+                    "Проверь, вводит ли союз причину, пояснение или придаточное дополнение."
+                else -> null
+            }
+            else -> when {
+                word == "的" && gloss.startsWith("притяжательн") && ZH_MODIFIER.containsMatchIn(left) ->
+                    "Проверь, выражено ли здесь качество или принадлежность."
+                word == "起" && gloss == "вставать" && '来' in right.take(5) -> grammar
+                word == "都" && gloss == "все" && right.startsWith("不") && "怎么" in left.takeLast(8) -> grammar
+                word == "和" && gloss == "и" && "配合" in right.take(10) -> grammar
+                word == "豁然开朗" && ("простор" in gloss || "вид" in gloss) &&
+                    ZH_THOUGHT.containsMatchIn(left.substringAfterLast('。').substringAfterLast('，')) ->
+                    "Сопоставь буквальное описание пространства с переносным смыслом в контексте мысли."
+                else -> null
+            }
+        }
+    }
+
     private fun repeatedTarget(fragment: AiFragment, term: AiTerm): Boolean {
         val word = term.original
         if (word.isBlank()) return false
@@ -440,6 +514,10 @@ object AiContext {
         val gloss = translation.substringBefore('(').trim()
         val expanded = start < term.start || source.length > term.end - term.start
         if (fragment.language == "zh-CN") {
+            // When the model re-checks a dictionary entry, a preposition alone cannot
+            // replace both the recipient pronoun and the predicate in 给 + pronoun + verb.
+            if (expanded && proposal != null && source.length >= 3 && source.first() in "给給向对對替为為" &&
+                source[1] in "你我他她它您" && gloss.lowercase() in setOf("для", "к", "за", "по", "от")) return true
             if (expanded && translation.contains("часть имени", ignoreCase = true)) return true
             if (expanded && source.length >= 5 && source.all { it.isHan() } && unit == null &&
                 gloss.none { it.isWhitespace() }) return true

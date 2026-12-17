@@ -241,10 +241,13 @@ class AiRepository(
             if (!exists(fragment) || !canStart() || !stillValid()) break
             out += send(listOf(AiVisibleCheck(fragment.copy(terms = batch), canStart, stillValid)), c) ?: return@withLock out
         }
-        if ((automatic || c.twoStage) && out.any { it.state == "proposed" }) {
-            reviewProposals(listOf(AiVisibleCheck(fragment, canStart, stillValid)), c, automatic)
-            // The reviewer or the reader may have changed the proposal while the request was in flight.
-            return@withLock out.mapNotNull { if (it.state == "proposed") dao.get(it.cacheKey) else it }
+        if ((automatic || c.twoStage) && (out.any { it.state == "proposed" || it.state == "checked" })) {
+            val item = AiVisibleCheck(fragment, canStart, stillValid)
+            // Reload only the reviewed keys. The reader may have changed a choice in flight.
+            val reviewed = reviewProposals(listOf(item), c, automatic)
+            if (reviewed.isNotEmpty()) return@withLock out.mapNotNull {
+                if (it.cacheKey in reviewed) dao.get(it.cacheKey) else it
+            }
         }
         out
     }
@@ -298,8 +301,8 @@ class AiRepository(
     }
 
     /** One extra packet for this viewport or manual action. Never retry the review itself. */
-    private suspend fun reviewProposals(items: List<AiVisibleCheck>, c: AiConfig, automatic: Boolean) {
-        if (config() != c) return
+    private suspend fun reviewProposals(items: List<AiVisibleCheck>, c: AiConfig, automatic: Boolean): Set<String> {
+        if (config() != c) return emptySet()
         val selected = ArrayList<AiVisibleCheck>()
         var remaining = AiContext.BATCH
         val seen = HashSet<String>()
@@ -313,7 +316,14 @@ class AiRepository(
                 val key = f.reviewKey(term, c.model)
                 if (!seen.add(key) || dao.get(key) != null) continue
                 val row = dao.get(f.key(term, c.model)) ?: dao.get(f.key(term, c.model, legacy = true)) ?: continue
-                if (row.state != "proposed" || row.translation == null && row.pinyin == null) continue
+                // A risky "no change" is a second opinion on the dictionary, not an
+                // actionable proposal. Re-evaluate the original term, never a review receipt.
+                val needsReview = when (row.state) {
+                    "proposed" -> row.translation != null || row.pinyin != null
+                    "checked" -> row.translation == null && row.pinyin == null && AiContext.needsGlossReview(f, term, row.confidence)
+                    else -> false
+                }
+                if (!needsReview) continue
                 proposals[term.id] = row
                 remaining--
             }
@@ -321,12 +331,13 @@ class AiRepository(
                 f.copy(terms = f.terms.filter { it.id in proposals }, review = proposals), item.canStart, item.stillValid)
         }
         val ready = selected.filter { it.canStart() && it.stillValid() }
-        if (ready.isEmpty() || config() != c) return
+        if (ready.isEmpty() || config() != c) return emptySet()
         refreshUsage()
         if (_usage.value.requests >= c.limit) {
             if (!automatic) notice("Перепроверка отложена. $AI_LIMIT_MESSAGE")
-            return
+            return emptySet()
         }
+        if (!automatic) notice("Перепроверяю сомнительные подсказки…")
         val locations = ready.flatMap { it.fragment.wordLocations(c.model) }
         _wordFeedback.update { it.copy(checking = locations) }
         try {
@@ -359,6 +370,7 @@ class AiRepository(
         } finally {
             _wordFeedback.update { it.copy(checking = emptyList()) }
         }
+        return ready.flatMap { it.fragment.review.values }.mapTo(HashSet()) { it.cacheKey }
     }
 
     private fun batches(terms: List<AiTerm>, automatic: Boolean): List<List<AiTerm>> {
@@ -502,7 +514,12 @@ class AiRepository(
                     } else null
                     val row = if (previous != null && incoming.translation == null)
                         incoming.copy(translation = previous.translation) else incoming
-                    if (row.translation == null && row.pinyin == null) row else {
+                    if (row.translation == null && row.pinyin == null) {
+                        // A null proposal breaks backup validation and would offer an empty
+                        // correction in the reader. Only normalize the FIRST pass here.
+                        // An uncertain second answer must never become an explicit refusal.
+                        if (fragment.review.isEmpty() && row.state == "proposed") row.copy(state = "checked") else row
+                    } else {
                         val overlaps = prior.filter { it.start < row.end && it.end > row.start }
                         when {
                             overlaps.any { it.state == "rejected" } -> row.copy(state = "rejected")
@@ -519,7 +536,7 @@ class AiRepository(
                         val proposal = fragment.review.values.firstOrNull {
                             it.termStart == correction.termStart && it.termEnd == correction.termEnd
                         } ?: return@mapNotNull null
-                        val original = prior.firstOrNull { it == proposal && it.state == "proposed" }
+                        val original = prior.firstOrNull { it == proposal && (it.state == "proposed" || it.state == "checked") }
                         original?.let { correction.copy(cacheKey = it.cacheKey) }
                     }
                     kept.forEach { dao.putChosen(it) }

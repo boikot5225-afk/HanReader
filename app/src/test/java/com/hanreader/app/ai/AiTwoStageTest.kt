@@ -41,6 +41,67 @@ class AiTwoStageTest {
         return f.copy(review = mapOf(f.terms.single().id to row))
     }
 
+    private fun gloss(language: String, text: String, target: String, base: String): AiFragment {
+        val f = fragment(language, text, target)
+        return f.copy(terms = listOf(f.terms.single().copy(base = base)))
+    }
+
+    @Test fun hiddenRiskChecksTheSelectedOccurrenceWithoutInventingACorrection() {
+        val f = gloss("en-US", "I see. I see the boat.", "I see", "понимаю")
+        val first = answer(f, null, null, correct = false)
+        val second = review(f, first)
+        val proposal = second.json().getJSONArray("terms").getJSONObject(0).getJSONObject("review_proposal")
+        assertTrue(proposal.isNull("translation"))
+        assertTrue(proposal.isNull("reading"))
+        assertTrue(proposal.getString("risk").isNotBlank())
+        assertEquals("accepted", answer(second, "I see", "я вижу").rows.single().state)
+        assertEquals("checked", answer(second, "I see", null, correct = false).rows.single().state)
+        assertEquals("proposed", answer(second, null, "вижу").rows.single().state)
+        assertEquals("accepted", answer(f, "I see", "я вижу").rows.single().state)
+    }
+
+    @Test fun uncertainDictionaryDecisionGetsOneReviewEvenWithoutALexicalRule() {
+        val f = gloss("es-ES", "Una pista.", "pista", "дорожка")
+        for (confidence in listOf("medium", "low")) {
+            val check = review(f, answer(f, null, null, confidence = confidence, correct = false))
+            val term = check.json().getJSONArray("terms").getJSONObject(0)
+            assertTrue(term.getJSONObject("review_proposal").has("risk"))
+            assertEquals("accepted", answer(check, "pista", "улика").rows.single().state)
+        }
+        assertEquals("checked", answer(f, null, null, correct = false).rows.single().state)
+    }
+
+    @Test fun reviewedPrepositionMustNotHideTheRecipientAndVerb() {
+        val f = gloss("zh-CN", "给他写信。", "给", "давать")
+        val second = review(f, answer(f, null, null, confidence = "medium", correct = false))
+        assertEquals("proposed", answer(second, "给他写信", "для").rows.single().state)
+        assertEquals("accepted", answer(second, "给他写信", "написать ему письмо").rows.single().state)
+    }
+
+    @Test fun hiddenRisksHaveLiteralAndGrammaticalCounterexamples() {
+        val risky = listOf(
+            gloss("en-US", "She spoke of that.", "that", "что"),
+            gloss("en-US", "Give me more green ink.", "more", "зелёный"),
+            gloss("en-US", "A soft pillow.", "soft", "easy to compress"),
+            gloss("es-ES", "Volvió a leer.", "a", "в"),
+            gloss("es-ES", "La cita de esta noche.", "de", "из"),
+            gloss("zh-CN", "非常好的书", "的", "притяжательная частица"),
+            gloss("zh-CN", "思路豁然开朗。", "豁然开朗", "открывается простор")
+        )
+        val normal = listOf(
+            gloss("en-US", "I see that she left.", "I see", "понимаю"),
+            gloss("en-US", "They say that he left.", "that", "что"),
+            gloss("en-US", "We need more light.", "more", "более"),
+            gloss("en-US", "In New York.", "New York", "New York"),
+            gloss("es-ES", "Viaja a Madrid.", "a", "в"),
+            gloss("es-ES", "Sale de la sala.", "de", "из"),
+            gloss("zh-CN", "他的书", "的", "притяжательная частица"),
+            gloss("zh-CN", "眼前豁然开朗。", "豁然开朗", "открывается простор")
+        )
+        for (f in risky) assertEquals(f.text, "proposed", answer(f, null, null, correct = false).rows.single().state)
+        for (f in normal) assertEquals(f.text, "checked", answer(f, null, null, correct = false).rows.single().state)
+    }
+
     @Test fun reviewCanNarrowAnOverextendedQuoteAtTheCorrectOccurrence() {
         val f = fragment("en-US", "I felt cold. I felt a coin.", "felt")
         val first = answer(f, "felt a coin", "нащупал")

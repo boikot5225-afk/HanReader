@@ -93,7 +93,7 @@ fun AiSettingsDialog(onClose: () -> Unit) {
                 Switch(c.twoStage, onCheckedChange = { ai.settings.update(c.copy(twoStage = it)) })
                 Text("Перепроверять сомнительные переводы при ручном запросе", Modifier.padding(12.dp))
             }
-            Text("Перепроверка добавляет до одного платного запроса за проверку, в пределах дневного лимита. В автоматическом режиме она уже включена. Неполный ответ на первый запрос может потребовать отдельного платного повтора.", style = MaterialTheme.typography.bodySmall)
+            Text("Перепроверка добавляет до одного платного запроса за проверку, в пределах дневного лимита. В автоматическом режиме она уже включена. Если ИИ оставил сомнительную подсказку без изменений, приложение может перепроверить её один раз, даже если ответ уже сохранён. Неполный ответ на первый запрос может потребовать отдельного платного повтора.", style = MaterialTheme.typography.bodySmall)
             Row {
                 Switch(c.hybridReview, enabled = c.canUseHybridReview,
                     onCheckedChange = { ai.settings.update(c.copy(hybridReview = it)) })
