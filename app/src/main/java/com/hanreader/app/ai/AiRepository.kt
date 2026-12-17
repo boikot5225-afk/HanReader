@@ -107,7 +107,8 @@ class AiRepository(
     private val today: () -> Long = { java.time.LocalDate.now().toEpochDay() },
     private val explanations: AiExplainCache = MemoryExplainCache(),
     val journal: AiJournal = MemoryJournal(),
-    private val bookTermStore: AiBookTermStore = MemoryBookTerms()
+    private val bookTermStore: AiBookTermStore = MemoryBookTerms(),
+    missFile: java.io.File? = null
 ) {
     private val _bookTerms = MutableStateFlow(bookTermStore.load())
     /** Per book: names and split words DeepSeek identified once, shown everywhere in the book for free. */
@@ -128,6 +129,7 @@ class AiRepository(
     }
     private val mutex = Mutex()
     private val attempts = HashSet<String>()
+    private val unanswered = AiMissCache(missFile)
     private val _usage = MutableStateFlow(usageStore.load().let { if (it.day == today()) it else AiUsage(day = today()) })
     val usage = _usage.asStateFlow()
     private fun setUsage(value: AiUsage) { _usage.value = value; usageStore.save(value) }
@@ -411,8 +413,11 @@ class AiRepository(
             } else null
             row?.let { key to it }
         }.toMap()
-        val uncached = fragment.terms.filter { fragment.key(it, c.model) !in cached &&
-            (!automatic || fragment.key(it, c.model) !in attempts) }
+        val misses = if (automatic && fragment.strategy != null) unanswered.forDay(today()) else emptySet()
+        val uncached = fragment.terms.filter {
+            val key = fragment.key(it, c.model)
+            key !in cached && (!automatic || (key !in attempts && key !in misses))
+        }
         val pending = if (automatic && !allowMissing) uncached.filter { it.base.isNotBlank() } else uncached
         return cached.values.toList() to pending
     }
@@ -433,7 +438,13 @@ class AiRepository(
                 }
             }
         }
+        val requestDay = today()
         val first = translate(parts.map { it.fragment }, c.model)
+        // Record only missing or rejected Flash targets, never Pro decisions or transport failures.
+        unanswered.remember(requestDay, parts.flatMapIndexed { i, item ->
+            val f = item.fragment
+            (first[i]?.rejected ?: f.terms).map { f.key(it, c.model) }
+        })
         val review = linkedMapOf<Int, AiFragment>()
         if (budget.available) for ((i, item) in parts.withIndex()) {
             val f = item.fragment
@@ -740,6 +751,7 @@ class AiRepository(
         if (all) { _bookTerms.value = emptyMap(); try { bookTermStore.save(emptyMap()) } catch (_: Exception) { } }
         withContext(Dispatchers.IO) { explanations.clear() }
         attempts.clear()
+        unanswered.clear()
         _wordFeedback.value = AiWordFeedback()
     }
 }
@@ -748,7 +760,8 @@ class AiRepository(
 class ContextAi internal constructor(context: Context, val settings: AiSettings = AiSettings(context), client: AiClient = DeepSeekClient()) {
     val repository = AiRepository(LexiconDatabase.get(context), client,
         { settings.config.value }, { settings.vault.read() }, PrefsUsage(context),
-        explanations = FileExplainCache(context), journal = FileJournal(context), bookTermStore = FileBookTerms(context))
+        explanations = FileExplainCache(context), journal = FileJournal(context), bookTermStore = FileBookTerms(context),
+        missFile = java.io.File(context.noBackupFilesDir, "ai_unanswered"))
     companion object {
         @Volatile private var instance: ContextAi? = null
         fun get(context: Context): ContextAi = instance ?: synchronized(this) {

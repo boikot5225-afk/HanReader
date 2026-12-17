@@ -334,4 +334,68 @@ class AiRepositoryReviewTest {
         assertEquals("rejected", db.aiCheckDao().get(row.cacheKey)?.state)
         assertEquals("след", store.data[7L]?.get("pista"))
     }
+
+    @Test fun unansweredIndependentWordsWaitAcrossRestartButAllowManualChecks() = runBlocking {
+        val file = java.io.File.createTempFile("misses", ".cache")
+        var day = 50L
+        var count = 0
+        config = config.copy(automatic = true, independentFlash = true, independentPro = true, selectivePro = true)
+        fun fresh() = AiRepository(db, AiClient { _, _, _ ->
+            count++
+            AiReply("""{"results":[]}""", 7, true)
+        }, { config }, { "mock" }, today = { day }, missFile = file)
+        try {
+            fresh().check(fragment, true) { true }
+            assertEquals(1, count)
+            assertTrue(file.readLines().last().matches(Regex("[a-f0-9]{64}")))
+            assertFalse(file.readText().contains(term.original))
+            fresh().check(fragment, true) { true }
+            assertEquals(1, count)
+            fresh().check(fragment, false) { true }
+            assertEquals(2, count)
+            config = config.copy(selectivePro = false)
+            fresh().check(fragment, true) { true }
+            assertEquals(3, count)
+            config = config.copy(selectivePro = true)
+            day++
+            fresh().check(fragment, true) { true }
+            assertEquals(4, count)
+            fresh().clear(false)
+            fresh().check(fragment, true) { true }
+            assertEquals(5, count)
+        } finally { file.delete() }
+    }
+
+    @Test fun aMissingTermDoesNotBlockTheNextWordOrLeakIntoANewContext() = runBlocking {
+        val file = java.io.File.createTempFile("partial", ".cache")
+        config = config.copy(automatic = true, independentFlash = true)
+        val sent = mutableListOf<List<String>>()
+        fun fresh() = AiRepository(db, AiClient { _, _, data ->
+            val terms = data.getJSONArray("terms")
+            sent += (0 until terms.length()).map { terms.getJSONObject(it).getString("term_id") }
+            AiReply("""{"results":[]}""", 13, true)
+        }, { config }, { "mock" }, missFile = file)
+        try {
+            val another = term.copy(id = "u", original = "Una", lemma = "uno", start = 0, end = 3, base = "одна")
+            fresh().check(fragment, true) { true }
+            fresh().check(fragment.copy(terms = listOf(another, term)), true) { true }
+            fresh().check(fragment.copy(text = "Una pista!"), true) { true }
+            assertEquals(listOf(listOf("t"), listOf("u"), listOf("t")), sent)
+        } finally { file.delete() }
+    }
+
+    @Test fun unansweredKeysAreBoundedAndOldOrDamagedDataIsIgnored() = runBlocking {
+        val file = java.io.File.createTempFile("keys", ".cache")
+        try {
+            val hashes = (0..2050).map { AiContext.hash("synthetic-$it") }
+            AiMissCache(file).remember(10, hashes)
+            val kept = AiMissCache(file).forDay(10)
+            assertEquals(hashes.takeLast(2048).toSet(), kept)
+            assertTrue(AiMissCache(file).forDay(11).isEmpty())
+            file.writeText("10\ninvalid\n" + hashes.first())
+            assertEquals(setOf(hashes.first()), AiMissCache(file).forDay(10))
+            file.writeText("unreadable")
+            assertTrue(AiMissCache(file).forDay(10).isEmpty())
+        } finally { file.delete() }
+    }
 }
