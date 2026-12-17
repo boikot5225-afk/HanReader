@@ -272,8 +272,8 @@ fun PrepareChapterSheet(vm: ReaderViewModel, book: OpenBook, chapter: ChapterCon
                             Text(
                                 if (!aiConfig.hasKey || !aiConfig.consent) "Чтобы уточнять значения, добавь ключ DeepSeek в настройках ИИ."
                                 else if (targets.isEmpty()) "У выбранных слов значения уже взяты из контекста."
-                                else "Одним запросом проверит значения выбранных слов прямо в их предложениях. " +
-                                    "Слова со своим или уже проверенным значением не отправляются.",
+                                else "Проверка в контексте оплачивается с баланса DeepSeek. Неполный ответ может потребовать повтора." +
+                                    if (aiConfig.twoStage) " Для сомнительных переводов возможен ещё один платный запрос." else "",
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             if (refined && !refining) aiMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }

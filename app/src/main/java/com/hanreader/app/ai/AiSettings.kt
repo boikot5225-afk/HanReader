@@ -22,7 +22,9 @@ data class AiConfig(
     /** Paid requests per day. */
     val limit: Int = 100,
     val hasKey: Boolean = false,
-    val shareBookInfo: Boolean = false
+    val shareBookInfo: Boolean = false,
+    /** Opt-in for one paid proposal review per manual check. */
+    val twoStage: Boolean = false
 )
 
 /** The ciphertext is excluded from both Android backup and our explicit book archive. */
@@ -68,7 +70,7 @@ class AiSettings(context: Context, val vault: AiKeyVault = AiKeyVault(context)) 
     private fun load() = AiConfig(prefs.getBoolean("enabled", false), prefs.getBoolean("auto", false),
         prefs.getBoolean("consent", false), prefs.getBoolean("indicators", true),
         prefs.getString("model", "deepseek-flash")!!, prefs.getInt("daily_limit", 100).coerceIn(1, MAX_LIMIT), vault.exists(),
-        prefs.getBoolean("shareBookInfo", false))
+        prefs.getBoolean("shareBookInfo", false), prefs.getBoolean("twoStage", false))
     private val _config = MutableStateFlow(load())
     val config = _config.asStateFlow()
     fun update(value: AiConfig) {
@@ -76,7 +78,7 @@ class AiSettings(context: Context, val vault: AiKeyVault = AiKeyVault(context)) 
         require(value.limit in 1..MAX_LIMIT)
         prefs.edit().putBoolean("enabled", value.enabled && value.consent).putBoolean("auto", value.automatic)
             .putBoolean("consent", value.consent).putBoolean("indicators", value.indicators)
-            .putBoolean("shareBookInfo", value.shareBookInfo)
+            .putBoolean("shareBookInfo", value.shareBookInfo).putBoolean("twoStage", value.twoStage)
             .putString("model", value.model).putInt("daily_limit", value.limit).apply()
         _config.value = load()
     }

@@ -1,0 +1,115 @@
+package com.hanreader.app.ai
+
+import android.app.Application
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.hanreader.app.BookEntity
+import com.hanreader.app.LexiconDatabase
+import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class AiRepositoryReviewTest {
+    private lateinit var db: LexiconDatabase
+    private var config = AiConfig(enabled = true, consent = true, hasKey = true)
+    private val term = AiTerm("t", "pista", "pista", "дорожка", 4, 9, "Una pista.")
+    private val fragment = AiFragment(7, 0, 0, "test", term.sentence, "", "", "ANY", "",
+        listOf(term), setOf(0, 3, 4, 9))
+    private val calls = mutableListOf<Boolean>()
+    private var onReview: suspend () -> Unit = {}
+    private var confirm = true
+
+    private fun repository() = AiRepository(db, AiClient { _, _, payload ->
+        val sent = payload.getJSONArray("terms")
+        assertEquals(1, sent.length())
+        val reviewing = sent.getJSONObject(0).has("review_proposal")
+        calls += reviewing
+        if (reviewing) onReview()
+        val change = !reviewing || confirm
+        val row = JSONObject().put("term_id", term.id).put("needs_correction", change)
+            .put("suggested_translation", if (change) "улика" else JSONObject.NULL)
+            .put("confidence", if (reviewing) "high" else "medium")
+            .put("span", JSONObject().put("text", term.original))
+        AiReply(JSONObject().put("results", JSONArray().put(row)).toString(), 11, true)
+    }, { config }, { "mock-key" })
+
+    @Before fun setup() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        db = Room.inMemoryDatabaseBuilder(app, LexiconDatabase::class.java).allowMainThreadQueries().build()
+        runBlocking {
+            db.bookDao().insert(BookEntity(id = 7, title = "Test", author = "", fileName = "test.epub", chapterCount = 1))
+        }
+    }
+
+    @After fun close() = db.close()
+
+    @Test fun optInReusesCachedProposalAndReturnsTheFinalState() = runBlocking {
+        val repo = repository()
+        val proposal = repo.check(fragment, false) { true }.single()
+        assertEquals("proposed", proposal.state)
+        assertEquals(listOf(false), calls)
+        config = config.copy(twoStage = true)
+        val result = repo.check(fragment, false) { true }.single()
+        assertEquals("accepted", result.state)
+        assertEquals(proposal.cacheKey, result.cacheKey)
+        assertEquals(result, repository().check(fragment, false) { true }.single())
+        assertEquals(listOf(false, true), calls)
+        assertEquals(22L, repo.usage.value.tokens)
+    }
+
+    @Test fun refusalRemovesTheProposalAndKeepsTheDictionaryValue() = runBlocking {
+        config = config.copy(twoStage = true)
+        confirm = false
+        val repo = repository()
+        val result = repo.check(fragment, false) { true }.single()
+        assertEquals("checked", result.state)
+        assertEquals(term.base, result.base)
+        assertNull(result.translation)
+        assertTrue(db.aiCheckDao().all().none { it.state == "proposed" })
+        assertEquals(result, repository().check(fragment, false) { true }.single())
+        assertEquals(listOf(false, true), calls)
+    }
+
+    @Test fun quotaDefersOnlyTheReviewAndDuplicateInputsCostNothingExtra() = runBlocking {
+        config = config.copy(twoStage = true, limit = 1)
+        val repo = repository()
+        val item = AiVisibleCheck(fragment, { true }, { true })
+        repo.checkGroup(listOf(item, item))
+        assertEquals(listOf(false), calls)
+        assertNull(db.aiCheckDao().get(fragment.reviewKey(term, config.model)))
+        config = config.copy(limit = 2)
+        repo.checkGroup(listOf(item, item))
+        assertEquals(listOf(false, true), calls)
+        assertEquals(2, repo.usage.value.requests)
+        assertEquals("accepted", db.aiCheckDao().get(fragment.key(term, config.model))?.state)
+    }
+
+    @Test fun choiceMadeWhileReviewIsRunningWins() = runBlocking {
+        config = config.copy(twoStage = true)
+        val repo = repository()
+        onReview = { repo.setState(fragment.key(term, config.model), "rejected") }
+        assertEquals("rejected", repo.check(fragment, false) { true }.single().state)
+        assertEquals("rejected", repository().check(fragment, false) { true }.single().state)
+        assertEquals(listOf(false, true), calls)
+    }
+
+    @Test fun timeoutCountsOnceAndDoesNotTriggerAnotherPaidReview() = runBlocking {
+        config = config.copy(twoStage = true)
+        val repo = repository()
+        onReview = { throw java.io.IOException("synthetic timeout") }
+        val result = repo.check(fragment, false) { true }.single()
+        assertEquals("proposed", result.state)
+        assertEquals(1, repo.usage.value.unknown)
+        assertEquals(result, repository().check(fragment, false) { true }.single())
+        assertEquals(listOf(false, true), calls)
+    }
+}

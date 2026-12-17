@@ -79,7 +79,9 @@ data class AiFragment(val book: Long, val chapter: Int, val block: Int, val reso
                 review[t.id]?.let { proposal ->
                     put("review_proposal", JSONObject().put("text", proposal.original)
                         .put("translation", proposal.translation ?: JSONObject.NULL)
-                        .put("reading", proposal.pinyin ?: JSONObject.NULL))
+                        .put("reading", proposal.pinyin ?: JSONObject.NULL)
+                        .put("decision_format", "При уверенном отказе тоже верни confidence=high и span.text " +
+                            "с точной цитатой исходной цели. При сомнении confidence=low."))
                 }
             }) } }).apply {
             // One unknown word has no prior translation to echo. Give the model an exact
@@ -381,18 +383,23 @@ object AiContext {
         // «Needs correction» with nothing to correct is a broken answer, worth asking again.
         responseRequire(flag != true || suggested != null || pinyin != null,
             AiResponseProblem.VALUE)
-        val reviewing = t.id in fragment.review
+        val proposal = fragment.review[t.id]
+        val reviewing = proposal != null
         val source = fragment.text.substring(start, end)
-        val expanded = start < t.start || end > t.end
         val state = when {
+            // A review may narrow a phrase back to the requested word. Never infer a decision
+            // from omitted fields or reuse offsets from a proposal whose quote did not match.
+            reviewing && (confidence != "high" || spanLost || r.optJSONObject("span") == null ||
+                flag == null) -> "proposed"
+            reviewing && flag == false -> if (r.has("suggested_translation") &&
+                r.isNull("suggested_translation") && pinyin == null) "checked" else "proposed"
             translation == null && pinyin == null -> "checked"
-            // A definition offered without the flag, an answer moved off its construction, or doubt: the reader decides.
             translation != null && flag == false -> "proposed"
             spanLost -> "proposed"
-            // A short verb gloss can otherwise erase a separate object from the reader's hints.
-            expanded && translation != null &&
-                needsSpanReview(fragment.language, source, translation, unit) -> "proposed"
-            reviewing && (confidence != "high" || r.optJSONObject("span") == null || translation != null && flag != true) -> "proposed"
+            // A term id alone cannot prove which of several identical words the model read.
+            !reviewing && translation != null && r.optJSONObject("span") == null &&
+                repeatedTarget(fragment, t) -> "proposed"
+            translation != null && needsSpanReview(fragment, t, start, source, translation, unit, proposal) -> "proposed"
             confidence == "high" -> "accepted"
             // A whole name the dictionary splits is shown at once; only a guess stays a proposal.
             unit != null && confidence == "medium" -> "accepted"
@@ -410,24 +417,64 @@ object AiContext {
     private val EN_DETERMINER = Regex("""\p{L}\s+(?:a|an|the|my|your|his|her|its|our|their)\s+\p{L}""", RegexOption.IGNORE_CASE)
     private val ES_DETERMINER = Regex("""\p{L}\s+(?:el|la|los|las|al|del|un|una|unos|unas|mis?|tus?|sus?|nuestr[oa]s?|vuestr[oa]s?)\s+\p{L}""", RegexOption.IGNORE_CASE)
 
-    private val INTERNAL_NAME = Regex("""\s\p{Lu}\p{Ll}+""")
+    private val NAME = Regex("""(?<!\p{L})\p{Lu}\p{Ll}+""")
+    private val NEGATION = Regex("""(?i)(?:^|\s)(?:no|not|never|nunca|jamás|\p{L}+n['’]t)\s+$""")
+    private val NEGATIVE_GLOSS = Regex("""(?i)^(?:не|нет|ни|никогда)(?:\s|$)""")
+    private val WORDS = Regex("""\p{L}+""")
 
-    private fun needsSpanReview(language: String, source: String, translation: String, unit: String?): Boolean {
+    private fun repeatedTarget(fragment: AiFragment, term: AiTerm): Boolean {
+        val word = term.original
+        if (word.isBlank()) return false
+        var at = fragment.text.indexOf(word, ignoreCase = true)
+        while (at >= 0) {
+            if (at != term.start && at in fragment.boundaries && at + word.length in fragment.boundaries)
+                return true
+            at = fragment.text.indexOf(word, at + 1, ignoreCase = true)
+        }
+        return false
+    }
+
+    private fun needsSpanReview(fragment: AiFragment, term: AiTerm, start: Int, source: String,
+                                translation: String, unit: String?, proposal: AiCheck?): Boolean {
         val gloss = translation.substringBefore('(').trim()
-        if (language == "zh-CN") {
-            // A truncated given name must not become an automatic whole-book substitution.
-            if (unit == "name" && source.length >= 3 && source.all { it.isHan() } &&
+        val expanded = start < term.start || source.length > term.end - term.start
+        if (fragment.language == "zh-CN") {
+            if (expanded && translation.contains("часть имени", ignoreCase = true)) return true
+            if (expanded && source.length >= 5 && source.all { it.isHan() } && unit == null &&
+                gloss.none { it.isWhitespace() }) return true
+            // Unit metadata is not persisted. A second answer cannot bypass the incomplete-name
+            // guard by omitting the label or narrowing a three-character name to its last character.
+            val priorName = proposal?.takeIf { row ->
+                val previous = row.translation.orEmpty().substringBefore('(').trim()
+                row.original.length >= 3 && row.original.all { it.isHan() } &&
+                    previous.firstOrNull()?.isUpperCase() == true && previous.all { it.isLetter() }
+            }
+            if (priorName != null && !source.contains(priorName.original)) return true
+            if (source.length >= 3 && source.all { it.isHan() } &&
+                (unit == "name" || priorName != null || translation.contains("(имя", ignoreCase = true)) &&
                 gloss.none { it.isWhitespace() || it == '-' }) return true
-            // An enumeration suffix alone cannot translate the preceding list of names.
+            // A clause-sized translation attached to a single character can duplicate its neighbours.
+            if (source.length == 1 && WORDS.findAll(gloss).take(4).count() == 4) return true
+            if (NEGATIVE_GLOSS.containsMatchIn(gloss) && source.none { it in "不没無无未别非" } &&
+                listOfNotNull(fragment.text.getOrNull(start - 1), fragment.text.getOrNull(start + source.length))
+                    .any { it in "不没無无未别非" }) return true
+            if (!expanded) return false
             if (source.length > 2 && source.endsWith("等人") &&
                 gloss.lowercase().trimEnd('.') in setOf("и др", "и другие", "и прочие")) return true
             return source.any { it in "“”「」『』" } && gloss.none { it.isWhitespace() }
         }
-        if (gloss.any { it.isWhitespace() }) return false
-        return when (language) {
-            "en-US" -> EN_DETERMINER.containsMatchIn(source) || INTERNAL_NAME.containsMatchIn(source)
-            "es-ES" -> ES_DETERMINER.containsMatchIn(source) || INTERNAL_NAME.containsMatchIn(source)
-            else -> false
+        val determiner = when (fragment.language) {
+            "en-US" -> EN_DETERMINER
+            "es-ES" -> ES_DETERMINER
+            else -> return false
+        }
+        if (NEGATIVE_GLOSS.containsMatchIn(gloss) &&
+            NEGATION.containsMatchIn(fragment.text.substring(maxOf(0, start - 32), start))) return true
+        if (fragment.language == "en-US" && NEGATIVE_GLOSS.containsMatchIn(gloss) &&
+            fragment.text.substring(start + source.length).trimStart().startsWith("not ", ignoreCase = true)) return true
+        if (!expanded || gloss.any { it.isWhitespace() }) return false
+        return determiner.containsMatchIn(source) || NAME.findAll(source).any {
+            start + it.range.first < term.start || start + it.range.last >= term.end
         }
     }
 

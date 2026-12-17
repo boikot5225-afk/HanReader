@@ -161,13 +161,17 @@ class AiRepository(
     fun observe(book: Long) = dao.observe(book)
     fun observeChapter(book: Long, chapter: Int) = dao.observeChapter(book, chapter)
 
-    private suspend fun request(payload: JSONObject, expected: AiConfig, model: String = expected.model): AiReply {
+    private suspend fun request(payload: JSONObject, expected: AiConfig, model: String = expected.model,
+        beforeCharge: suspend () -> Unit = {}): AiReply {
         val c = config()
         if (payload.has("book_info") && !c.shareBookInfo) throw AiFailure("Изменились настройки передачи данных книги.")
         if (c != expected || !c.enabled || !c.consent || !c.hasKey) throw AiFailure("Включи Контекстный ИИ и сохрани ключ в настройках.")
         refreshUsage()
         if (_usage.value.requests >= c.limit) throw AiFailure(AI_LIMIT_MESSAGE)
         val secret = withContext(Dispatchers.IO) { key() } ?: throw AiFailure("Ключ DeepSeek отсутствует.")
+        beforeCharge()
+        currentCoroutineContext().ensureActive()
+        if (config() != c) throw AiFailure("Настройки ИИ изменились.")
         setUsage(_usage.value.copy(requests = _usage.value.requests + 1))
         _busy.value = true
         var accounted = false
@@ -235,7 +239,12 @@ class AiRepository(
         for (batch in batches(pending, automatic)) {
             currentCoroutineContext().ensureActive()
             if (!exists(fragment) || !canStart() || !stillValid()) break
-            out += send(listOf(AiVisibleCheck(fragment.copy(terms = batch), canStart, stillValid)), c) ?: break
+            out += send(listOf(AiVisibleCheck(fragment.copy(terms = batch), canStart, stillValid)), c) ?: return@withLock out
+        }
+        if ((automatic || c.twoStage) && out.any { it.state == "proposed" }) {
+            reviewProposals(listOf(AiVisibleCheck(fragment, canStart, stillValid)), c, automatic)
+            // The reviewer or the reader may have changed the proposal while the request was in flight.
+            return@withLock out.mapNotNull { if (it.state == "proposed") dao.get(it.cacheKey) else it }
         }
         out
     }
@@ -252,10 +261,13 @@ class AiRepository(
     private suspend fun group(items: List<AiVisibleCheck>, automatic: Boolean): Unit = mutex.withLock {
         val c = config()
         var allowedAny = false
+        val seen = HashSet<String>()
         val parts = items.flatMap { item ->
             if (!allowed(item.fragment, c, automatic) || !item.canStart()) return@flatMap emptyList()
             allowedAny = true
-            batches(pending(item.fragment, c, automatic, allowMissing = true).second, automatic)
+            val fresh = pending(item.fragment, c, automatic, allowMissing = true).second
+                .filter { seen.add(item.fragment.key(it, c.model)) }
+            batches(fresh, automatic)
                 .map { AiVisibleCheck(item.fragment.copy(terms = it), item.canStart, item.stillValid) }
         }
         if (parts.isNotEmpty()) _message.value = null
@@ -282,20 +294,19 @@ class AiRepository(
             sent++
             if (send(ready, c) == null) return@withLock
         }
-        if (automatic) reviewProposals(items, c)
+        if (automatic || c.twoStage) reviewProposals(items, c, automatic)
     }
 
-    /** One extra packet for this viewport. A durable marker prevents retries on reopen or after a timeout. */
-    private suspend fun reviewProposals(items: List<AiVisibleCheck>, c: AiConfig) {
-        refreshUsage()
-        if (config() != c || _usage.value.requests >= c.limit) return
+    /** One extra packet for this viewport or manual action. Never retry the review itself. */
+    private suspend fun reviewProposals(items: List<AiVisibleCheck>, c: AiConfig, automatic: Boolean) {
+        if (config() != c) return
         val selected = ArrayList<AiVisibleCheck>()
         var remaining = AiContext.BATCH
         val seen = HashSet<String>()
         for (item in items) {
             if (remaining == 0) break
             val f = item.fragment
-            if (!item.canStart() || !item.stillValid() || !allowed(f, c, automatic = true)) continue
+            if (!item.canStart() || !item.stillValid() || !allowed(f, c, automatic)) continue
             val proposals = LinkedHashMap<String, AiCheck>()
             for (term in f.terms) {
                 if (remaining == 0) break
@@ -311,16 +322,40 @@ class AiRepository(
         }
         val ready = selected.filter { it.canStart() && it.stillValid() }
         if (ready.isEmpty() || config() != c) return
+        refreshUsage()
+        if (_usage.value.requests >= c.limit) {
+            if (!automatic) notice("Перепроверка отложена. $AI_LIMIT_MESSAGE")
+            return
+        }
+        val locations = ready.flatMap { it.fragment.wordLocations(c.model) }
+        _wordFeedback.update { it.copy(checking = locations) }
         try {
-            db.withTransaction {
-                dao.put(ready.flatMap { item -> item.fragment.terms.map { term ->
-                    item.fragment.review.getValue(term.id).copy(cacheKey = item.fragment.reviewKey(term, c.model),
-                        translation = null, explanation = null, pinyin = null, state = "checked")
-                } })
+            val result = round(ready, c, null) {
+                // Reserve only after consent, key and quota checks. A timeout may still be billed.
+                db.withTransaction {
+                    val markers = ready.flatMap { item ->
+                        check(item.canStart() && item.stillValid() && exists(item.fragment))
+                        item.fragment.terms.map { term ->
+                            val row = item.fragment.review.getValue(term.id)
+                            val key = item.fragment.reviewKey(term, c.model)
+                            check(dao.get(row.cacheKey) == row && dao.get(key) == null)
+                            row.copy(cacheKey = key, translation = null, explanation = null, pinyin = null, state = "checked")
+                        }
+                    }
+                    dao.put(markers)
+                }
             }
-            round(ready, c, null)
+            if (!automatic) notice(when {
+                result.out.size < locations.size -> "Перепроверка завершена. Не все предложения удалось подтвердить."
+                result.out.any { it.state == "accepted" } -> "Перепроверка завершена. Подтверждённые исправления сохранены."
+                else -> "После перепроверки оставлены исходные подсказки."
+            })
         } catch (e: CancellationException) { throw e }
-        catch (_: Exception) { /* Keep the original proposal after a failed review. */ }
+        catch (_: Exception) {
+            if (!automatic) notice("Перепроверка не удалась. Сохранены прежние результаты.")
+        } finally {
+            _wordFeedback.update { it.copy(checking = emptyList()) }
+        }
     }
 
     private fun batches(terms: List<AiTerm>, automatic: Boolean): List<List<AiTerm>> {
@@ -365,11 +400,12 @@ class AiRepository(
     private class Round(val out: List<AiCheck>, val problems: List<AiResponseProblem>, val again: List<AiVisibleCheck>)
 
     /** One paid request for [parts]; [reason] tells the model what was wrong with its previous answer. */
-    private suspend fun round(parts: List<AiVisibleCheck>, c: AiConfig, reason: AiResponseProblem?): Round {
+    private suspend fun round(parts: List<AiVisibleCheck>, c: AiConfig, reason: AiResponseProblem?,
+        beforeCharge: suspend () -> Unit = {}): Round {
         if (!c.shareBookInfo && parts.any { it.fragment.bookInfo != null }) throw AiFailure("Изменились настройки передачи данных книги.")
         val payload = (if (parts.size == 1) parts[0].fragment.json() else AiContext.groupJson(parts.map { it.fragment }))
             .apply { reason?.let { put("retry_reason", "Предыдущий ответ не принят: ${it.description}. Ответь строго по формату.") } }
-        val reply = request(payload, c)
+        val reply = request(payload, c, beforeCharge = beforeCharge)
         if (!reply.finished) throw AiFailure("Ответ DeepSeek обрезан. Переводы не сохранены.")
         val problems = ArrayList<AiResponseProblem>()
         val again = ArrayList<AiVisibleCheck>()
@@ -414,7 +450,7 @@ class AiRepository(
             var problems = first.problems
             var again = first.again
             if (again.isNotEmpty()) {
-                val ready = again.filter { exists(it.fragment) && it.stillValid() }
+                val ready = again.filter { exists(it.fragment) && it.canStart() && it.stillValid() }
                 if (ready.isNotEmpty() && config() == c) try {
                     val second = round(ready, c, problems.firstOrNull() ?: AiResponseProblem.TERMS)
                     out += second.out; problems = second.problems; again = second.again
@@ -475,11 +511,12 @@ class AiRepository(
                 }
                 if (fragment.review.isEmpty()) dao.put(kept)
                 else {
-                    kept = kept.filter { it.state == "accepted" }.mapNotNull { correction ->
+                    // A verified refusal clears the proposal without recording a user rejection.
+                    kept = kept.filter { it.state == "accepted" || it.state == "checked" }.mapNotNull { correction ->
                         val proposal = fragment.review.values.firstOrNull {
                             it.termStart == correction.termStart && it.termEnd == correction.termEnd
                         } ?: return@mapNotNull null
-                        val original = prior.firstOrNull { it.cacheKey == proposal.cacheKey && it.state == "proposed" }
+                        val original = prior.firstOrNull { it == proposal && it.state == "proposed" }
                         original?.let { correction.copy(cacheKey = it.cacheKey) }
                     }
                     kept.forEach { dao.putChosen(it) }
