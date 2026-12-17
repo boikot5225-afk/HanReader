@@ -146,14 +146,7 @@ internal data class HanziPartProgress(val progress: HanziSkillProgress = HanziSk
     val transferSites: List<String> = emptyList()) {
     // Only the first test after a successful recall is eligible. Repeated attempts cannot inflate it.
     fun record(passed: Boolean, sign: String?, now: Long, assisted: Boolean = false): HanziPartProgress {
-        val gap = now - lastIndependent
-        val day = when {
-            lastIndependent <= 0 -> null
-            gap in 20 * 3600000L..36 * 3600000L -> 1
-            gap in 6 * 86400000L..8 * 86400000L -> 7
-            gap in 27 * 86400000L..33 * 86400000L -> 30
-            else -> null
-        }
+        val day = writingCheckpoint(lastIndependent, now)
         val success = passed && !assisted
         val stats = if (day == null) delayed else delayed +
             (day to delayed.getOrDefault(day, RecallCount()).add(success))

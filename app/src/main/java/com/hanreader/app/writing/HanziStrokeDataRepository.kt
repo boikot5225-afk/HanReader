@@ -5,6 +5,7 @@ import android.graphics.Matrix
 import android.graphics.Path
 import androidx.core.graphics.PathParser
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
@@ -37,30 +38,32 @@ class HanziStrokeDataRepository private constructor(
         ): Boolean = size > CACHE_SIZE
     }
 
-    suspend fun load(character: String): HanziCharacterData? = withContext(Dispatchers.IO) {
-        val normalizedCharacter = character
-            .trim()
-            .codePoints()
-            .findFirst()
-            .orElse(-1)
-        if (normalizedCharacter < 0) return@withContext null
-        val key = normalizedCharacter.toString(16).uppercase()
+    suspend fun load(character: String): HanziCharacterData? = loadAll(listOf(character))[character]
 
-        synchronized(cache) {
-            cache[key]?.let { return@withContext it }
+    /** A sentence can need many related glyphs. Open the ZIP once and only on a cache miss. */
+    internal suspend fun loadAll(characters: Collection<String>): Map<String, HanziCharacterData> =
+        withContext(Dispatchers.IO) {
+            val models = mutableMapOf<String, HanziCharacterData>()
+            val missing = mutableMapOf<String, String>()
+            for (character in characters.distinct()) {
+                val code = character.trim().codePoints().findFirst().orElse(-1)
+                if (code < 0) continue
+                val key = code.toString(16).uppercase()
+                val cached = synchronized(cache) { cache[key] }
+                if (cached == null) missing[character] = key else models[character] = cached
+            }
+            if (missing.isNotEmpty()) openArchive().use { archive ->
+                for ((character, key) in missing) {
+                    ensureActive()
+                    val entry = archive.getEntry("characters/$key.json") ?: continue
+                    val raw = archive.getInputStream(entry).bufferedReader().use { it.readText() }
+                    val model = parse(JSONObject(raw))
+                    synchronized(cache) { cache[key] = model }
+                    models[character] = model
+                }
+            }
+            models
         }
-
-        val data = openArchive().use { archive ->
-            val entry = archive.getEntry("characters/$key.json") ?: return@use null
-            val json = archive.getInputStream(entry).bufferedReader().use { it.readText() }
-            parse(JSONObject(json))
-        }
-
-        if (data != null) {
-            synchronized(cache) { cache[key] = data }
-        }
-        data
-    }
 
     private fun openArchive(): ZipFile = synchronized(archiveLock) {
         if (localArchive.isFile) {

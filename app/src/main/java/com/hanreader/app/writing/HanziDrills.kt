@@ -61,6 +61,8 @@ internal data class HanziDrill(
     val parentSign: String? = null,
     val region: StrokeRegion? = null,
     val vocabulary: WordCard? = null,
+    // A repeated word may contain signs that were already correct on the first attempt.
+    val recoveryTargets: Set<String> = emptySet(),
 ) {
     val recheck: Boolean get() = retry != null
     val required: List<Int> get() = answer.indices.filterNot { it in given }
@@ -79,7 +81,8 @@ internal fun writingTargets(profiles: Map<String, HanziProfile>, cards: List<Wor
     val active = cards.asSequence().filter { it.writingIntervalDays < 30 }
         .flatMap { it.word.studySigns().asSequence() }.toSet()
     return profiles.filter { (sign, state) ->
-        state.goal == HanziGoal.Write || state.goal == null && sign in active && state.skill(HanziSkill.Memory).attempts > 0
+        state.goal == HanziGoal.Write || state.goal == null && sign in active &&
+            (state.skill(HanziSkill.Memory).attempts > 0 || state.practice.recallBeforeModel)
     }.keys
 }
 
@@ -164,6 +167,7 @@ internal class HanziDrills(
         val prerequisites = mutableSetOf<String>()
         for (sign in required) {
             val profile = profiles[sign] ?: HanziProfile()
+            if (profile.practice.recallBeforeModel) continue
             // Older versions could advance a whole word before sign history was available.
             if (profile.stage == LearningStage.New && card.writingSuccessfulReviews > 0) continue
             if (profile.stage > LearningStage.Learning) continue
@@ -417,6 +421,16 @@ internal class HanziDrills(
                 HanziContrast(pair, "Сравни середину. " + pair.joinToString(". ") { "$it — ${centers[it]}" },
                     pair.associateWith { data[it]?.strokesFor(1).orEmpty().toSet() })
             }
+            script == WritingScript.CHINESE && pair.all { it in setOf("天", "夫", "夭") } -> {
+                val difference = when {
+                    "夭" !in pair -> "У 夫 откидная выступает над верхней горизонталью. У 天 она начинается под ней."
+                    "天" !in pair -> "У 夭 сверху откидная. У 夫 откидная пересекает обе горизонтали."
+                    else -> "У 天 сверху горизонталь, у 夭 откидная."
+                }
+                HanziContrast(pair, difference, pair.associateWith {
+                    if ("夫" in pair && it != "夭") setOf(0, 2) else setOf(0)
+                })
+            }
             pair.containsAll(listOf("拆", "折")) -> HanziContrast(
                 pair, "Справа у 拆 есть точка в 斥. У 折 справа 斤 без точки.",
                 mapOf("拆" to setOf(7), "折" to (3..6).toSet()),
@@ -652,12 +666,15 @@ internal class HanziDrills(
         val writing = writingTargets(profiles, cards)
         val targets = profiles.filterKeys { it in writing && hasStrokes(it) }
         val priority = savedSignOrder(cards, profiles).withIndex().associate { it.value to it.index }
-        val byDue = targets.entries.sortedWith(compareBy<Map.Entry<String, HanziProfile>> { it.value.skill(HanziSkill.Memory).due }
+        // Keep a recovered sign out of drills that reveal its form before its next check.
+        val probes = targets.filterValues { it.practice.recallBeforeModel }
+        val regular = targets.filterNot { it.key in probes }
+        val byDue = regular.entries.sortedWith(compareBy<Map.Entry<String, HanziProfile>> { it.value.skill(HanziSkill.Memory).due }
             .thenBy { priority[it.key] })
         val overdue = byDue.filter { it.value.skill(HanziSkill.Memory).let { p -> p.attempts > 0 && p.due <= now } }
         val hard = overdue.filter { it.value.difficult }.take(focus)
         val fresh = if (hard.size >= focus) emptyList() else byDue.filter { it.value.skill(HanziSkill.Memory).attempts == 0 }.take(3)
-        val practiceTargets = if (hard.size >= focus) targets.filterValues { it.skill(HanziSkill.Memory).attempts > 0 } else targets
+        val practiceTargets = if (hard.size >= focus) regular.filterValues { it.skill(HanziSkill.Memory).attempts > 0 } else regular
         val hardSigns = hard.map { it.key }.toSet()
         val totals = profiles.values.methodTotals()
         val result = (hard + overdue.filter { it.key !in hardSigns }.take(10))
@@ -699,7 +716,13 @@ internal class HanziDrills(
             written.all { it in practiceTargets && practiceTargets.getValue(it).stage >= LearningStage.Consolidating } && written.any { practiceTargets.getValue(it).skill(HanziSkill.Dictation).due <= now }
         }.sortedByDescending { task -> task.answer.any { targets[it]?.correction?.skill == HanziSkill.Dictation } }
             .groupBy { it.type }.values.flatMap { it.take(2) }.take(5)
-        return spaceTransfer(result.distinct(), shared).take(24)
+        val recall = probes.entries.filter { it.value.skill(HanziSkill.Memory).due <= now }
+            .sortedBy { it.value.skill(HanziSkill.Memory).due }.take(3)
+            .map { HanziDrill(HanziDrillType.Memory, it.key) }
+        val remaining = spaceTransfer(result.distinct(), shared).filterNot { drill ->
+            drill.subject in probes || drill.parentSign in probes || drill.answer.any { it in probes }
+        }
+        return (recall + remaining).take(24)
     }
 
     private companion object { const val MAX_EXTRAS = 12 }

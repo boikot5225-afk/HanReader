@@ -276,6 +276,8 @@ class WritingPadUiTest {
             }
             compose.onNodeWithText("Подсказка").performClick()
             compose.waitUntil(15_000) { compose.onAllNodesWithText("Следующая подсказка").fetchSemanticsNodes().isNotEmpty() }
+            // Hint calculation runs off the UI thread. Wait for the ink to be ready for grading.
+            compose.waitUntil(15_000) { compose.onAllNodesWithText("Проверить").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("Проверить").performClick()
             compose.waitUntil(15_000) { compose.onAllNodesWithText("Написано с подсказкой").fetchSemanticsNodes().isNotEmpty() }
             compose.runOnIdle {

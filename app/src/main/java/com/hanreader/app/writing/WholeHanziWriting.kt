@@ -66,6 +66,7 @@ internal object WholeHanziMatcher {
     private const val LAYOUT_FAIL = 0.32f
     private const val LAYOUT_REMARK = 0.26f
     private const val ANCHORED_SHIFT = 0.13f
+    private const val COMPONENT_SHIFT = 0.16f
     private const val TINY = 0.012f
     private const val TRACED = 0.1f
     private const val PARTIAL_COST_LIMIT = 0.28f
@@ -83,6 +84,20 @@ internal object WholeHanziMatcher {
             StrokePoint(.42f, 1f))))
     }
 
+    // A few dense characters (瀝, 黧) have a real median shorter than the tap filter.
+    // Keep a short movement only near such a stroke, never a tap or stationary input.
+    private fun usableStrokes(drawing: List<List<StrokePoint>>, model: List<List<StrokePoint>>) =
+        drawing.filter { stroke ->
+            if (stroke.size < 2) return@filter false
+            if (StrokeGeometry.length(stroke) >= TINY) return@filter true
+            val span = size(stroke)
+            span > 0f && model.any { target ->
+                val length = StrokeGeometry.length(target)
+                length > 0f && length < TINY && span >= length * .5f &&
+                    distance(center(stroke), center(target)) <= .04f
+            }
+        }
+
     fun check(
         drawing: List<List<StrokePoint>>,
         model: List<List<StrokePoint>>,
@@ -90,9 +105,9 @@ internal object WholeHanziMatcher {
         components: List<Int?> = emptyList(),
         walkBendIndex: Int? = null,
     ): HandwritingCheck {
-        val strokes = drawing.filter { it.size > 1 && StrokeGeometry.length(it) >= TINY }.ifEmpty { drawing.filter { it.isNotEmpty() } }
+        val strokes = usableStrokes(drawing, model)
         if (strokes.isEmpty() || model.isEmpty()) return HandwritingCheck(HandwritingIssue.Recall)
-        if (strokes.size < model.size) return incomplete(strokes, model, anchored, components)
+        if (strokes.size < model.size) return incomplete(strokes, model, anchored, components, walkBendIndex)
         if (strokes.size > model.size) return HandwritingCheck(HandwritingIssue.Extra)
         val actual = (if (anchored) strokes else normalize(strokes)).map(::samples)
         val expected = (if (anchored) model else normalize(model)).map(::samples)
@@ -113,14 +128,23 @@ internal object WholeHanziMatcher {
                 val weight = min(1f, max(size(user), size(template)) / 0.18f)
                 val forward = mean(shape(user), shape(template)) * weight
                 val backward = mean(shape(user), shape(template).asReversed()) * weight
-                if (backward + 0.05f < forward && size(template) > 0.12f) reversed += j
+                // The rounded handwritten variant may have quite different endpoints from print.
+                // Its descent fixes direction even when both distances to the print shape are high.
+                val backwards = if (j == walkBendIndex && hasBend(template))
+                    user.last().y < user.first().y else backward + 0.05f < forward
+                if (backwards && size(template) > 0.12f) reversed += j
                 val place = min(distance(center(user), center(template)), distance(center(local[k]), center(localModel[k])))
                 if (fits(user, template, j == walkBendIndex) && place <= PLACE_LIMIT) matching += j
             }
         }
         if (matching.size < n) return HandwritingCheck(HandwritingIssue.Shape, matching, mean)
         val drift = if (anchored) anchoredDrift(actual, expected) else drift(actual, expected, drawnFor, components)
-        val layoutLimit = if (anchored) ANCHORED_SHIFT else LAYOUT_FAIL
+        // Give a recognisable component a little room, but keep isolated strokes in their slot.
+        val layoutLimit = when {
+            !anchored -> LAYOUT_FAIL
+            n > 1 -> COMPONENT_SHIFT
+            else -> ANCHORED_SHIFT
+        }
         if (drift != null && hypot(drift.dx, drift.dy) > layoutLimit) return HandwritingCheck(HandwritingIssue.Layout, matching, mean, drift = drift)
         if (anchored && drift != null && (drift.scale < 0.6f || drift.scale > 1.65f))
             return HandwritingCheck(HandwritingIssue.Layout, matching, mean, drift = drift)
@@ -128,7 +152,8 @@ internal object WholeHanziMatcher {
             drawnFor[j - 1] > drawnFor[j] && j !in StrokeMatcher.possibleNextStrokeIndices(listOf(j - 1, j), model)
         }
         val remarks = buildList {
-            val shown = drift?.takeIf { hypot(it.dx, it.dy) > LAYOUT_REMARK || it.scale < 0.7f || it.scale > 1.45f }
+            val adviceLimit = if (anchored) ANCHORED_SHIFT else LAYOUT_REMARK
+            val shown = drift?.takeIf { hypot(it.dx, it.dy) > adviceLimit || it.scale < 0.7f || it.scale > 1.45f }
             if (shown != null) add(HandwritingIssue.Layout)
             if (reversed.isNotEmpty() || outOfOrder) add(HandwritingIssue.Order)
         }
@@ -136,10 +161,11 @@ internal object WholeHanziMatcher {
     }
 
     private fun incomplete(strokes: List<List<StrokePoint>>, model: List<List<StrokePoint>>,
-        anchored: Boolean, components: List<Int?>): HandwritingCheck {
+        anchored: Boolean, components: List<Int?>, walkBendIndex: Int?): HandwritingCheck {
         // A partial drawing can have a smaller bounding box simply because an outer stroke is missing.
-        val onPad = partialMatches(strokes.map(::samples), model.map(::samples))
-        val scaled = if (anchored) null else partialMatches(normalize(strokes).map(::samples), normalize(model).map(::samples))
+        val onPad = partialMatches(strokes.map(::samples), model.map(::samples), walkBendIndex)
+        val scaled = if (anchored) null else partialMatches(normalize(strokes).map(::samples),
+            normalize(model).map(::samples), walkBendIndex)
         val matching = when {
             onPad == null -> scaled.orEmpty()
             scaled == null || onPad == scaled -> onPad
@@ -150,7 +176,8 @@ internal object WholeHanziMatcher {
         return HandwritingCheck(HandwritingIssue.Missing, matching, missingComponent = missingComponent)
     }
 
-    private fun partialMatches(actual: List<List<StrokePoint>>, expected: List<List<StrokePoint>>): Set<Int>? {
+    private fun partialMatches(actual: List<List<StrokePoint>>, expected: List<List<StrokePoint>>,
+        walkBendIndex: Int?): Set<Int>? {
         // Unused model strokes are matched to dummy rows. They add no cost.
         val costs = Array(expected.size) { i ->
             FloatArray(expected.size) { j -> if (i in actual.indices) cost(actual[i], expected[j]) else 0f }
@@ -158,7 +185,12 @@ internal object WholeHanziMatcher {
         val pairing = assign(costs)
         if (actual.indices.any { i ->
                 val j = pairing[i]
-                costs[i][j] > PARTIAL_COST_LIMIT || !fits(actual[i], expected[j])
+                // The ordinary pairing cost compares only with print. A short, correctly placed
+                // handwritten bend can still identify the missing sweep in a partial answer.
+                val bend = j == walkBendIndex
+                val nearHandwrittenBend = bend && distance(center(actual[i]), center(expected[j])) <= ANCHORED_SHIFT &&
+                    matchesHandwrittenWalk(actual[i], expected[j])
+                (costs[i][j] > PARTIAL_COST_LIMIT && !nearHandwrittenBend) || !fits(actual[i], expected[j], bend)
             }) return null
 
         val matched = pairing.take(actual.size).toSet()
@@ -216,19 +248,21 @@ internal object WholeHanziMatcher {
         components: List<Int?> = emptyList(), walkBendIndex: Int? = null): HandwritingCheck {
         if (part.isEmpty() || part.any { it !in whole.indices }) return HandwritingCheck(HandwritingIssue.Missing)
         val model = part.map { whole[it] }
-        val strokes = drawing.filter { it.size > 1 && StrokeGeometry.length(it) >= TINY }
-        val shown = whole.indices.filterNot { it in part }.map { samples(whole[it]) }
-        val targets = model.map(::samples)
+        val strokes = usableStrokes(drawing, whole)
+        val shown = whole.indices.filterNot { it in part }
+        val templates = whole.map(::samples)
         // Filter even when a traced stroke exactly compensates for an omitted one. In close
         // parallel groups favour a plausible target, and allow repeated tracing of the same ink.
         val own = strokes.filterNot { stroke ->
             val drawn = samples(stroke)
-            fun nearest(options: List<List<StrokePoint>>) = options.minOfOrNull { template ->
+            fun nearest(indices: List<Int>) = indices.minOfOrNull { index ->
+                val template = templates[index]
                 val delta = distance(center(drawn), center(template))
                 val ratio = size(drawn) / max(size(template), TINY)
-                if (delta <= TRACED && ratio in .55f..1.6f && fits(drawn, template)) delta else Float.POSITIVE_INFINITY
+                if (delta <= TRACED && ratio in .55f..1.6f && fits(drawn, template, index == walkBendIndex))
+                    delta else Float.POSITIVE_INFINITY
             } ?: Float.POSITIVE_INFINITY
-            nearest(shown) + .012f < nearest(targets)
+            nearest(shown) + .012f < nearest(part)
         }
         if (own.isEmpty() && strokes.isNotEmpty()) return HandwritingCheck(HandwritingIssue.Missing, guideOnly = true)
         val localBend = walkBendIndex?.let { part.indexOf(it) }
@@ -264,6 +298,9 @@ internal object WholeHanziMatcher {
 
     /** Same stroke by form. Compound strokes are also compared by their turns rather than proportions, see [stretchedForm]. */
     private fun fits(user: List<StrokePoint>, template: List<StrokePoint>, walkBend: Boolean = false): Boolean {
+        // Axis stretching can make a straight shortcut cheap enough to pass. Test the
+        // actual turn first, including a smooth one, for models with a bent second stroke.
+        if (walkBend && hasBend(template) && !hasBend(user)) return false
         val weight = min(1f, max(size(user), size(template)) / 0.18f)
         val form = min(mean(shape(user), shape(template)), mean(shape(user), shape(template).asReversed())) * weight
         // A handwritten 辶 can start short and curve smoothly into the bottom stroke.
@@ -274,10 +311,19 @@ internal object WholeHanziMatcher {
         return hasCorner(template) && stretchedForm(user, template) * weight <= limit
     }
 
+    /** Perpendicular deviation from the chord, relative to its length and independent of direction. */
+    private fun hasBend(stroke: List<StrokePoint>): Boolean {
+        val start = stroke.first()
+        val dx = stroke.last().x - start.x
+        val dy = stroke.last().y - start.y
+        val threshold = .10f * (dx * dx + dy * dy)
+        return stroke.any { abs(dx * (it.y - start.y) - dy * (it.x - start.x)) > threshold }
+    }
+
     private fun matchesHandwrittenWalk(user: List<StrokePoint>, template: List<StrokePoint>): Boolean {
         val height = user.last().y - user.first().y
-        if (height !in (size(template) * .4f)..(size(template) * 1.8f)) return false
-        val path = shape(user)
+        if (abs(height) !in (size(template) * .4f)..(size(template) * 1.8f)) return false
+        val path = shape(if (height < 0f) user.asReversed() else user)
         val top = path.take(7).maxOf { it.x }
         val bend = path.subList(7, 14).minOf { it.x }
         return top - path.first().x >= .07f && top - bend >= .07f &&
