@@ -61,16 +61,31 @@ class EnEngine(val dictionary: EnDictionary, override val loadMs: Long = 0, priv
         return (index + 2 * direction).takeIf { tokens.getOrNull(it)?.kind == TokenKind.HAN }
     }
 
-    private fun contraction(word: String, next: String?, lookup: EnLookup): LexAnalysis? {
+    private fun baseVerb(word: String) = dictionary.analyses(word).any {
+        it.entry.pos == "verb" && EnForms.key(it.entry.word) == EnForms.key(word)
+    }
+
+    private fun contraction(word: String, next: String?, afterNext: String?, lookup: EnLookup): LexAnalysis? {
         var expansions = lookup.form.expansions
         if (expansions.isEmpty()) return null
         val nextAnalyses = next?.let { dictionary.analyses(it) }.orEmpty()
-        if (EnForms.key(word).endsWith("'d") && next != null) {
-            val participle = EnForms.key(next) in UNCHANGED_PARTICIPLES ||
-                nextAnalyses.any { it.entry.pos == "verb" && "participle" in it.tags && "past" in it.tags }
-            val baseVerb = nextAnalyses.any { it.entry.pos == "verb" && EnForms.key(it.entry.word) == EnForms.key(next) }
-            if (participle && !baseVerb) expansions = expansions.filter { "had" in it.words }
-            else if (baseVerb && !participle) expansions = expansions.filter { "would" in it.words }
+        val key = EnForms.key(word)
+        val question = key in QUESTION_D
+        val advice = key.endsWith("'d") && next.equals("better", true) && afterNext != null &&
+            (afterNext.equals("not", true) || baseVerb(afterNext))
+        if (question) {
+            // The next word may be a subject, even when the dictionary also lists it as a verb.
+            expansions = listOf(EnExpansion(listOf(key.dropLast(2), "did"))) + expansions
+        } else if (key.endsWith("'d") && next != null) {
+            val form = if (EnForms.key(next) in AUX_ADVERBS) afterNext else next
+            if (form != null) {
+                val participle = EnForms.key(form) in PARTICIPLE_ONLY || EnForms.key(form) in UNCHANGED_PARTICIPLES ||
+                    dictionary.analyses(form).any { it.entry.pos == "verb" && "participle" in it.tags && "past" in it.tags }
+                // Rare dictionary headwords such as "been" are not ordinary infinitives.
+                val base = EnForms.key(form) !in PARTICIPLE_ONLY && baseVerb(form)
+                if (advice || participle && !base) expansions = expansions.filter { "had" in it.words }
+                else if (base && !participle && !form.equals("better", true)) expansions = expansions.filter { "would" in it.words }
+            }
         }
         if (EnForms.key(word).endsWith("'s") && next != null) {
             if (EnForms.key(next) == "been") expansions = expansions.filter { "has" in it.words }
@@ -81,7 +96,8 @@ class EnEngine(val dictionary: EnDictionary, override val loadMs: Long = 0, priv
         val own = lexical(word).firstOrNull { it.entry.ru.isNotEmpty() }
         val shown = EnForms.key(word).let { if (it.startsWith("i'")) "I" + it.drop(1) else it }
         val ownRussian = own?.entry?.ru.orEmpty().takeIf { expansions==lookup.form.expansions }.orEmpty()
-        val explained = expansions.mapNotNull { explain(it) }
+        val explained = if (advice && !question) listOf("лучше бы (had better)")
+            else expansions.mapNotNull { explain(it) }
         val entry = LexEntry(shown, "сокр.", ownRussian.ifEmpty { explained.ifEmpty { expansions.map { "Сокращение: ${it.text}" } } },
             expansions.map { it.text }, key = shown + "/contraction", pronunciation = own?.entry?.pronunciation.orEmpty(),
             source = own?.entry?.source ?: "грамматический разбор")
@@ -106,6 +122,7 @@ class EnEngine(val dictionary: EnDictionary, override val loadMs: Long = 0, priv
         return when(keys.getOrNull(1)) {
             "am","is","are" -> "$subject (${expansion.text}; форма глагола «быть»)"
             "have","has","had" -> "$subject (${expansion.text}; вспомогательный глагол перфекта)"
+            "did" -> "$subject (${expansion.text}; вопрос в прошедшем времени)"
             "would" -> "$subject бы (${expansion.text}; также будущее в прошедшем)"
             "will" -> "$subject (${expansion.text}; будущее время)"
             else -> null
@@ -116,7 +133,7 @@ class EnEngine(val dictionary: EnDictionary, override val loadMs: Long = 0, priv
         val ordinary = lexical(word)
         val lookup = if (word.any { it in "'’‘" }) dictionary.lookup(word) else null
         val possessive = lookup?.possessiveAnalyses.orEmpty().map { convert(it, true) }
-        val contracted = lookup?.let { contraction(word, after, it) }
+        val contracted = lookup?.let { contraction(word, after, after2, it) }
         if (lookup == null && ordinary.size <= 1) return ordinary
         val next = after?.let { lexical(it) }.orEmpty()
         if (lookup?.form?.possessive == null && contracted != null) return listOf(contracted) + ordinary
@@ -149,6 +166,8 @@ class EnEngine(val dictionary: EnDictionary, override val loadMs: Long = 0, priv
         // conjunctions. Prefer the attested grammatical reading in these frames,
         // retaining all alternatives for the dictionary panel.
         val preferredKey = when (key) {
+            "a", "an" -> if (after != null && (word.first().isLowerCase() || before == null))
+                "$key/article" else null
             "at" -> "at/prep"
             "of" -> "of/prep"
             "on" -> if (following == null && previous !in BE_FORMS) "on/adv" else "on/prep"
@@ -258,7 +277,10 @@ class EnEngine(val dictionary: EnDictionary, override val loadMs: Long = 0, priv
                     nextWord(tokens, i, 1)?.let { tokens[it].text },
                     nextWord(tokens,i,-1)?.let { nextWord(tokens,it,-1) }?.let { tokens[it].text },
                     nextWord(tokens,i,1)?.let { nextWord(tokens,it,1) }?.let { tokens[it].text }).firstOrNull()
-                token.copy(pinyin = chosen?.entry?.key.orEmpty(), defined = chosen != null)
+                // A later lookup by key alone loses the following verb that distinguished had from would.
+                val resolved = chosen?.entry?.takeIf { it.key.endsWith("'d/contraction") && it.en.size == 1 }
+                token.copy(pinyin = chosen?.entry?.key.orEmpty(), defined = chosen != null,
+                    contextMeaning = resolved?.let(::short))
             }
         }.toMutableList()
         // One hint per adjacent expression; never join across punctuation or a paragraph break.
@@ -269,7 +291,8 @@ class EnEngine(val dictionary: EnDictionary, override val loadMs: Long = 0, priv
             if (range != null) {
                 val key = separated?.second ?: phraseKey(out, text, range.first, range.last)!!
                 val lemma = choices(key).firstOrNull()?.entry?.lemma ?: key
-                out[i] = out[i].copy(pinyin = key, contextMeaning = null, defined = true, phraseLemma = lemma)
+                val meaning = if (separated?.second == "spread out") SPREAD_VERB.ru.first() else null
+                out[i] = out[i].copy(pinyin = key, contextMeaning = meaning, defined = true, phraseLemma = lemma)
                 // The object remains an ordinary, independently tappable word.
                 for (j in i + 1..range.last) if (out[j].kind == TokenKind.HAN && (separated == null || j == range.last))
                     out[j] = out[j].copy(pinyin = IN_PHRASE, contextMeaning = null, phraseLemma = lemma)
@@ -280,6 +303,19 @@ class EnEngine(val dictionary: EnDictionary, override val loadMs: Long = 0, priv
         for ((index, token) in out.withIndex()) {
             if (token.contextMeaning != null || token.phraseLemma != null) continue
             val meaning = when (token.pinyin) {
+                "I've/contraction", "you've/contraction", "we've/contraction", "they've/contraction" -> {
+                    val next = nextWord(out, index, 1)
+                    val verb = if (next != null && EnForms.key(out[next].text) in setOf("already", "just", "never", "not"))
+                        nextWord(out, next, 1) else next
+                    if (verb != null && out[verb].text.equals("got", true)) {
+                        val to = nextWord(out, verb, 1)
+                        val action = to?.let { nextWord(out, it, 1) }
+                        if (to != null && out[to].text.equals("to", true) && action != null && baseVerb(out[action].text))
+                            "нужно (have got to)" else null
+                    } else if (verb != null && dictionary.analyses(out[verb].text).any {
+                        it.entry.pos == "verb" && "participle" in it.tags && "past" in it.tags
+                    }) "вспомогательный глагол перфекта" else null
+                }
                 "minute/noun" -> if (token.text.equals("minutes", ignoreCase = true)) {
                     val previous = nextWord(out, index, -1)?.let { EnForms.key(out[it].text) }
                     val following = nextWord(out, index, 1)?.let { EnForms.key(out[it].text) }
@@ -318,6 +354,9 @@ class EnEngine(val dictionary: EnDictionary, override val loadMs: Long = 0, priv
             else choices(word, nextWord(tokens,a,-1)?.let { tokens[it].text },nextWord(tokens,a,1)?.let { tokens[it].text },
                 nextWord(tokens,a,-1)?.let { nextWord(tokens,it,-1) }?.let { tokens[it].text },
                 nextWord(tokens,a,1)?.let { nextWord(tokens,it,1) }?.let { tokens[it].text }).sortedBy { if(it.entry.key==reading) 0 else 1 }
+        // The dictionary only supplies an adjective for contiguous "spread out".
+        if (separated?.second == "spread out" || phrase == "spread out" && separatedStarting(tokens, a)?.first == a..b)
+            return listOf(LexAnalysis(word, SPREAD_VERB, "")) + all
         val annotated = contextualRange(tokens, a)
         if (annotated != null && annotated.first == a && (b == a || b == annotated.last)) {
             val lemma = tokens[a].phraseLemma!!
@@ -489,6 +528,11 @@ class EnEngine(val dictionary: EnDictionary, override val loadMs: Long = 0, priv
         val verb = choices(head.text, nextWord(tokens,start,-1)?.let { tokens[it].text },tokens[objectIndex].text).firstOrNull()?.entry
             ?.takeIf { it.isVerb } ?: return null
         val key = EnForms.key(verb.lemma) + " " + particle
+        if (key == "spread out" && EnForms.key(tokens[objectIndex].text) == "it" &&
+            (following == null || following in setOf("right", "flat", "carefully", "and", "in")) &&
+            generateSequence(start) { nextWord(tokens, it, -1) }.drop(1).take(14)
+                .any { EnForms.key(tokens[it].text) in PAPER_CUES })
+            return (start..end) to key
         if (key !in SEPARABLE_FRAMES || !dictionary.contains(key) || lexical(key).isEmpty()) return null
         return (start..end) to key
     }
@@ -516,16 +560,24 @@ class EnEngine(val dictionary: EnDictionary, override val loadMs: Long = 0, priv
         "me/pron" -> "меня, мне"
         "of/prep" -> "кого, чего"
         "to/particle" -> "показатель инфинитива"
+        "a/article", "an/article" -> "неопределённый артикль"
         "the/article" -> "определённый артикль"
         "the/adv" -> "чем … тем"
         "can/noun" -> "банка"
+        "won't/contraction" -> "не (will not)"
+        "wouldn't/contraction" -> "не (would not)"
+        "don't/contraction" -> "не (do not)"
         else -> entry.ru.firstOrNull()?.let {
-            it.substringBefore(';').substringBefore(',').take(48)
+            val compact = it.substringBefore(';').substringBefore(',').take(48)
+            if (entry.key.endsWith("/contraction") && entry.en.isNotEmpty() && '(' in compact && ')' !in compact)
+                compact.substringBefore('(').trimEnd() + " (" + entry.en.joinToString(" / ") + ")"
+            else compact
         } ?: entry.en.firstOrNull()?.take(48)
     }
 
     private fun pick(word: String, reading: String?): LexEntry? {
         if (reading == IN_PHRASE) return null
+        if (reading == SPREAD_VERB.key) return SPREAD_VERB
         if (reading != null && ' ' in reading) {
             val key = ContextRules.key(reading)
             val entries = choices(key.substringBeforeLast('/', key))
@@ -663,6 +715,9 @@ class EnEngine(val dictionary: EnDictionary, override val loadMs: Long = 0, priv
         private val INVESTIGATION_OBJECTS = setOf("it", "this", "that", "matter", "case", "problem",
             "issue", "complaint", "claims", "claim", "possibility", "murder", "death", "disappearance",
             "incident", "reports", "allegations", "options", "cause", "situation", "what", "why", "how")
+        private val PAPER_CUES = setOf("paper", "newspaper", "map", "sheet", "bill", "banknote", "wallet")
+        private val SPREAD_VERB = LexEntry("spread out", "гл.", listOf("разложить, расправить"), emptyList(),
+            key = "spread out/verb", source = "Локальный выбор по контексту")
         private val SEPARABLE_FRAMES = setOf("turn on","turn off","turn up","turn down","pick up","look up",
             "take off","take away","take out","put on","put off","put away","put down","put back",
             "bring up","bring back","call off","give up","set up","let in","let out","throw out","chew up")
@@ -675,6 +730,9 @@ class EnEngine(val dictionary: EnDictionary, override val loadMs: Long = 0, priv
         private val BE_FORMS = setOf("am","is","are","was","were","be","been")
         private val OBJECTS = setOf("me","you","him","her","us","them","it")
         private val SUBJECTS = setOf("i", "you", "he", "she", "it", "we", "they", "who")
+        private val PARTICIPLE_ONLY = setOf("been", "got", "had", "forgotten", "written", "gone", "seen", "done")
+        private val QUESTION_D = setOf("how'd", "who'd", "why'd", "what'd", "where'd", "when'd")
+        private val AUX_ADVERBS = setOf("already", "just", "never", "not", "practically", "certainly")
         private val UNCHANGED_PARTICIPLES = setOf("read", "cut", "put", "set", "hit", "hurt", "let", "shut", "split",
             "spread", "cost", "cast", "burst", "fit", "bet", "quit", "come", "become", "run")
         private val NOUN_MARKERS = setOf("a", "an", "the", "my", "your", "his", "her", "its", "our", "their", "this", "that", "these", "those")

@@ -1,5 +1,6 @@
 package com.hanreader.app.reader
 
+import com.hanreader.app.lang.ContextRules
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -313,7 +314,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     val bookInfo = com.hanreader.app.ai.bookContext(book.entity, aiConfig)
     val aiResource = book.epub.chapters.getOrNull(chapter?.index ?: -1)?.path.orEmpty()
     // Do not retain a previous strategy’s overlays while the new rows are being validated.
-    val aiGlossScope = remember(glossScope, aiConfig.enabled, aiConfig.model, independent, aiConfig.useIndependentPro) { Any() }
+    val aiGlossScope = remember(glossScope, aiConfig.enabled, aiConfig.model, independent, aiConfig.useIndependentPro, aiConfig.useSelectivePro) { Any() }
     val (validAiRows, adaptiveCorrections) = key(aiGlossScope, book.entity.id, chapter, engine, userMeanings, appearance.esVariant, aiResource, bookInfo) {
         val empty = emptyList<AiCheck>() to emptyMap<String, String>()
         produceState(empty, aiRows) {
@@ -322,7 +323,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
                 val corrections = mutableMapOf<String, String>()
                 val valid = aiRows.filter { it.chapter == chapter.index }.groupBy { it.block }.flatMap { (bi, rows) ->
                     val fragment = AiContext.build(book.entity.id, chapter, bi, aiResource, aiEngine, userMeanings,
-                        appearance.esVariant.name, includeMissing = true, bookInfo = bookInfo)
+                        appearance.esVariant.name, includeMissing = true, bookInfo = bookInfo, includeNested = true)
                         ?.withStrategy(aiConfig)
                     if (fragment == null) return@flatMap emptyList()
                     val matches = AiContext.applicable(fragment, rows, aiConfig.model)
@@ -424,17 +425,18 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
                 // Spanish phrases (trajeron cola): the meaning of the phrase over its first word when any of
                 // its words is to be hinted; the other words of the phrase get no hint of their own.
                 if (zhless) for ((i, t) in tokens.withIndex()) {
-                    if (t.kind != TokenKind.HAN || ' ' !in t.pinyin) continue
-                    var j = i
-                    var hinted = false
-                    while (j < tokens.size && (j == i || tokens[j].kind != TokenKind.HAN || tokens[j].pinyin == com.hanreader.app.lang.IN_PHRASE)) {
-                        if (tokens[j].kind == TokenKind.HAN && tokens[j].text in words) hinted = true
-                        j++
+                    if (t.kind != TokenKind.HAN || ' ' !in ContextRules.key(t.pinyin)) continue
+                    val last = phraseLastIndex(tokens, i)
+                    val hinted = (i..last).any { k ->
+                        val part = tokens[k]
+                        part.kind == TokenKind.HAN && (k == i || part.pinyin == com.hanreader.app.lang.IN_PHRASE) &&
+                            part.text in words
                     }
                     // A phrase the reader marked «Знаю» (in the chapter review) gets no hint.
                     if (!hinted || matcher.isDirectlyKnown(t)) continue
                     eng.glossShort(t)?.let { put(t.glossKey, it) }
-                    for (k in i + 1 until j) if (tokens[k].kind == TokenKind.HAN) put(tokens[k].text + "|" + tokens[k].pinyin, "")
+                    for (k in i + 1..last) if (tokens[k].pinyin == com.hanreader.app.lang.IN_PHRASE)
+                        put(tokens[k].text + "|" + tokens[k].pinyin, "")
                 }
                 tokens.forEach { t ->
                     // Spanish: a word read in context (se alza: alzar, not alza) carries that reading too.
@@ -557,7 +559,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     val aiObscured = sheetOpen || chrome || bookNote != null || noteText != null
     val currentAiObscured by androidx.compose.runtime.rememberUpdatedState(aiObscured)
     DisposableEffect(book.entity.id, chapter, aiConfig.enabled, aiConfig.automatic, aiConfig.hasKey,
-        aiConfig.consent, aiConfig.model, independent, aiConfig.useIndependentPro, appearance.esVariant, aiLifecycle) {
+        aiConfig.consent, aiConfig.model, independent, aiConfig.useIndependentPro, aiConfig.useSelectivePro, appearance.esVariant, aiLifecycle) {
         onDispose { automaticAiJob?.cancel(); automaticAiJob = null }
     }
     LaunchedEffect(book.entity.id, chapter, aiSpans, mediaAiSpans.firstOrNull(), matcher, saved, names, aiConfig, automaticAi,
@@ -633,7 +635,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
                 }
                 if (fragment != null) vm.checkAi(fragment, automatic = false)
                 else ai.repository.noticeWord(
-                    AiWordLocation.book(book.entity.id, chapter.index, target.block, start, end, aiConfig.model), when {
+                    AiWordLocation.book(book.entity.id, chapter.index, target.block, start, end, aiConfig.model, aiConfig.translationStrategy(aiLanguage)), when {
                     paragraph.text.length > AiContext.MAX_PARAGRAPH -> "Абзац слишком длинный для контекстной проверки (более ${AiContext.MAX_PARAGRAPH} символов)."
                     paragraph.heading -> "Проверка доступна для слов в тексте главы, кроме заголовков."
                     else -> "Не удалось подготовить выделение для проверки. Выбери слово или выражение без своего перевода."
@@ -1139,7 +1141,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
             entityPanel = entityControls,
             aiExplain = if (supportedAi) { {
                 if (eng != null && !block.heading && aiRefinable(text)) {
-                    val location = AiWordLocation.book(book.entity.id, chapter.index, sel.block, start, end, aiConfig.model)
+                    val location = AiWordLocation.book(book.entity.id, chapter.index, sel.block, start, end, aiConfig.model, aiConfig.translationStrategy(aiLanguage))
                     val feedback by ai.repository.wordFeedback.collectAsState()
                     val usage by ai.repository.usage.collectAsState()
                     val row = validAiRows.firstOrNull {
@@ -1157,11 +1159,12 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
                     }
                     AiWordControls(row, enabled, aiBusy || checking || !aiReady || manualAiJob != null, limited, manual,
                         onCheck = { checkManualAi(sel) },
-                        onState = { check, state -> scope.launch { ai.repository.setState(check.cacheKey, state) } },
+                        onState = { check, state -> scope.launch { ai.repository.setState(check.cacheKey, state, independent) } },
                         status = aiWordStatus(row, enabled, checking, feedback.error(location), automaticAi, limited, manual))
                 }
                 com.hanreader.app.ai.AiExplainPanel(com.hanreader.app.lang.Languages.current.tag, appearance.esVariant.name,
-                    text, block.shown, contextAi = ai, bookInfo = bookInfo, chapter = chapter, blockIndex = sel.block)
+                    text, block.shown, focus = text, focusRange = start until end, contextAi = ai,
+                    bookInfo = bookInfo, chapter = chapter, blockIndex = sel.block)
             } } else null
         )
     }
@@ -1223,7 +1226,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     if (sel != null && block != null && eng != null && chapter != null && (!sel.phrase || asWord)) {
         val start = block.tokens[sel.first].start
         val end = block.tokens[sel.last].end
-        val wordLocation = AiWordLocation.book(book.entity.id, chapter.index, sel.block, start, end, aiConfig.model)
+        val wordLocation = AiWordLocation.book(book.entity.id, chapter.index, sel.block, start, end, aiConfig.model, aiConfig.translationStrategy(aiLanguage))
         val feedback by ai.repository.wordFeedback.collectAsState()
         val usage by ai.repository.usage.collectAsState()
         RecordWordLookup(encounterSource, chapter, eng,
@@ -1275,7 +1278,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
             aiAutomatic = automaticAi,
             aiLimitReached = usage.requests >= aiConfig.limit,
             onAiCheck = { checkManualAi(sel) },
-            onAiState = { row, state -> scope.launch { ai.repository.setState(row.cacheKey, state) } },
+            onAiState = { row, state -> scope.launch { ai.repository.setState(row.cacheKey, state, independent) } },
             aiExplain = {
                 com.hanreader.app.ai.AiExplainPanel(com.hanreader.app.lang.Languages.current.tag, appearance.esVariant.name,
                     ChapterBuilder.sentence(block.shown, start, end), block.shown, focus = block.shown.substring(start, end),

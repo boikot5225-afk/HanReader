@@ -19,7 +19,8 @@ object AiExplain {
     private const val MAX_PARTS = 16
 
     fun payload(language: String, variant: String, text: String, paragraph: String, focus: String? = null,
-                chapter: com.hanreader.app.reader.ChapterContent? = null, blockIndex: Int = -1): JSONObject? {
+                chapter: com.hanreader.app.reader.ChapterContent? = null, blockIndex: Int = -1,
+                focusRange: IntRange? = null): JSONObject? {
         val t = text.trim()
         if (t.isEmpty() || t.length > MAX_TEXT) return null
         return JSONObject().put("task", "explain").put("language", language).put("target_language", "ru")
@@ -29,7 +30,22 @@ object AiExplain {
                     AiContext.neighbour(chapter, blockIndex, -1).takeIf { it.isNotBlank() }?.let { put("previous_context", it) }
                     AiContext.neighbour(chapter, blockIndex, 1).takeIf { it.isNotBlank() }?.let { put("next_context", it) }
                 }
-                if (!focus.isNullOrBlank() && focus.trim() != t) put("focus", focus.trim())
+                if (!focus.isNullOrBlank()) {
+                    val word = focus.trim()
+                    if (word != t) put("focus", word)
+                    // A repeated surface alone gives two taps the same cache key. Only distinguish
+                    // occurrences when the coordinates refer to the exact text sent to the model.
+                    if (focusRange != null && (has("paragraph") || paragraph.trim() == t) &&
+                        focusRange.first >= 0 && focusRange.last < paragraph.length &&
+                        !focusRange.isEmpty() && paragraph.substring(focusRange) == word) {
+                        val offsets = matches(word, paragraph)
+                        val n = offsets.indexOf(focusRange.first)
+                        if (offsets.size > 1 && n >= 0) {
+                            put("focus", word)
+                            put("focus_occurrence", n + 1)
+                        }
+                    }
+                }
             }
     }
 
@@ -57,7 +73,7 @@ object AiExplain {
             val o = array.opt(i) as? JSONObject ?: return@mapNotNull null
             try {
                 val quote = string(o, "text", 200, true)!!
-                if (quote.normalized() !in plain) null
+                if (matches(quote.normalized(), plain).isEmpty()) null
                 else AiExplainPart(quote, string(o, "reading", 200, false), string(o, "meaning", 300, true)!!,
                     gloss = (o.opt("gloss") as? String)?.trim()?.takeIf(::shortGloss))
             } catch (_: AiResponseFailure) { null }
@@ -86,14 +102,46 @@ object AiExplain {
     internal fun glossOf(part: AiExplainPart): String? = part.gloss
         ?: leadingQuote.find(part.meaning)?.groupValues?.get(1)?.trim()?.takeIf(::shortGloss)
 
+    private fun Char.latinLetter() = isLetter() && Character.UnicodeScript.of(code) == Character.UnicodeScript.LATIN
+
+    /** Do not split a Latin word or a contraction. Han and kana have no space requirement. */
+    private fun boundary(s: String, i: Int): Boolean {
+        if (i <= 0 || i >= s.length) return true
+        val a = s[i - 1]
+        val b = s[i]
+        if (a.isHighSurrogate() && b.isLowSurrogate()) return false
+        if (a.latinLetter() && b.latinLetter()) return false
+        if (a.latinLetter() && b in "'’" && s.getOrNull(i + 1)?.latinLetter() == true) return false
+        if (b.latinLetter() && a in "'’" && s.getOrNull(i - 2)?.latinLetter() == true) return false
+        return true
+    }
+
+    private fun matches(quote: String, text: String): List<Int> = buildList {
+        if (quote.isBlank()) return@buildList
+        var from = 0
+        while (from <= text.length - quote.length) {
+            val at = text.indexOf(quote, from)
+            if (at < 0) break
+            if (boundary(text, at) && boundary(text, at + quote.length)) add(at)
+            from = at + 1
+        }
+    }
+
     /** An explanation may quote a larger expression that covers the word the user opened. */
     internal fun occurrence(quote: String, paragraph: String, focus: IntRange): IntRange? {
-        if (quote.isEmpty() || focus.isEmpty()) return null
-        val firstPossible = (focus.last + 1 - quote.length).coerceAtLeast(0)
-        val first = paragraph.indexOf(quote, firstPossible)
-        if (first !in firstPossible..focus.first) return null
-        if (paragraph.indexOf(quote, first + 1) in first + 1..focus.first) return null
+        if (focus.isEmpty() || focus.first < 0 || focus.last >= paragraph.length) return null
+        val first = matches(quote, paragraph).singleOrNull { it <= focus.first && it + quote.length > focus.last }
+            ?: return null
         return first until first + quote.length
+    }
+
+    /** A model can describe both senses of a repeated word. Do not offer both as corrections
+     * for the same tap when the quotations cannot distinguish the occurrences. */
+    internal fun applicableRange(part: AiExplainPart, explanation: AiExplanation,
+                                 paragraph: String, focus: IntRange): IntRange? {
+        val range = occurrence(part.text, paragraph, focus) ?: return null
+        if (explanation.parts.any { it.text == part.text && glossOf(it) != glossOf(part) }) return null
+        return range
     }
 }
 

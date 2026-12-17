@@ -155,4 +155,88 @@ class IndependentTranslationTest {
             .exceptionOrNull() is AiResponseFailure)
         assertEquals("accepted", parse(zh, reply(span = "了", gloss = "показатель завершения")).state)
     }
+
+    @Test fun selectiveModeRequiresBothOptInsAndUsesItsOwnCache() {
+        val selected = pro.copy(selectivePro = true)
+        val modes = listOf(flash, pro, selected).map { original.withStrategy(it).contextHash }
+        assertEquals(3, modes.distinct().size)
+        assertFalse(flash.copy(selectivePro = true).useSelectivePro)
+        assertFalse(selected.copy(independentFlash = false).useSelectivePro)
+        assertFalse(selected.copy(model = "custom").useSelectivePro)
+        assertNull(original.copy(language = "ja-JP").withStrategy(selected).strategy)
+        val input = original.withStrategy(selected)
+        val payload = IndependentTranslation.payload(listOf(input))
+        assertEquals(IndependentTranslation.FLASH, payload.getString("task"))
+        assertFalse(payload.toString().contains("current_translation"))
+    }
+
+    @Test fun selectiveRiskUsesTheActualOccurrenceAndDoesNotSendAgreements() {
+        val answer = parse(f, reply())
+        fun risk(word: String, language: String, gloss: String, suffix: String = "", lemma: String = word): Boolean {
+            val t = term.copy(original = word, lemma = lemma, start = 0, end = word.length)
+            return IndependentTranslation.needsReview(f.copy(text = word + suffix, language = language), t,
+                answer.copy(start = 0, end = word.length, translation = gloss))
+        }
+        assertFalse(risk("light", "en-US", "свет"))
+        assertTrue(risk("the", "en-US", "под дождь"))
+        assertTrue(risk("had", "en-US", "было", lemma = "have"))
+        assertTrue(risk("walk", "en-US", "идти", " away"))
+        assertFalse(risk("walk", "en-US", "идти", " somewhere"))
+        assertTrue(risk("estaba", "es-ES", "был", lemma = "estar"))
+        assertTrue(risk("en persona", "es-ES", "лично"))
+        assertTrue(risk("个", "zh-CN", "один"))
+        assertTrue(risk("张", "zh-CN", "Чжан"))
+        assertFalse(risk("书", "zh-CN", "книга"))
+        assertTrue(IndependentTranslation.needsReview(f, term, answer.copy(start = 0)))
+        assertTrue(IndependentTranslation.needsReview(f, term.copy(base = ""), answer))
+        assertFalse(IndependentTranslation.needsReview(f, term, answer.copy(translation = null)))
+    }
+
+    @Test fun failureOrPendingRequestInOneModeDoesNotMaskCachedAnswersInAnother() {
+        val selective = AiWordLocation.book(1, 0, 0, 1, 7, flash.model, IndependentTranslation.SELECTIVE)
+        val feedback = AiWordFeedback(listOf(selective), mapOf(selective to "timeout"))
+        val inner = selective.copy(start = 2, end = 6)
+        assertTrue(feedback.isChecking(inner))
+        assertEquals("timeout", feedback.error(inner))
+        for (other in listOf(null, IndependentTranslation.PRO, IndependentTranslation.FLASH)) {
+            assertFalse(feedback.isChecking(inner.copy(strategy = other)))
+            assertNull(feedback.error(selective.copy(strategy = other)))
+            assertNull(feedback.error(inner.copy(strategy = other)))
+        }
+    }
+
+    @Test fun grammarMarkersDoNotAutomaticallyInheritANeighboursMeaning() {
+        fun state(language: String, target: String, base: String, gloss: String, reading: String? = null): String {
+            val t = term.copy(original = target, lemma = target, base = base, start = 0, end = target.length,
+                sentence = target, reading = reading)
+            val part = f.copy(text = target, terms = listOf(t), language = language, boundaries = setOf(0, target.length))
+            return parse(part, reply(span = target, gloss = gloss)).state
+        }
+        assertEquals("proposed", state("en-US", "the", "определённый артикль", "под крышу"))
+        assertEquals("accepted", state("en-US", "a", "неопределённый артикль", "какой-то"))
+        assertEquals("proposed", state("es-ES", "una", "неопределённый артикль", "на"))
+        assertEquals("accepted", state("es-ES", "la", "её", "на"))
+        assertEquals("proposed", state("es-ES", "se", "показатель возвратности", "себя"))
+        assertEquals("proposed", state("zh-CN", "了", "частица завершённого действия", "прочитал", "le"))
+        assertEquals("proposed", state("zh-CN", "了", "конечная частица", "частица завершения", "le"))
+        assertEquals("accepted", state("zh-CN", "着", "аспектная частица", "длительность действия", "zhe"))
+        assertEquals("accepted", state("zh-CN", "着", "достичь", "попал", "zháo"))
+    }
+
+    @Test fun cachedDigestMatchesOldKeysAndDoesNotCrossACopy() {
+        fun legacy(text: String) = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
+        for (source in listOf("", "…你好", "¿Qué?", "Привет!")) {
+            assertEquals(legacy(source), AiContext.hash(source))
+        }
+        val input = f.copy(bookInfo = "作者", previous = "Идёт дождь.")
+        val old = legacy(JSONArray(listOf(input.book, input.resource, input.chapter, input.block,
+            input.text, input.previous, input.next, input.variant, input.manualHash, AiContext.rules(input.language),
+            input.bookInfo, listOf("translation-strategy", input.strategy))).toString())
+        assertEquals(old, input.contextHash)
+        assertEquals(old, input.copy(terms = emptyList()).contextHash)
+        assertNotEquals(old, input.copy(previous = "").contextHash)
+        assertNotEquals(old, input.copy(bookInfo = null).contextHash)
+        assertNotEquals(old, input.withStrategy(pro).contextHash)
+    }
 }

@@ -279,4 +279,59 @@ class AiRepositoryReviewTest {
         assertEquals(AiContext.BATCH, rows.count { it.translation == "улика" })
         assertEquals(1, rows.count { it.translation == "тропа" })
     }
+
+    @Test fun selectiveProSkipsOrdinaryDisagreementAndKeepsModeCachesSeparate() = runBlocking {
+        config = config.copy(independentFlash = true, independentPro = true, selectivePro = true)
+        val repo = independentRepo()
+        repeat(2) { assertEquals("тропа", repo.check(fragment, false) { true }.single().translation) }
+        assertEquals(listOf("deepseek-flash"), models)
+        config = config.copy(selectivePro = false)
+        assertEquals("улика", repo.check(fragment, false) { true }.single().translation)
+        config = config.copy(selectivePro = true)
+        assertEquals("тропа", repo.check(fragment, false) { true }.single().translation)
+        assertEquals(listOf("deepseek-flash", "deepseek-flash", "deepseek-v4-pro"), models)
+    }
+
+    @Test fun selectiveReviewKeepsTheOtherWordAndSendsOnlyTheExpression() = runBlocking {
+        config = config.copy(independentFlash = true, independentPro = true, selectivePro = true)
+        val text = "I see light."
+        val items = listOf(hiddenTerm.copy(sentence = text), AiTerm("s", "light", "light", "лёгкий", 6, 11, text))
+        val input = hidden.copy(text = text, terms = items, boundaries = setOf(0, 1, 2, 5, 6, 11))
+        val repo = AiRepository(db, AiClient { _, model, payload ->
+            models += model
+            val pro = model == "deepseek-v4-pro"
+            val terms = payload.getJSONArray("terms")
+            assertEquals(if (pro) 1 else 2, terms.length())
+            val reply = JSONArray()
+            for (i in 0 until terms.length()) {
+                val sent = terms.getJSONObject(i)
+                val id = sent.getString("term_id")
+                if (pro) assertEquals(hiddenTerm.id, id)
+                val translation = if (id == "s") "свет" else if (pro) "я вижу" else "вижу"
+                reply.put(JSONObject().put("term_id", id).put("span", sent.getString("original"))
+                    .put("translation", translation))
+            }
+            AiReply(JSONObject().put("results", reply).toString(), 12, true)
+        }, { config }, { "mock-key" })
+        repeat(2) {
+            assertEquals(setOf("я вижу", "свет"), repo.check(input, false) { true }.map { it.translation }.toSet())
+        }
+        assertEquals(listOf("deepseek-flash", "deepseek-v4-pro"), models)
+    }
+
+    @Test fun rejectingIndependentGlossLeavesTheClassicBookDictionaryAlone() = runBlocking {
+        val store = object : AiBookTermStore {
+            var data = mapOf(7L to mapOf("pista" to "след"))
+            override fun load() = data
+            override fun save(terms: Map<Long, Map<String, String>>) { data = terms }
+        }
+        config = config.copy(independentFlash = true, independentPro = true, selectivePro = true)
+        val repo = AiRepository(db, AiClient { _, _, _ ->
+            AiReply("""{"results":[{"term_id":"t","span":"pista","translation":"улика"}]}""", 10, true)
+        }, { config }, { "mock" }, bookTermStore = store)
+        val row = repo.check(fragment, false) { true }.single()
+        repo.setState(row.cacheKey, "rejected", independent = true)
+        assertEquals("rejected", db.aiCheckDao().get(row.cacheKey)?.state)
+        assertEquals("след", store.data[7L]?.get("pista"))
+    }
 }

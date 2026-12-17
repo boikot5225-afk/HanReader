@@ -42,4 +42,17 @@ class ChapterSummaryTest {
         assertFalse("casa" in keys)
         assertEquals("daban cuenta de", items.first { it.key == "dar cuenta de" }.shown)
     }
+
+    @Test fun spacesInTheHintDoNotTurnASingleWordIntoAPhrase() {
+        val chapter = ChapterBuilder.build(TxtBook("Me está hablando.".toByteArray(), "x"), 0, engine)
+        val bi = chapter.blocks.indexOfFirst { it is ReaderBlock.Text }
+        val block = chapter.blocks[bi] as ReaderBlock.Text
+        val word = block.tokens.first { it.text == "está" }
+        assertEquals("действие в процессе", engine.glossShort(word))
+        assertEquals("estar", ChapterSummary.keyOf(word, engine))
+        assertEquals("dar cuenta de", ChapterSummary.keyOf(word.copy(pinyin = "dar cuenta de#давать отчёт"), engine))
+        val key = com.hanreader.app.reader.ContextMeanings.here(1L, 0, bi, word.start)
+        val own = com.hanreader.app.reader.ChapterMeanings(1L, chapter, engine, mapOf(key to "говорит"), emptyList())
+        assertEquals("говорит", own.at(bi, word).meaning)
+    }
 }

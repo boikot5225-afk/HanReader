@@ -308,7 +308,7 @@ internal fun WikipediaReader(initialDocument: WikiDocument, source: WikipediaSou
                                 if (token != null) KnownToggle(isKnown, { value -> onKnown(key, value) })
                             }
                             if (dictionary != null && text.length <= 180) {
-                                val location = AiWordLocation(document.key, selection.first, selection.second, selection.third, aiConfig.model)
+                                val location = AiWordLocation(document.key, selection.first, selection.second, selection.third, aiConfig.model, aiConfig.translationStrategy(dictionary.info.tag))
                                 val feedback by contextAi.repository.wordFeedback.collectAsState()
                                 val usage by contextAi.repository.usage.collectAsState()
                                 val checking = feedback.isChecking(location)

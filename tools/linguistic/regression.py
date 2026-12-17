@@ -8,6 +8,17 @@ import sys
 # Only pin fields relevant to each contrast. Targets occur once per sentence.
 CASES = {
     "en": [
+        ("I’d better leave.", {"I’d": dict(gloss="лучше бы (had better)")}),
+        ("I’d just assumed that.", {"I’d": dict(gloss="я (I had)")}),
+        ("I’d just leave.", {"I’d": dict(gloss="я бы (I would)")}),
+        ("I've got a bike.", {"I've": dict(context="")}),
+        ("You've got to leave.", {"You've": dict(gloss="нужно (have got to)")}),
+        ("An apple fell.", {"An": dict(gloss="неопределённый артикль")}),
+        ("He had a short nap.", {"had": dict(context="вздремнуть (have a nap)")}),
+        ("He had been asleep.", {"had": dict(context="вспомогательный глагол перфекта")}),
+        ("He had a red coat.", {"had": dict(context="")}),
+        ("I saw the gun. Put the heater up!", {"Put": dict(context="убрать пистолет")}),
+        ("Put the heater up, it is cold.", {"Put": dict(context="")}),
         ("I told you to go jump in the lake.", {"told": dict(context="велеть"), "go": dict(gloss="иди к чёрту", kind="phrase")}),
         ("I told you so.", {"I": dict(unit="I told you so")}),
         ("He told me to go.", {"told": dict(context="велеть"), "go": dict(kind="word")}),
@@ -44,6 +55,11 @@ CASES = {
         ("Her elbow was sore.", {"elbow": dict(kind="word", unit="elbow")}),
     ],
     "es": [
+        ("Juan está hablando.", {"está": dict(gloss="действие в процессе", unit="estar")}),
+        ("Ana se apresuró a salir.", {"se": dict(gloss="показатель возвратности")}),
+        ("Vive más arriba de la plaza.", {"de": dict(gloss="род. падеж (выше чего?)")}),
+        ("Pensó para sí.", {"para": dict(gloss="про (себя)")}),
+        ("Compró pan para sí.", {"para": dict(gloss="для")}),
         ("Luis sonrió dirigiéndose a la mesa.", {"a": dict(gloss="к", reading="a#к", unit="a")}),
         ("Luis sonrió dirigiéndose a la escuela.", {"a": dict(gloss="в", context="")}),
         ("Encontré una marca de lectura.", {"de": dict(gloss="для", reading="de#для", unit="de")}),
@@ -62,6 +78,11 @@ CASES = {
         }),
     ],
     "zh": [
+        ("他不会回来了！", {"了": dict(context="конечная частица")}),
+        ("我从来没去过。", {"从来": dict(context="никогда")}),
+        ("他从来如此。", {"从来": dict(context="")}),
+        ("一张纸。", {"张": dict(context="счётное слово для плоских предметов")}),
+        ("一张嘴就唱。", {"张嘴": dict(context="")}),
         ("他的姓曾是王。", {"曾": dict(reading="céng", gloss="когда-то")}),
         ("曾日华在等车。", {"曾日华": dict(reading="ZēngRìhuá", gloss="Цзэн Жихуа", unit="曾日华", name="true")}),
         ("请问曾日华住在哪儿？", {"曾日华": dict(reading="ZēngRìhuá", unit="曾日华", name="true")}),

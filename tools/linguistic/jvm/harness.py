@@ -15,6 +15,7 @@ CACHE = Path(os.getenv("AMAUTA_JVM_CACHE", Path.home() / ".cache/amauta-jvm")).e
 LOCK = HERE / "dependencies.sha256"
 LANGS = {"en": "en", "es": "es", "zh": "zh", "mega": "en", "long": "zh", "death": "zh"}
 SOURCES = {
+    "ai": "TranslationReview",
     "lang": "Alphabetic ContextRules SentenceBoundary",
     "reader": "AdaptiveUnits",
     "en": "EnDictionary EnEngine EnForms EnSenseEvidence EnglishContext NarrativeContext",
@@ -119,11 +120,15 @@ def main():
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="action", required=True)
     commands.add_parser("compile")
+    commands.add_parser("review")
     run = commands.add_parser("run")
     run.add_argument("corpus", type=Path)
     run.add_argument("output", type=Path)
     run.add_argument("keys", nargs="*", metavar="[LANG:]KEY")
     args = parser.parse_args()
+    if args.action == "review":
+        subprocess.run(["java", "-cp", compile_engine(), "com.hanreader.app.ai.ReviewCasesKt"], check=True)
+        return
     if args.action == "compile":
         print(compile_engine())
         return

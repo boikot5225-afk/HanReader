@@ -1,20 +1,25 @@
 package com.hanreader.app.ai
 
-import java.text.Normalizer
+import com.hanreader.app.ai.TranslationReview.normalized
 import org.json.JSONArray
 import org.json.JSONObject
 
+internal fun AiConfig.translationStrategy(language: String): String? = when {
+    !useIndependent || language !in setOf("en-US", "es-ES", "zh-CN") -> null
+    useSelectivePro -> IndependentTranslation.SELECTIVE
+    useIndependentPro -> IndependentTranslation.PRO
+    else -> IndependentTranslation.FLASH
+}
+
 internal fun AiFragment.withStrategy(c: AiConfig): AiFragment {
-    val mode = when {
-        !c.useIndependent || language !in setOf("en-US", "es-ES", "zh-CN") -> null
-        c.useIndependentPro -> IndependentTranslation.PRO
-        else -> IndependentTranslation.FLASH
-    }
+    val mode = c.translationStrategy(language)
     return if (strategy == mode) this else copy(strategy = mode)
 }
 
 /** Compact, translation-only contract. Never send a dictionary value or cached candidate to Flash. */
 internal object IndependentTranslation {
+    // Local cache namespace only. The wire contract stays FLASH / PRO.
+    const val SELECTIVE = "independent-selective-v1"
     const val FLASH = "independent-flash-v1"
     const val PRO = "independent-pro-v1"
     // Keep the compact request for English and Spanish. Flash sometimes answers
@@ -58,10 +63,6 @@ internal object IndependentTranslation {
         }
         return root.put("task", if (pro) PRO else FLASH)
     }
-
-    private val spaces = Regex("""\s+""")
-    private fun normalized(text: String) = Normalizer.normalize(text, Normalizer.Form.NFKC)
-        .lowercase().replace('ё', 'е').replace(spaces, " ").trim().trimEnd('.', '!', '?', '…').trimEnd()
 
     /** Models sometimes echo the focus delimiters inside an expanded quote, e.g. 李⟦明⟧华.
      * Accept a single exact marker only when it points at this occurrence in the source. */
@@ -107,6 +108,12 @@ internal object IndependentTranslation {
         return parsed.copy(rows = parsed.rows.map { row ->
             if (row.translation == null) row.copy(state = "checked") else row
         })
+    }
+
+    fun needsReview(fragment: AiFragment, t: AiTerm, row: AiCheck): Boolean {
+        val gloss = row.translation ?: return false
+        return TranslationReview.needsReview(fragment.language, fragment.text, t, gloss,
+            proposed = row.state == "proposed", expanded = row.start != t.start || row.end != t.end)
     }
 
     /** A partially valid Pro reply must not displace other valid Flash spans. */

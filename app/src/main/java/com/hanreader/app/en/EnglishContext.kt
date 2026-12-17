@@ -4,6 +4,8 @@ import com.hanreader.app.lang.IN_PHRASE
 import com.hanreader.app.reader.RToken
 import com.hanreader.app.zh.TokenKind
 
+private val handgun = Regex("""\b(?:pistol|revolver|handgun|gun|holster)\b""", RegexOption.IGNORE_CASE)
+private val heating = Regex("""\b(?:gas|electric|water|space|wall|radiator|thermostat|degrees|temperature|cold|chilly|warm\w*|heat|plug\w*|repair\w*|paint|glue|nail|heat gun)\b""", RegexOption.IGNORE_CASE)
 private val streetCues = setOf("street", "streets", "avenue", "sidewalk", "downtown", "intersection", "city", "neighborhood")
 private val streetAfterComma = Regex("""\b(?:avenue|street|road|boulevard),\s+the\s+$""", RegexOption.IGNORE_CASE)
 private val moneyCues = setOf("bank", "cash", "money", "dollars", "bucks", "salary", "rent", "wallet", "pay", "paid",
@@ -50,6 +52,20 @@ internal fun applyEnglishContext(tokens: MutableList<RToken>, text: String) {
                 pinyin = if (j == i) lemma else IN_PHRASE, contextMeaning = if (j == i) meaning else null)
         }
         when (word) {
+            "have", "has", "had" -> if (token.phraseLemma == null) {
+                when {
+                    at(1) == "been" -> hint("вспомогательный глагол перфекта")
+                    at(1) == "a" && (at(2) == "nap" ||
+                        at(2) in setOf("long", "short", "quick", "little", "brief") && at(3) == "nap") ->
+                        hint("вздремнуть (have a nap)")
+                }
+            }
+            "put", "puts", "putting" -> if (at(1) in setOf("the", "my", "your", "his", "her") &&
+                at(2) == "heater" && at(3) in setOf("up", "away") && at(4) !in setOf("on", "against", "to", "from")) {
+                val nearby = before() + " " + after(tokens[i + 6].end)
+                if (handgun.containsMatchIn(nearby) && !heating.containsMatchIn(nearby))
+                    phrase(4, "put the heater " + at(3), "убрать пистолет")
+            }
             "dark" -> if (token.phraseLemma == "dark figure" &&
                 (-5..5).none { at(it) in setOf("crime", "statistics", "reported", "unreported", "data") } &&
                 ((-4..-1).any { at(it) in setOf("slim", "tall", "saw", "noticed", "watched", "shadowy") } ||

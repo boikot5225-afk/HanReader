@@ -16,6 +16,41 @@ class EsContextRegressionTest {
         val a = engine.cardAnalyses(tokens, text, i, i).first()
         return a.entry.lemma to engine.senses(a.entry).first()
     }
+    @Test fun progressiveEstarKeepsBothWordsAndLeavesLocationsAlone() {
+        val text = "Ana está hablando y Luis está en casa."
+        val tokens = engine.chapter(listOf(text), TextOptions())(text).tokens
+        val (auxiliary, location) = tokens.filter { it.text == "está" }
+        val meaning = "действие в процессе"
+        assertEquals(meaning, engine.glossShort(auxiliary.text, auxiliary.pinyin))
+        assertEquals(meaning, engine.cardTranslation(auxiliary.text, auxiliary.pinyin)!!.substringBefore(';'))
+        assertEquals("estar" to meaning, card(text, "está"))
+        assertNotNull(engine.glossShort("hablando", tokens.first { it.text == "hablando" }.pinyin))
+        assertEquals("находиться", engine.glossShort(location.text, location.pinyin))
+        assertEquals("estar" to meaning, card("Los niños estaban leyendo.", "estaban"))
+    }
+    @Test fun progressiveNeedsAnAdjacentGerundAnalysis() {
+        for (text in listOf("El queso está blando.", "Aquí está Fernando.", "Ahí está, leyendo.", "Aquí está. Hablando de eso…")) {
+            assertNotEquals(text, "действие в процессе", card(text, "está").second)
+        }
+    }
+    @Test fun innerSpeechIsDifferentFromABeneficiary() {
+        assertEquals("про (себя)", card("Lo pensó para sí.", "para").second)
+        assertEquals("себя", card("Lo dijo para sí.", "sí").second)
+        assertEquals("про (себя)", card("Salió maldiciendo para sí.", "para").second)
+        assertEquals("для", card("Compró pan para sí.", "para").second)
+        assertEquals("для", card("Lo dijo. Para sí guardó el pan.", "Para").second)
+    }
+    @Test fun pronominalHasteRequiresAnInfinitive() {
+        assertEquals("показатель возвратности", card("Ana se apresuró a salir.", "se").second)
+        assertEquals("apresurarse", card("Ana se apresuró a salir.", "apresuró").first)
+        assertNotEquals("показатель возвратности", card("Se apresuró a los niños.", "Se").second)
+        assertNotEquals("показатель возвратности", card("Se apresuró la entrega.", "Se").second)
+    }
+    @Test fun spatialComparisonRequiresAnUnbrokenSequence() {
+        assertEquals("род. падеж (выше чего?)", card("Vive más arriba de la plaza.", "de").second)
+        assertNotEquals("род. падеж (выше чего?)", card("Vive más arriba. De la plaza salió Ana.", "De").second)
+        assertNotEquals("род. падеж (выше чего?)", card("Llegó de la plaza.", "de").second)
+    }
     @Test fun polysemyAndCacheAreOccurrenceSpecific() {
         repeat(3) {
             assertTrue(card("El capo controla la plaza del tráfico.", "plaza").second.contains("территория"))

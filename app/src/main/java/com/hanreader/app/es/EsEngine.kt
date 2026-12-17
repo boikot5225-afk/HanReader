@@ -1,5 +1,6 @@
 package com.hanreader.app.es
 
+import com.hanreader.app.lang.ContextRules
 import android.content.Context
 import com.hanreader.app.lang.LanguageInfo
 import com.hanreader.app.lang.LanguageModule
@@ -222,6 +223,20 @@ class EsEngine(
             val before = words.getOrNull(k - 1)?.takeIf { linked(it, i) }?.let { tokens[it].text.lowercase() }
             val after = words.getOrNull(k + 1)?.takeIf { linked(i, it) }?.let { tokens[it].text.lowercase() }
             val a = analyses(t.text)
+            // «Dijo para sí» is inner speech. A beneficiary («compró para sí») keeps «для».
+            if (t.text.equals("para", true) && after == "sí" && before != null &&
+                analyses(before).any { it.entry.lemma in INNER_SPEECH && (finiteThird(it) || it.grammar.startsWith("герундий")) }) {
+                out[i] = t.copy(pinyin = "para#про (себя)")
+                val j = words[k + 1]
+                out[j] = tokens[j].copy(pinyin = "sí/мест.")
+                continue
+            }
+            // «Más arriba de la plaza»: de introduces the point of comparison.
+            if (t.text.equals("de", true) && before == "arriba" && after in DETERMINERS && k >= 2 &&
+                linked(words[k - 2], words[k - 1]) && tokens[words[k - 2]].text.equals("más", true)) {
+                out[i] = t.copy(pinyin = "de#род. падеж (выше чего?)")
+                continue
+            }
             // Object clitic before an unambiguous finite verb (los veía), not an article (los libros).
             if (t.text.equals("los", ignoreCase = true) && after != null) {
                 val following = analyses(after)
@@ -284,7 +299,7 @@ class EsEngine(
         // with its preposition after an adverb, the verb with that preposition (contamos actualmente con: contar con).
         for ((k, i) in words.withIndex()) {
             val t = out[i]
-            if (t.pinyin == IN_PHRASE || ' ' in t.pinyin) continue
+            if (t.pinyin == IN_PHRASE || '#' in t.pinyin || ' ' in t.pinyin) continue
             val a = analyses(t.text)
             val v = (a.firstOrNull { it.entry.key == t.pinyin } ?: a.firstOrNull())?.takeIf { it.entry.pos == "гл." } ?: continue
             fun linked(x: Int, y: Int) = (x + 1 until y).all { tokens[it].kind == TokenKind.SPACE }
@@ -300,9 +315,20 @@ class EsEngine(
             val gap = words.getOrNull(k + 1)?.takeIf { linked(i, it) }
             val prep = words.getOrNull(k + 2)?.takeIf { gap != null && linked(gap, it) && tokens[gap].text.lowercase().let { g -> g.endsWith("mente") || g in GAP_ADVERBS } }
                 ?.let { tokens[it].text.lowercase().let { p -> CONTRACTED[p] ?: p } }?.takeIf { it in VERB_PREPOSITIONS }
+            // «Se apresuró a salir»: se belongs to apresurarse, with no separate object.
+            if (lemma == "apresurar" && finiteThird(v) && before == "se" && after == "a" &&
+                words.getOrNull(k + 2)?.let { linked(words[k + 1], it) && isInfinitive(tokens[it].text) } == true) {
+                val j = words[k - 1]
+                if (out[j].pinyin != IN_PHRASE) out[j] = out[j].copy(pinyin = "se#показатель возвратности")
+            }
             // acabar / terminar + gerund: «acabaron cayendo» — in the end they fell.
-            val gerund = after != null && words.getOrNull(k + 1)?.let { linked(i, it) } == true &&
-                analyses(after).any { it.entry.pos == "гл." && it.grammar.startsWith("герундий") }
+            val following = after?.let { analyses(it) }.orEmpty()
+            val gerund = following.any { it.entry.pos == "гл." && it.grammar.startsWith("герундий") }
+            // A finite estar marks an action in progress. Keep the gerund as a separate tappable verb.
+            if (lemma == "estar" && " л." in v.grammar && gerund && following.all { it.entry.pos == "гл." }) {
+                out[i] = t.copy(pinyin = "${v.entry.key}#действие в процессе")
+                continue
+            }
             val key = when {
                 gerund && dict.contains("$lemma haciendo") -> "$lemma haciendo"
                 prep != null && reflexive && dict.contains("${lemma}se $prep") -> "${lemma}se $prep"
@@ -335,7 +361,7 @@ class EsEngine(
                 { a, b -> (idx[a] + 1 until idx[b]).all { out[it].kind == TokenKind.SPACE } })
             for (k in idx.indices) {
                 val t = out[idx[k]]
-                if (t.pinyin == IN_PHRASE) continue
+                if (t.pinyin == IN_PHRASE || '#' in t.pinyin) continue
                 val own = lemmas(k)
                 if (!rules.covers(own)) continue
                 val chosen = rules.resolve(own, sentence, k) ?: continue
@@ -675,6 +701,7 @@ class EsEngine(
         private val CONTRACTED = mapOf("del" to "de", "al" to "a")
         /** Verb + preposition that mean something else only before an infinitive: «volvió a llamar» «снова», not «volvió a casa». */
         private val BEFORE_INFINITIVE = setOf("volver a", "echar a", "echarse a", "ponerse a", "acabar de", "llegar a", "acabar por", "terminar por")
+        private val INNER_SPEECH = setOf("decir", "pensar", "murmurar", "maldecir")
         /** Verbs whose forms after «se» are nearly always impersonal or passive (se está investigando, se tiene que). */
         private val NOT_PRONOMINAL = setOf("estar", "tener", "haber", "ser", "poder", "deber")
         /** Ordinals: «el segundo» is «второй», not «секунда». */

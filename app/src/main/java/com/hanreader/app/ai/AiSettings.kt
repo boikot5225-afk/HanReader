@@ -29,11 +29,13 @@ data class AiConfig(
     val hybridReview: Boolean = false,
     /** Independent translation is opt-in and never inherits classic Pro consent. */
     val independentFlash: Boolean = false,
-    val independentPro: Boolean = false
+    val independentPro: Boolean = false,
+    val selectivePro: Boolean = false
 ) {
     val canUseHybridReview: Boolean get() = twoStage && model == "deepseek-flash"
     val useIndependent: Boolean get() = independentFlash && model == "deepseek-flash"
     val useIndependentPro: Boolean get() = useIndependent && independentPro
+    val useSelectivePro: Boolean get() = useIndependentPro && selectivePro
 }
 
 /** The ciphertext is excluded from both Android backup and our explicit book archive. */
@@ -81,7 +83,8 @@ class AiSettings(context: Context, val vault: AiKeyVault = AiKeyVault(context)) 
         prefs.getString("model", "deepseek-flash")!!, prefs.getInt("daily_limit", 100).coerceIn(1, MAX_LIMIT), vault.exists(),
         prefs.getBoolean("shareBookInfo", false), prefs.getBoolean("twoStage", false),
         prefs.getBoolean("hybridReview", false),
-        prefs.getBoolean("independentFlash", false), prefs.getBoolean("independentPro", false))
+        prefs.getBoolean("independentFlash", false), prefs.getBoolean("independentPro", false),
+        prefs.getBoolean("selectivePro", false))
     private val _config = MutableStateFlow(load())
     val config = _config.asStateFlow()
     fun update(value: AiConfig) {
@@ -93,6 +96,7 @@ class AiSettings(context: Context, val vault: AiKeyVault = AiKeyVault(context)) 
             .putBoolean("hybridReview", value.hybridReview && value.canUseHybridReview)
             .putBoolean("independentFlash", value.useIndependent)
             .putBoolean("independentPro", value.useIndependentPro)
+            .putBoolean("selectivePro", value.selectivePro)
             .putString("model", value.model).putInt("daily_limit", value.limit).apply()
         _config.value = load()
     }

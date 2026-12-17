@@ -287,7 +287,15 @@ class ZhEngine(
                 ScriptMode.SIMPLIFIED -> simple
                 ScriptMode.TRADITIONAL -> if (traditional) raw else script.toTraditional(simple)
             }.takeIf { it.length == simple.length } ?: simple
-            val segmented = segmenter.segment(simple, options.extra, options.blocked)
+            val rawTokens = segmenter.segment(simple, options.extra, options.blocked)
+            val confirmed = coordinatedActors(simple, rawTokens, options)
+            val segmented = if (confirmed.isEmpty()) rawTokens else rawTokens.flatMap { token ->
+                if (token.start - 2 !in confirmed || token.text.length != 2) listOf(token)
+                else token.text.mapIndexed { offset, c ->
+                    val start = token.start + offset
+                    ZhToken(c.toString(), start, start + 1, TokenKind.HAN, dictionary.lookup(c.toString()))
+                }
+            }
             val tokens = segmented.mapIndexed { k, tok ->
                 // A standalone polyphone reads as its neighbours say (慢慢地 de, 很长 cháng).
                 val contextual = com.hanreader.app.zh.Polyphones.reading(segmented, k)
@@ -304,54 +312,126 @@ class ZhEngine(
                     contextMeaning = com.hanreader.app.zh.ZhRules.current.meaning(segmented, k)
                 )
             }
-            PreparedText(simple, shown, joinActors(simple, markAttributiveDe(tokens), options))
+            PreparedText(simple, shown, joinActors(simple, markGrammar(tokens), options, confirmed))
         }
     }
 
     private val degreeAdverbs = setOf("很", "非常", "极其", "十分", "太")
 
-    // Only infer a modifier before a plausible head, with an adjacent degree phrase
-    // or a neutral-tone aspect marker. Keep lexical guò, sentence-final 的 and
-    // explicit contextual glosses untouched. Spaces and punctuation are tokens.
-    private fun markAttributiveDe(tokens: List<RToken>): List<RToken> {
+    private val counts = "一二两三四五六七八九十百千万几0123456789"
+    // Only unambiguous uses of 张 here. Some measure entries also form verbs (张嘴, 张弓).
+    private val flatObjects = setOf(
+        "纸", "白纸", "纸条", "纸片", "纸币", "钞票", "报纸", "照片", "相片", "图片", "地图",
+        "牌", "扑克牌", "卡片", "名片", "明信片", "票", "机票", "车票", "门票", "发票", "收据",
+        "桌子", "餐桌", "书桌", "床", "床单"
+    )
+
+    // Resolve only adjacent tokens. Preserve explicit contextual senses and boundaries.
+    private fun markGrammar(tokens: List<RToken>): List<RToken> {
         var result: MutableList<RToken>? = null
-        for (i in 2 until tokens.lastIndex) {
-            val de = tokens[i]
-            if (de.text != "的" || de.pinyin != "de" || de.contextMeaning != null) continue
-            val left = tokens[i - 2]
-            val prev = tokens[i - 1]
-            val next = tokens[i + 1]
-            if (left.kind != TokenKind.HAN || prev.kind != TokenKind.HAN || next.kind != TokenKind.HAN) continue
-            if (next.text.first() in "是就却不都还也有没才在又更最话要能可会了么吗吧呀呢啊我你他她它") continue
-            val aspect = (prev.text == "着" && prev.pinyin == "zhe") ||
-                (prev.text == "过" && prev.pinyin == "guo")
-            val degree = left.text in degreeAdverbs && prev.text.length <= 2 &&
-                prev.text.first() !in "我你他她它"
-            if (!aspect && !degree) continue
+        for ((i, token) in tokens.withIndex()) {
+            if (token.contextMeaning != null) continue
+            val meaning = when (token.text) {
+                "张" -> {
+                    val count = tokens.getOrNull(i - 1)?.text ?: continue
+                    if (token.pinyin != "zhāng" || count.isEmpty() || !count.all { it in counts }) continue
+                    val next = tokens.getOrNull(i + 1)
+                    // A compatible noun, or 抽一张 with the object left implicit.
+                    val noun = next?.text in flatObjects
+                    val omitted = tokens.getOrNull(i - 2)?.text == "抽" &&
+                        (next == null || next.kind == TokenKind.PUNCT)
+                    if (!noun && !omitted) continue
+                    "счётное слово для плоских предметов"
+                }
+                "从来" -> {
+                    val next = tokens.getOrNull(i + 1) ?: continue
+                    if (next.text != "没有" && next.text != "未曾" &&
+                        !(next.text == "没" && next.pinyin == "méi")) continue
+                    "никогда"
+                }
+                "了" -> {
+                    if (token.pinyin != "le" || tokens.getOrNull(i - 2)?.text != "不会" ||
+                        tokens[i - 1].kind != TokenKind.HAN) continue
+                    val next = tokens.getOrNull(i + 1)
+                    if (next != null && (next.kind != TokenKind.PUNCT || next.text.first() !in "。！？!?")) continue
+                    "конечная частица"
+                }
+                "的" -> {
+                    if (token.pinyin != "de" || i < 2 || i == tokens.lastIndex) continue
+                    val left = tokens[i - 2]
+                    val prev = tokens[i - 1]
+                    val next = tokens[i + 1]
+                    if (left.kind != TokenKind.HAN || prev.kind != TokenKind.HAN || next.kind != TokenKind.HAN) continue
+                    if (next.text.first() in "是就却不都还也有没才在又更最话要能可会了么吗吧呀呢啊我你他她它") continue
+                    val aspect = (prev.text == "着" && prev.pinyin == "zhe") ||
+                        (prev.text == "过" && prev.pinyin == "guo")
+                    val degree = left.text in degreeAdverbs && prev.text.length <= 2 &&
+                        prev.text.first() !in "我你他她它"
+                    if (!aspect && !degree) continue
+                    "частица определения"
+                }
+                else -> continue
+            }
             if (result == null) result = tokens.toMutableList()
-            result[i] = de.copy(contextMeaning = "частица определения")
+            result[i] = token.copy(contextMeaning = meaning)
         }
         return result ?: tokens
     }
 
     // BookAnalyzer needs several mentions. On the first one, accept only a clause-initial
-    // speaker or actor. Never cut a lexical word (章程, 明天) to make a name.
+    // speaker or actor. Only reconsider a lexical boundary with independent evidence below.
     private val actorCue = Regex("""[也又]?(?:笑着|笑了|笑道|苦笑|点点头|点头|摇摇头|摇头|皱眉|皱着眉|叹息|叹了口气|问道|说道|[说问道答][：:“「])""")
     private val givenChars = "明晓文华章伟贵平光辉海林远志宏东勇强军涛杰云峰龙阳清玉梅兰丽芳春秋英国安玲慧珍翔红萍秀雪雅婷鹏飞宁岚宇俊荣浩建敏"
 
-    private fun joinActors(text: String, tokens: List<RToken>, options: TextOptions): List<RToken> {
+    // In a coordination like 陈贵平和她, 平和 may be a single dictionary token.
+    // Require a second, independently segmented mention before separating 和.
+    private fun coordinatedActors(text: String, tokens: List<ZhToken>, options: TextOptions): Set<Int> {
+        if ('和' !in text) return emptySet()
+        val confirmed = mutableSetOf<Int>()
+        for (i in 2 until tokens.lastIndex) {
+            val pair = tokens[i].text
+            if (pair.length != 2 || pair.last() != '和' || pair.first() !in givenChars ||
+                pair in options.extra || tokens[i + 1].text !in setOf("我", "你", "他", "她")) continue
+            val start = tokens[i - 2].start
+            if (tokens[i].start != start + 2 || !ChineseNames.isSurname(text[start]) ||
+                text[start + 1] !in givenChars) continue
+            val name = text.substring(start, start + 3)
+            if (name in options.extra || name in options.blocked || name.take(2) in options.blocked ||
+                name.takeLast(2) in options.blocked || dictionary.contains(name)) continue
+            val other = (0 until tokens.size - 2).firstOrNull { j ->
+                tokens[j + 2].end == tokens[j].start + 3 && text.startsWith(name, tokens[j].start)
+            } ?: continue
+            confirmed.add(start)
+            confirmed.add(tokens[other].start)
+        }
+        return confirmed
+    }
+
+    private val shortActorCue = Regex("""站在|坐在|愣住了|并没有|笑着说|摇摇头|点点头""")
+
+    private fun joinActors(text: String, tokens: List<RToken>, options: TextOptions, confirmed: Set<Int>): List<RToken> {
         var result: MutableList<RToken>? = null
         var start = 0
+        fun boundary(i: Int) = i < 0 || tokens[i].kind == TokenKind.PUNCT || tokens[i].kind == TokenKind.SPACE
         for ((i, first) in tokens.withIndex()) {
             if (first.kind != TokenKind.HAN || i < start || (first.text.length != 1 && first.text.length != 3)) continue
-            if (i > 0 && tokens[i - 1].kind != TokenKind.PUNCT && tokens[i - 1].kind != TokenKind.SPACE) continue
-            val end = first.start + 3
-            if (end >= text.length || !ChineseNames.isSurname(text[first.start]) ||
-                text[first.start + 1] !in givenChars || text[first.start + 2] !in givenChars ||
-                !actorCue.matchesAt(text, end)) continue
-            val name = text.substring(first.start, end)
+            val at = first.start
+            if (at + 2 >= text.length || !ChineseNames.isSurname(text[at]) || text[at + 1] !in givenChars) continue
+            val initial = boundary(i - 1)
+            val short = first.text.length == 1 && (initial || (tokens[i - 1].text == "但" && boundary(i - 2))) &&
+                shortActorCue.matchesAt(text, at + 2)
+            val end = at + if (short) 2 else 3
+            if (!short && at !in confirmed && (!initial || end >= text.length ||
+                    text[at + 2] !in givenChars || !actorCue.matchesAt(text, end))) continue
+            val name = text.substring(at, end)
             if (name in options.blocked) continue
-            val last = if (first.text.length == 3) {
+            val last = if (short) {
+                // Apply the book analyser's stricter surname filter for two-character names.
+                if (tokens.getOrNull(i + 1)?.end != end || dictionary.contains(name) || name in options.extra ||
+                    ChineseNames.candidates(tokens.subList(i, i + 2), { it.text }, { it.kind == TokenKind.HAN })
+                        .none { it.first == name }) continue
+                i + 1
+            } else if (first.text.length == 3) {
                 if (name !in options.extra || first.contextMeaning != null) continue
                 i
             } else {
@@ -361,7 +441,7 @@ class ZhEngine(
             }
             val parts = tokens.subList(i, last + 1)
             val syllables = parts.flatMap { it.syllables }
-            if (syllables.size != 3) continue
+            if (syllables.size != name.length) continue
             val meaning = com.hanreader.app.zh.Palladius.name(syllables, chinese = true) ?: continue
             if (result == null) result = ArrayList(tokens.size)
             result.addAll(tokens.subList(start, i))
@@ -741,12 +821,16 @@ object ChapterBuilder {
         if (e < text.length) e++
         // Keep a closing quote that belongs to the sentence.
         while (e < text.length && text[e] in "”’」』\"")  e++
-        var out = text.substring(s, e).trim()
-        if (out.length > MAX_SENTENCE) {
-            val from = (start - s - MAX_SENTENCE / 2).coerceAtLeast(0)
-            out = out.substring(from, (from + MAX_SENTENCE).coerceAtMost(out.length)).trim() + "…"
-        }
-        return out.trimStart('”', '’', '」', '』')
+        // Window the original coordinates: trimming first displaced the focus after indentation.
+        while (s < start && (text[s].isWhitespace() || text[s] in "”’」』")) s++
+        while (e > end && text[e - 1].isWhitespace()) e--
+        if (e - s <= MAX_SENTENCE) return text.substring(s, e).trim()
+        val before = ((MAX_SENTENCE - (end - start)) / 2).coerceAtLeast(0)
+        var from = (start - before).coerceIn(s, e - MAX_SENTENCE)
+        var to = from + MAX_SENTENCE
+        if (text[from].isLowSurrogate()) from++
+        if (text[to - 1].isHighSurrogate()) to--
+        return (if (from > s) "…" else "") + text.substring(from, to).trim() + (if (to < e) "…" else "")
     }
 }
 

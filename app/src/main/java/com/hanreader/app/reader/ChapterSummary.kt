@@ -1,5 +1,6 @@
 package com.hanreader.app.reader
 
+import com.hanreader.app.lang.ContextRules
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -71,9 +72,8 @@ object ChapterSummary {
     fun keyOf(t: RToken, engine: LanguageModule): String? = when {
         engine is ZhEngine -> t.text
         t.pinyin == com.hanreader.app.lang.IN_PHRASE -> null
-        ' ' in t.pinyin -> t.pinyin
-        // «poder/сущ.»: the noun reading of a word; «Знаю» is about the word.
-        t.pinyin.isNotEmpty() -> com.hanreader.app.lang.ContextRules.key(t.pinyin).substringBefore('/')
+        // Only the lexical key can identify a phrase. A contextual gloss after # may contain spaces.
+        t.pinyin.isNotEmpty() -> ContextRules.key(t.pinyin).let { if (' ' in it) it else it.substringBefore('/') }
         else -> engine.lemma(t.text)
     }
 
@@ -120,20 +120,12 @@ object ChapterSummary {
                 }
                 val phrase = ' ' in key
                 if (!phrase && (t.text.firstOrNull()?.isUpperCase() == true && ti > 0)) continue // a name inside a sentence
+                val end = if (phrase) tokens[phraseLastIndex(tokens, ti)].end else t.end
                 val a = acc.getOrPut(key) {
-                    val end = if (phrase) {
-                        var j = ti
-                        var k = ti + 1
-                        while (k < tokens.size && (tokens[k].kind != TokenKind.HAN || tokens[k].pinyin == com.hanreader.app.lang.IN_PHRASE)) {
-                            if (tokens[k].kind == TokenKind.HAN) j = k
-                            k++
-                        }
-                        j
-                    } else ti
-                    Acc(key, b.text.substring(t.start, tokens[end].end), phrase, bi, ti)
+                    Acc(key, b.text.substring(t.start, end), phrase, bi, ti)
                 }
                 a.count++
-                a.places += Place(bi, ti, if (phrase) phraseEnd(tokens, ti) else t.end)
+                a.places += Place(bi, ti, end)
                 if (glossFor == null || glossOf(glossFor, t, bi) != null) a.hinted++
             }
         }
@@ -154,16 +146,6 @@ object ChapterSummary {
         return (words + phrases).map { if (it.key in tapped) it.copy(tapped = true) else it }.toList()
     }
 
-    /** Where a phrase that starts at token [start] ends: its last word (the others are IN_PHRASE). */
-    private fun phraseEnd(tokens: List<RToken>, start: Int): Int {
-        var end = tokens[start].end
-        var k = start + 1
-        while (k < tokens.size && (tokens[k].kind != TokenKind.HAN || tokens[k].pinyin == com.hanreader.app.lang.IN_PHRASE)) {
-            if (tokens[k].kind == TokenKind.HAN) end = tokens[k].end
-            k++
-        }
-        return end
-    }
 }
 
 /** «Итог главы: 12 слов и 3 выражения →» at the end of a chapter. */

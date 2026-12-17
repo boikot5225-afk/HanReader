@@ -70,21 +70,23 @@ private const val AUTO_BATCHES = 3
 class AiVisibleCheck(val fragment: AiFragment, val canStart: suspend () -> Boolean, val stillValid: suspend () -> Boolean)
 
 internal data class AiWordLocation(
-    val source: String, val block: Int, val start: Int, val end: Int, val model: String
+    val source: String, val block: Int, val start: Int, val end: Int, val model: String,
+    val strategy: String? = null
 ) {
     fun covers(word: AiWordLocation): Boolean =
-        source == word.source && block == word.block && model == word.model && start <= word.start && end >= word.end
+        source == word.source && block == word.block && model == word.model &&
+            strategy == word.strategy && start <= word.start && end >= word.end
 
     companion object {
-        fun book(id: Long, chapter: Int, block: Int, start: Int, end: Int, model: String) =
-            AiWordLocation("book:$id:$chapter", block, start, end, model)
+        fun book(id: Long, chapter: Int, block: Int, start: Int, end: Int, model: String, strategy: String? = null) =
+            AiWordLocation("book:$id:$chapter", block, start, end, model, strategy)
     }
 }
 
 private fun AiFragment.wordLocations(model: String) = terms.map { term ->
     val article = articleKey
-    if (article != null) AiWordLocation(article, block, term.start, term.end, model)
-    else AiWordLocation.book(book, chapter, block, term.start, term.end, model)
+    if (article != null) AiWordLocation(article, block, term.start, term.end, model, strategy)
+    else AiWordLocation.book(book, chapter, block, term.start, term.end, model, strategy)
 }
 
 internal data class AiWordFeedback(
@@ -438,7 +440,8 @@ class AiRepository(
             val rows = first[i]?.rows ?: continue
             val candidates = f.terms.mapNotNull { t ->
                 val row = rows.singleOrNull { it.termStart == t.start && it.termEnd == t.end && it.translation != null }
-                row?.let { t.id to it }
+                row?.takeIf { !c.useSelectivePro || IndependentTranslation.needsReview(f, t, it) }
+                    ?.let { t.id to it }
             }.toMap()
             if (candidates.isNotEmpty() && item.canStart() && item.stillValid() && exists(f)) {
                 review[i] = f.copy(terms = f.terms.filter { it.id in candidates }, review = candidates)
@@ -717,7 +720,7 @@ class AiRepository(
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { _message.value = (e as? AiFailure)?.userMessage ?: "Не удалось проверить подключение." }
     }
-    suspend fun setState(key: String, state: String) {
+    suspend fun setState(key: String, state: String, independent: Boolean = false) {
         require(state in setOf("accepted", "rejected"))
         try { db.withTransaction { dao.get(key)?.let {
             if (state == "accepted" && (it.translation != null || it.pinyin != null)) {
@@ -726,7 +729,7 @@ class AiRepository(
             } else {
                 dao.stateSpan(it.bookId, it.contextHash, it.start, it.end, state, it.articleKey)
                 // A rejected name stops being applied to the rest of the book.
-                if (state == "rejected") forget(it.bookId, it.original)
+                if (state == "rejected" && !independent) forget(it.bookId, it.original)
             }
         } } }
         catch (e: CancellationException) { throw e }

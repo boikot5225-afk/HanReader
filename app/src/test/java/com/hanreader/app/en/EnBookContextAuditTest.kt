@@ -91,7 +91,7 @@ class EnBookContextAuditTest {
         assertEquals(listOf("I had"),c.en)
         assertTrue(c.ru.first().startsWith("я"))
         assertTrue(c.ru.first().contains("перфект"))
-        assertNull(card("I'd written.","I'd").first.contextMeaning)
+        assertEquals("я (I had)", card("I'd written.","I'd").first.contextMeaning)
         val ambiguous=card("I'd read.","I'd").second
         assertEquals(setOf("I had","I would"),ambiguous.en.toSet())
         assertEquals(2,ambiguous.ru.size)

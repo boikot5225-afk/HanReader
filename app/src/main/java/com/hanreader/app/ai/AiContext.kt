@@ -1,5 +1,6 @@
 package com.hanreader.app.ai
 
+import com.hanreader.app.lang.ContextRules
 import com.hanreader.app.ja.JaEngine
 import com.hanreader.app.ja.JaScript
 import com.hanreader.app.ja.JaText
@@ -18,17 +19,20 @@ internal fun bookContext(book: com.hanreader.app.BookEntity, config: AiConfig): 
         .map { it.trim().take(160).dropLastWhile(Char::isHighSurrogate) }
         .filter { it.isNotBlank() }.joinToString(" — ").ifBlank { null }
 
-data class AiTerm(val id: String, val original: String, val lemma: String, val base: String,
-    val start: Int, val end: Int, val sentence: String, val reading: String? = null,
-    val surfaceReading: String? = null, val checkFurigana: Boolean = false)
 data class AiFragment(val book: Long, val chapter: Int, val block: Int, val resource: String,
     val text: String, val previous: String, val next: String, val variant: String,
     val manualHash: String, val terms: List<AiTerm>, val boundaries: Set<Int>,
     val protected: List<IntRange> = emptyList(), val language: String = "es-ES",
     val readings: Map<Int, String> = emptyMap(), val articleKey: String? = null,
     val review: Map<String, AiCheck> = emptyMap(), val bookInfo: String? = null, val strategy: String? = null) {
-    val contextHash: String get() = AiContext.hash(JSONArray(listOf(book, resource, chapter, block,
-        text, previous, next, variant, manualHash, AiContext.rules(language)) + listOfNotNull(bookInfo) + listOfNotNull(strategy?.let { listOf("translation-strategy", it) })).toString())
+    // Only immutable constructor fields contribute. A copy with a different strategy or
+    // context gets its own digest. All words in the same fragment share this computation.
+    val contextHash: String by lazy {
+        val fields = listOf(book, resource, chapter, block, text, previous, next, variant, manualHash,
+            AiContext.rules(language)) + listOfNotNull(bookInfo) +
+            listOfNotNull(strategy?.let { listOf("translation-strategy", it) })
+        AiContext.hash(JSONArray(fields).toString())
+    }
     fun key(term: AiTerm, model: String, legacy: Boolean = false): String {
         val parts = mutableListOf<Any>(contextHash, model, term.start, term.end, term.original, term.lemma, term.base)
         term.reading?.let { parts += it }
@@ -116,8 +120,17 @@ object AiContext {
     fun supports(language: String) = language in setOf("es-ES", "en-US", "zh-CN", "ja-JP")
     const val BATCH = 20
     const val MAX_PARAGRAPH = 6000
-    fun hash(text: String): String = MessageDigest.getInstance("SHA-256").digest(text.toByteArray())
-        .joinToString("") { "%02x".format(it) }
+    private const val HEX = "0123456789abcdef"
+    fun hash(text: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(text.toByteArray())
+        return buildString(digest.size * 2) {
+            for (byte in digest) {
+                val value = byte.toInt() and 0xff
+                append(HEX[value ushr 4])
+                append(HEX[value and 15])
+            }
+        }
+    }
 
     fun manual(book: Long, chapter: Int, block: Int, token: RToken, engine: LanguageModule,
                meanings: Map<String, String>): String? =
@@ -128,7 +141,7 @@ object AiContext {
     fun build(book: Long, chapter: ChapterContent, blockIndex: Int, resource: String, engine: LanguageModule,
               meanings: Map<String, String>, variant: String,
               glosses: Map<String, String>? = null, range: IntRange? = null,
-              includeMissing: Boolean = false, bookInfo: String? = null): AiFragment? {
+              includeMissing: Boolean = false, bookInfo: String? = null, includeNested: Boolean = false): AiFragment? {
         val block = chapter.blocks.getOrNull(blockIndex) as? ReaderBlock.Text ?: return null
         if (!supports(engine.info.tag)) return null
         if (block.heading || block.text.length > MAX_PARAGRAPH) return null
@@ -166,13 +179,14 @@ object AiContext {
             if (token.kind != TokenKind.HAN || token.pinyin == IN_PHRASE) continue
             // Japanese particles and auxiliaries alone (は, が, です) are not worth a paid check unless chosen.
             if (range == null && engine is JaEngine && engine.isFunctionWord(token.text)) continue
-            var end = token.end
-            if (!chinese && ' ' in token.pinyin) {
-                for (next in block.tokens.drop(ti + 1)) {
-                    if (next.kind == TokenKind.HAN && next.pinyin != IN_PHRASE) break
-                    if (next.kind == TokenKind.HAN) end = next.end
-                }
-            }
+            // A grouped request must not contain overlapping targets. Cache validation also
+            // needs the inner pronoun because the reader can tap it on its own.
+            if (!includeNested && terms.lastOrNull()?.let { it.end > token.start } == true) continue
+            val last = if (!chinese && ' ' in ContextRules.key(token.pinyin))
+                phraseLastIndex(block.tokens, ti) else ti
+            if (range != null && last > ti && range.first >= token.end && range.last < block.tokens[last].start)
+                continue
+            var end = block.tokens[last].end
             if (range != null && (end <= range.first || token.start > range.last)) continue
             if (range != null) end = maxOf(end, range.last + 1)
             if (protected.any { it.first < end && it.last >= token.start }) continue
@@ -208,7 +222,10 @@ object AiContext {
         var i = blockIndex + step
         while (i in chapter.blocks.indices) {
             val b = chapter.blocks[i] as? ReaderBlock.Text
-            if (b != null && b.shown.isNotBlank()) return if (step < 0) b.shown.takeLast(700) else b.shown.take(700)
+            if (b != null && b.shown.isNotBlank()) {
+                return if (step < 0) b.shown.takeLast(700).dropWhile(Char::isLowSurrogate)
+                else b.shown.take(700).dropLastWhile(Char::isHighSurrogate)
+            }
             i += step
         }
         return ""
@@ -514,6 +531,8 @@ object AiContext {
                                 translation: String, unit: String?, proposal: AiCheck?): Boolean {
         val gloss = translation.substringBefore('(').trim()
         val expanded = start < term.start || source.length > term.end - term.start
+        if (!expanded && fragment.strategy != null &&
+            TranslationReview.suspectSingleWord(fragment.language, term, translation)) return true
         if (fragment.language == "zh-CN") {
             // When the model re-checks a dictionary entry, a preposition alone cannot
             // replace both the recipient pronoun and the predicate in 给 + pronoun + verb.

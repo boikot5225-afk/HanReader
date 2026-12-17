@@ -1,6 +1,10 @@
 package com.hanreader.app.ai
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -101,12 +105,28 @@ fun AiSettingsDialog(onClose: () -> Unit) {
                 Text("Для независимого перевода сохрани модель deepseek-flash.", style = MaterialTheme.typography.bodySmall)
             }
             if (c.useIndependent) {
-                Row {
-                    Switch(c.useIndependentPro,
-                        onCheckedChange = { ai.settings.update(c.copy(independentPro = it)) })
-                    Text("Передавать расхождения в V4 Pro", Modifier.padding(12.dp))
+                Text("Проверка расхождений", style = MaterialTheme.typography.titleSmall)
+                val choices = listOf("Только Flash", "V4 Pro выборочно", "V4 Pro для всех расхождений в пакете")
+                val selected = when {
+                    c.useSelectivePro -> 1
+                    c.useIndependentPro -> 2
+                    else -> 0
                 }
-                Text("Если переводы различаются, Pro получит контекст и оба варианта. На одно действие или экран отправляется не более одного дополнительного платного пакета в пределах дневного лимита. Остальные подсказки останутся у Flash. Тариф Pro выше.",
+                Column(Modifier.selectableGroup()) {
+                    choices.forEachIndexed { index, label ->
+                        Row(Modifier.fillMaxWidth().selectable(
+                            selected = selected == index, role = Role.RadioButton,
+                            onClick = {
+                                if (selected != index) ai.settings.update(c.copy(
+                                    independentPro = index != 0, selectivePro = index == 1))
+                            }
+                        ).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(selected = selected == index, onClick = null)
+                            Text(label, Modifier.padding(start = 12.dp))
+                        }
+                    }
+                }
+                Text("V4 Pro получает контекст и оба перевода. Тариф выше, за одно действие или экран отправляется до одного дополнительного платного пакета в пределах дневного лимита. При выборочной проверке Pro получает только отмеченные приложением расхождения, например имена и выражения. Это может сэкономить токены, но часть ошибок останется.",
                     style = MaterialTheme.typography.bodySmall)
                 Text("При отключении независимого перевода снова действуют настройки ниже.",
                     style = MaterialTheme.typography.bodySmall)

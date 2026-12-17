@@ -1,5 +1,6 @@
 package com.hanreader.app.reader
 
+import com.hanreader.app.lang.ContextRules
 import com.hanreader.app.ai.AiCheck
 import com.hanreader.app.lang.IN_PHRASE
 import com.hanreader.app.lang.LanguageModule
@@ -57,7 +58,7 @@ class ChapterMeanings(
     /** The meaning of token [t] of paragraph [block]; [end] past [t] for a phrase that starts with it. */
     fun at(block: Int, t: RToken, end: Int = t.end): PlaceMeaning {
         // A word inside a phrase (dar in «dar cuenta de»), asked about as a word: the word's own meaning.
-        val inPhrase = !zh && end == t.end && (t.pinyin == IN_PHRASE || ' ' in t.pinyin)
+        val inPhrase = !zh && end == t.end && (t.pinyin == IN_PHRASE || ' ' in ContextRules.key(t.pinyin))
         user(block, t, inPhrase)?.let { return PlaceMeaning(it, MeaningSource.USER) }
         val row = rows[Triple(block, t.start, end)]
         when (row?.state) {

@@ -77,8 +77,8 @@ internal fun AiExplainPanel(language: String, variant: String, text: String, par
     val c by ai.settings.config.collectAsState()
     val usage by ai.repository.usage.collectAsState()
     val scope = rememberCoroutineScope()
-    val payload = remember(language, variant, text, paragraph, focus, bookInfo, c.shareBookInfo, chapter, blockIndex) {
-        AiExplain.payload(language, variant, text, paragraph, focus, chapter, blockIndex)?.apply {
+    val payload = remember(language, variant, text, paragraph, focus, focusRange, bookInfo, c.shareBookInfo, chapter, blockIndex) {
+        AiExplain.payload(language, variant, text, paragraph, focus, chapter, blockIndex, focusRange)?.apply {
             if (c.shareBookInfo && bookInfo != null) put("book_info", bookInfo)
         }
     }
@@ -94,7 +94,7 @@ internal fun AiExplainPanel(language: String, variant: String, text: String, par
         when {
             r != null -> {
                 AiExplanationView(r) { part ->
-                    val range = focusRange?.let { AiExplain.occurrence(part.text, paragraph, it) }
+                    val range = focusRange?.let { AiExplain.applicableRange(part, r, paragraph, it) }
                     val gloss = AiExplain.glossOf(part)
                     if (enabled && useGloss != null && range != null && gloss != null) {
                         TextButton(enabled = !loading && applied != (range to gloss), onClick = {

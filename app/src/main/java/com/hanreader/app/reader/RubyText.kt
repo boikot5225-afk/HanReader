@@ -1,5 +1,6 @@
 package com.hanreader.app.reader
 
+import com.hanreader.app.lang.ContextRules
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -746,7 +747,10 @@ internal fun fadingGlosses(chapter: ChapterContent, glossFor: Map<String, String
         (b as? ReaderBlock.Text)?.tokens?.forEachIndexed { ti, t ->
             // The reader's meaning for this place is always drawn.
             if (t.kind == TokenKind.HAN && "@$bi:${t.start}" in glossFor) keep += ti
-            else if (t.kind == TokenKind.HAN && glossOf(glossFor, t, bi) != null && (bi < fromBlock || seen.merge(if (' ' in t.pinyin) t.pinyin else t.text, 1, Int::plus)!! <= repeats)) keep += ti
+            else if (t.kind == TokenKind.HAN && glossOf(glossFor, t, bi) != null) {
+                val key = ContextRules.key(t.pinyin).takeIf { ' ' in it } ?: t.text
+                if (bi < fromBlock || seen.merge(key, 1, Int::plus)!! <= repeats) keep += ti
+            }
         }
         out[bi] = keep
     }

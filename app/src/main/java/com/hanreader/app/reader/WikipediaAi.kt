@@ -39,7 +39,7 @@ internal fun rememberWikipediaAi(ai: ContextAi, reading: WikiReading?, engine: L
         catch (_: Exception) { repo.notice("Не удалось подготовить кеш ИИ. Словарь доступен без проверки.") }
     }
     val validationKey = remember(reading?.document?.key, reading?.textChapter?.blocks, rows, engine, meanings, appearance.script, appearance.esVariant,
-        config.model, config.useIndependent, config.useIndependentPro, enabled) { Any() }
+        config.model, config.useIndependent, config.useIndependentPro, config.useSelectivePro, enabled) { Any() }
     val validated by produceState<Pair<Any, List<AiCheck>>?>(null, validationKey) {
         value = validationKey to if (!enabled || reading == null || engine == null) emptyList() else withContext(Dispatchers.Default) {
             WikiAiContext.applicable(reading, engine, meanings, appearance, rows, config.model, config)
@@ -89,7 +89,7 @@ internal fun rememberWikipediaAi(ai: ContextAi, reading: WikiReading?, engine: L
     return WikiAiState(valid, enabled && attached, busy,
         check = { block, range ->
             if (enabled && attached && reading != null && engine != null && manualJob?.isActive != true) {
-                val word = AiWordLocation(reading.document.key, block, range.first, range.last + 1, config.model)
+                val word = AiWordLocation(reading.document.key, block, range.first, range.last + 1, config.model, config.translationStrategy(engine.info.tag))
                 manualJob = scope.launch { try {
                     val fragment = withContext(Dispatchers.Default) { WikiAiContext.build(reading, block, engine, meanings, appearance, range = range) }
                     if (fragment == null) repo.noticeWord(word, "Выделение защищено своим переводом или не подходит для контекстной проверки.")
