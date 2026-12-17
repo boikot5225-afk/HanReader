@@ -515,7 +515,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     // Freeze each decision while the viewport stays still. Reserve ruby space even when hiding it.
     val adaptivePage = if (adaptive) rememberAdaptivePage(encounterSource, chapter, engine, encounterSpans,
         ready, cardsByWord, known, marked, knownHere, hintFor, requests,
-        appearance.gloss == GlossMode.UNKNOWN, appearance.glossFade && historyEnabled()) else null
+        appearance.gloss == GlossMode.UNKNOWN, names, appearance.glossFade && historyEnabled()) else null
     val presentedGlosses = remember(readyGlosses, adaptivePage) {
         if (readyGlosses == null || adaptivePage == null) readyGlosses else {
             val extra = buildMap<String, String> {
