@@ -1,0 +1,42 @@
+name: Publish verified Amauta Reader 0.46.0
+on:
+  push:
+    branches: [review/publish-amauta-0.46.0]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_REPO: boikot5225-afk/HanReader
+      SOURCE: f6f8cda7adad7e34d5409e5f65f1ea5c1420e4c8
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check source, signing job and signed APK digest
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/runs/50148906854" | jq -e --arg sha "$SOURCE" '.head_sha == $sha and .conclusion == "success" and .name == "HanReader Android CI"'
+          gh run download 50148906854 -n hanreader-signed-release-apk
+          echo 'd9772404266448b85f3ffaa8cc0ba3169b31c24f4445cadae81cda7d06340a9c  app-release.apk' | sha256sum -c -
+          mv app-release.apk Amauta-Reader-0.46.0.apk
+      - name: Publish standalone prerelease
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'NOTES'
+          **Amauta Reader 0.46.0 для Android** · предварительный выпуск
+
+          Скачайте `Amauta-Reader-0.46.0.apk` из раздела Assets и установите поверх 0.45.2. Сохраните резервную копию библиотеки перед обновлением.
+
+          - Одно подключение устройства для контекстного ИИ DeepSeek и китайской озвучки Kokoro.
+          - Восемь голосов для китайских книг, кэш на телефоне и переход на Android при недоступности сервера.
+          - Режим «Над незнакомыми» учитывает статус слова после применения контекстных исправлений.
+
+          В библиотеке откройте «Сервер Amauta · DeepSeek и Kokoro» и введите одноразовый код администратора. Код действует десять минут. Выбор голоса и разрешение на отправку текста в DeepSeek включаются отдельно. Онлайн-функции доступны только для привязанных устройств. Чтение книг и встроенный словарь работают без подключения.
+
+          После успешной привязки приложение удаляет старые локальные ключи DeepSeek и Kokoro. Сохраните доступ к своему аккаунту DeepSeek. Не публикуйте коды и ключи.
+
+          SHA-256 `d9772404266448b85f3ffaa8cc0ba3169b31c24f4445cadae81cda7d06340a9c`
+          NOTES
+          gh release create amauta-0.46.0 Amauta-Reader-0.46.0.apk --target "$SOURCE" --title 'Amauta Reader 0.46.0' --notes-file notes.md --prerelease --latest=false
