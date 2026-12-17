@@ -1,9 +1,16 @@
 package com.hanreader.app
 
 import androidx.compose.ui.test.ComposeTimeoutException
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.printToString
+import androidx.compose.ui.test.swipeLeft
 
 /**
  * Waits like [ComposeTestRule.waitUntil]; on a timeout the failure says what was on the screen and
@@ -20,5 +27,45 @@ fun ComposeTestRule.waitOrExplain(what: String, timeoutMs: Long, condition: () -
         }.getOrElse { "(no log: $it)" }
         val mem = Runtime.getRuntime().let { "heap used ${(it.totalMemory() - it.freeMemory()) shr 20} MB of max ${it.maxMemory() shr 20} MB" }
         throw AssertionError("Timed out after $timeoutMs ms waiting for: $what\n$mem\n--- screen ---\n$screen\n--- log ---\n$log", e)
+    }
+}
+
+/** Room may still be delivering the import. A LazyColumn does not compose off-screen covers. */
+internal fun ComposeTestRule.openImportedBook(title: String) {
+    val cover = hasText(title) and hasClickAction()
+    waitOrExplain("clickable library entry for $title", 30_000) {
+        try {
+            onNode(hasScrollToIndexAction()).performScrollToNode(cover)
+            true
+        } catch (_: AssertionError) {
+            // The library can still be showing its empty state on the first pass.
+            false
+        }
+    }
+    onNode(cover).performClick()
+}
+
+/** The pager also composes neighbours, including a chapter transition page with a duplicate footer. */
+private fun ComposeTestRule.visibleText(text: String, substring: Boolean = false): Boolean =
+    onAllNodes(hasText(text, substring = substring)).fetchSemanticsNodes().any {
+        !it.boundsInRoot.isEmpty
+    }
+
+internal fun ComposeTestRule.turnFirstPage(firstChapter: String, nextChapter: String) {
+    waitOrExplain("first page of $firstChapter", 60_000) {
+        visibleText(firstChapter) && visibleText("1 / ", substring = true)
+    }
+    val crossesChapter = visibleText("1 / 1")
+    // Stay clear of the system Back gesture at the screen edge.
+    onRoot().performTouchInput { swipeLeft(startX = width * 0.8f, endX = width * 0.2f) }
+    // A single-page chapter starts asynchronous loading. Compose idle alone misses this transition.
+    if (crossesChapter) {
+        waitOrExplain("first page of $nextChapter", 60_000) {
+            visibleText(nextChapter) && visibleText("1 / ", substring = true)
+        }
+    } else {
+        waitOrExplain("second page of $firstChapter", 15_000) {
+            visibleText(firstChapter) && visibleText("2 / ", substring = true)
+        }
     }
 }

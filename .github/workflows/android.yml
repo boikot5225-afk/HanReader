@@ -4,7 +4,7 @@ on:
     # main and the working branches: every change gets a tested APK.
     # es (the Spanish app), amauta (Amauta Reader: Spanish and Chinese), experiment/** and claude/**: tests and an APK artifact only,
     # never the public beta of the Chinese app.
-    branches: [main, 'ccr-*', es, amauta, 'experiment/**', 'claude/**']
+    branches: [amauta-dev, main, 'ccr-*', es, amauta, 'experiment/**', 'claude/**']
   workflow_dispatch:
     inputs:
       publish_run_id:

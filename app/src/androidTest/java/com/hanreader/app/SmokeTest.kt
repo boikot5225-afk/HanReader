@@ -8,7 +8,6 @@ import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeUp
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -60,25 +59,17 @@ class SmokeTest {
         setLanguage(app, Languages.CHINESE.tag)
         val scenario = ActivityScenario.launch(MainActivity::class.java)
         try {
-        importDemoBook()
-        // The library shows the book; open it.
-        compose.waitOrExplain("hasText(蓝色的书)", 30_000) { compose.onAllNodes(hasText("蓝色的书")).fetchSemanticsNodes().isNotEmpty() }
-        // On a small screen the card can sit under the bottom bar: scroll the library to its end first.
-        repeat(3) { compose.onRoot().performTouchInput { swipeUp(startY = height * 0.7f, endY = height * 0.3f) }; compose.waitForIdle() }
-        compose.onAllNodes(hasText("蓝色的书"))[0].performClick()
-        // The reader: the running header with the chapter title (the text itself is drawn, not semantic).
-        compose.waitOrExplain("hasText(第一章　雨夜书店)", 60_000) { compose.onAllNodes(hasText("第一章　雨夜书店")).fetchSemanticsNodes().isNotEmpty() }
-        // Swipes start inside the screen: from the very edge, Android 10+ takes them as the system Back gesture.
-        compose.onRoot().performTouchInput { swipeLeft(startX = width * 0.8f, endX = width * 0.2f) }
-        compose.waitForIdle()
-        // A vertical swipe opens the menu.
-        compose.onRoot().performTouchInput { swipeUp(startY = height * 0.7f, endY = height * 0.3f) }
-        compose.waitOrExplain("hasContentDescription(Назад в библиотеку)", 15_000) { compose.onAllNodes(hasContentDescription("Назад в библиотеку")).fetchSemanticsNodes().isNotEmpty() }
-        compose.onAllNodes(hasContentDescription("Назад в библиотеку"))[0].performClick()
-        // Back in the library: the settings and «О приложении».
-        compose.waitOrExplain("hasContentDescription(Настройки)", 15_000) { compose.onAllNodes(hasContentDescription("Настройки")).fetchSemanticsNodes().isNotEmpty() }
-        compose.onAllNodes(hasContentDescription("Настройки"))[0].performClick()
-        compose.waitOrExplain("hasText(Готово)", 15_000) { compose.onAllNodes(hasText("Готово")).fetchSemanticsNodes().isNotEmpty() }
+            importDemoBook()
+            compose.openImportedBook("蓝色的书")
+            compose.turnFirstPage("第一章　雨夜书店", "第二章　会说话的书")
+            // A vertical swipe opens the menu.
+            compose.onRoot().performTouchInput { swipeUp(startY = height * 0.7f, endY = height * 0.3f) }
+            compose.waitOrExplain("hasContentDescription(Назад в библиотеку)", 15_000) { compose.onAllNodes(hasContentDescription("Назад в библиотеку")).fetchSemanticsNodes().isNotEmpty() }
+            compose.onAllNodes(hasContentDescription("Назад в библиотеку"))[0].performClick()
+            // Back in the library: the settings and «О приложении».
+            compose.waitOrExplain("hasContentDescription(Настройки)", 15_000) { compose.onAllNodes(hasContentDescription("Настройки")).fetchSemanticsNodes().isNotEmpty() }
+            compose.onAllNodes(hasContentDescription("Настройки"))[0].performClick()
+            compose.waitOrExplain("hasText(Готово)", 15_000) { compose.onAllNodes(hasText("Готово")).fetchSemanticsNodes().isNotEmpty() }
         } finally {
             scenario.close()
             setLanguage(app, Languages.default.tag)

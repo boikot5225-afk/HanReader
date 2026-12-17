@@ -3,13 +3,7 @@ package com.hanreader.app
 import android.app.Application
 import android.content.Context
 import android.net.Uri
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
-import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.swipeLeft
-import androidx.compose.ui.test.swipeUp
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -54,24 +48,18 @@ El edificio de la aduana era una construcción antigua, de piedra gris, con vent
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val app = instrumentation.targetContext.applicationContext as Application
         setLanguage(app, Languages.SPANISH.tag)
+        val scenario = ActivityScenario.launch(MainActivity::class.java)
         try {
-            val scenario = ActivityScenario.launch(MainActivity::class.java)
             val file = File(app.cacheDir, "La lluvia.txt").apply { writeText(text) }
             val done = CountDownLatch(1)
             var result: Result<Long>? = null
             instrumentation.runOnMainSync { ReaderViewModel(app).importBook(Uri.fromFile(file)) { result = it; done.countDown() } }
             assertTrue("import finished", done.await(60, TimeUnit.SECONDS))
             assertTrue("imported: $result", result!!.isSuccess)
-            compose.waitOrExplain("hasText(La lluvia)", 30_000) { compose.onAllNodes(hasText("La lluvia")).fetchSemanticsNodes().isNotEmpty() }
-            // On a small screen the card can sit under the bottom bar: scroll the library to its end first.
-            repeat(3) { compose.onRoot().performTouchInput { swipeUp(startY = height * 0.7f, endY = height * 0.3f) }; compose.waitForIdle() }
-            compose.onAllNodes(hasText("La lluvia"))[0].performClick()
-            // The reader: the running header with the chapter title (the dictionary has loaded).
-            compose.waitOrExplain("hasText(Capítulo 1)", 60_000) { compose.onAllNodes(hasText("Capítulo 1")).fetchSemanticsNodes().isNotEmpty() }
-            compose.onRoot().performTouchInput { swipeLeft(startX = width * 0.8f, endX = width * 0.2f) }
-            compose.waitForIdle()
-            scenario.close()
+            compose.openImportedBook("La lluvia")
+            compose.turnFirstPage("Capítulo 1", "Capítulo 2")
         } finally {
+            scenario.close()
             setLanguage(app, Languages.default.tag)
         }
     }
