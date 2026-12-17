@@ -1,0 +1,39 @@
+name: Publish verified Amauta Reader 0.46.1
+on:
+  push:
+    branches: [review/publish-amauta-0.46.1]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_REPO: boikot5225-afk/HanReader
+      SOURCE: 9a80d03c315758c075537d6be0320071ecbc598b
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check source, signing job and signed APK digest
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/runs/50156145287" | jq -e --arg sha "$SOURCE" '.head_sha == $sha and .conclusion == "success" and .name == "HanReader Android CI"'
+          gh run download 50156145287 -n hanreader-signed-release-apk
+          echo '6cea522907829f9e957697360aadf214925fc35710455d6bb6fda968623cfebb  app-release.apk' | sha256sum -c -
+          mv app-release.apk Amauta-Reader-0.46.1.apk
+      - name: Publish standalone prerelease
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'NOTES'
+          **Amauta Reader 0.46.1 для Android** · предварительный выпуск
+
+          Установите Amauta-Reader-0.46.1.apk поверх 0.46.0. Перед обновлением рекомендуем сделать резервную копию.
+
+          - В меню Aa можно включить перевод и пиньинь только для незнакомых слов, настроить размеры и на 15 секунд раскрыть подсказки. После закрытия словаря можно отменить отметку «Знаю».
+          - В меню голосов можно послушать восемь образцов Kokoro и очистить кеш. Для онлайн-озвучки нужна привязка устройства.
+          - В статистике доступны итоги дня и предложения для изучения с примерами из книг при включённой истории.
+          - Проверка доступа к DeepSeek и Kokoro без отправки текста книги. Дневной расход токенов на устройстве и оценка стоимости по вашим средним ценам.
+
+          SHA-256 6cea522907829f9e957697360aadf214925fc35710455d6bb6fda968623cfebb
+          NOTES
+          gh release create amauta-0.46.1 Amauta-Reader-0.46.1.apk --target "$SOURCE" --title 'Amauta Reader 0.46.1' --notes-file notes.md --prerelease --latest=false
