@@ -18,14 +18,34 @@ jobs:
           umask 077
           dir=$(mktemp -d)
           trap 'rm -rf -- "$dir"' EXIT
-          mapfile -t lines <<< "${BUNDLE//$'\r'/}"
+          python3 - "$dir" <<'PY'
+          import base64, ipaddress, os, pathlib, re, sys
+          folder = pathlib.Path(sys.argv[1])
+          raw = ''.join(os.environ.pop("BUNDLE").split())
+          if not raw:
+              sys.exit("Audit status: secret unavailable")
+          try:
+              # Accept the original file, flattened phone clipboard text, or Base64 of the file.
+              if "." not in raw:
+                  raw = "".join(base64.b64decode(raw, validate=True).decode("ascii").split())
+              match = re.fullmatch(r"([0-9.]+)\1ssh-ed25519([a-zA-Z0-9+/]{68})([a-zA-Z0-9+/]+=*)", raw)
+              if not match:
+                  sys.exit("Audit status: incomplete bundle")
+              address, public, private = match.groups()
+              host = str(ipaddress.IPv4Address(address))
+              if not ipaddress.ip_address(host).is_global:
+                  sys.exit("Audit status: address format")
+              key = base64.b64decode(private, validate=True)
+              if not key.startswith(b"-----BEGIN OPENSSH PRIVATE KEY-----"):
+                  sys.exit("Audit status: invalid key file")
+          except ValueError:
+              sys.exit("Audit status: invalid encoding")
+          (folder / "host").write_text(host)
+          (folder / "known_hosts").write_text(f"{host} ssh-ed25519 {public}\n")
+          (folder / "key").write_bytes(key)
+          PY
           unset BUNDLE
-          [[ ${#lines[@]} -ge 3 ]] || { echo "Audit status: missing bundle lines"; exit 1; }
-          host=${lines[0]}
-          [[ $host =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || { echo "Audit status: address format"; exit 1; }
-          [[ ${lines[1]} == "$host ssh-ed25519 "* ]] || { echo "Audit status: second line format"; exit 1; }
-          printf '%s\n' "${lines[1]}" > "$dir/known_hosts"
-          printf '%s' "${lines[@]:2}" | tr -d '[:space:]' | base64 -d > "$dir/key"
+          host=$(cat "$dir/host")
           ssh-keygen -y -P '' -f "$dir/key" >/dev/null 2>&1 || { echo "Audit status: invalid key file"; exit 1; }
           ssh-keygen -l -f "$dir/known_hosts" >/dev/null 2>&1 || { echo "Audit status: invalid host key"; exit 1; }
           report=$(ssh -F /dev/null -T -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$dir/known_hosts" -i "$dir/key" "amauta@$host" audit 2>"$dir/error") || {

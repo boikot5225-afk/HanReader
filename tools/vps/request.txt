@@ -1,1 +1,1 @@
-Check encrypted response and session banners
+Capacity audit with phone clipboard support
