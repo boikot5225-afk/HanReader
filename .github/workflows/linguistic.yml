@@ -1,0 +1,27 @@
+name: Amauta offline linguistics
+on:
+  push:
+    branches: ['review/**']
+    paths:
+      - 'app/src/main/**'
+      - 'tools/linguistic/**'
+      - '.github/workflows/linguistic.yml'
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python3 -m pip install lxml==5.4.0
+      - run: bash tools/linguistic/check.sh
