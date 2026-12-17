@@ -70,3 +70,16 @@ internal fun decideAdaptive(token: RToken, gloss: String?, cards: List<WordCard>
     }
     return AdaptiveDecision(hide, hideReading)
 }
+
+/** Apply after all dictionary, card, manual and AI overlays, including positional ones.
+ * A multiword gloss belongs to the expression, not to its first word. */
+internal class UnknownGlossFilter(
+    private val unknown: Set<String>,
+    private val known: Set<String>,
+    private val names: Set<String>
+) {
+    fun excludes(word: String, expression: String?, directlyKnown: Boolean): Boolean {
+        if (expression != null) return expression in names || expression in known || directlyKnown
+        return directlyKnown || word !in unknown || word in names || word in known
+    }
+}

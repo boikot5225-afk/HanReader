@@ -19,6 +19,19 @@ fun main(args: Array<String>) {
         cases++
     }
 
+    val filter = UnknownGlossFilter(setOf("真相", "看着", "了", "弄清"),
+        setOf("的", "了", "弄清事实"), setOf("平康", "侯贵平"))
+    expect("AI cannot reveal a known particle", filter.excludes("的", null, false))
+    expect("new mark overrides old chapter data", filter.excludes("了", null, false))
+    expect("known lemma overrides surface", filter.excludes("看着", null, true))
+    expect("a saved card cannot add a word to the unknown set", filter.excludes("材料", null, false))
+    expect("unknown gloss remains available", !filter.excludes("真相", null, false))
+    expect("known phrase stays hidden", filter.excludes("弄清", "弄清事实", false))
+    expect("unknown phrase independent of head", !filter.excludes("的", "的确如此", false))
+    expect("split name stays hidden", filter.excludes("侯", "侯贵平", false))
+    expect("no hints before vocabulary loads", UnknownGlossFilter(emptySet(), emptySet(), emptySet())
+        .excludes("了", null, false))
+
     val word = "行"
     val token = RToken(word, "xíng", TokenKind.HAN, 0, 1, true)
     val fresh = WordFamiliarity(word, 0, 0, 0, 0)

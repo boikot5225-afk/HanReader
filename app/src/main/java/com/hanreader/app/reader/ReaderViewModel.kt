@@ -216,6 +216,9 @@ class ReaderViewModel @JvmOverloads constructor(app: Application,
         .map { it.toHashSet() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
 
+    // StateFlow must emit even when the first loaded vocabulary is an empty set.
+    private object LoadingVocabulary : Set<String> by emptySet<String>()
+
     /** Everything the reader treats as known: marked words plus cards learned in reviews (30+ days). */
     val knownWords: StateFlow<Set<String>> = combine(knownDao.observeWords(lang), knownDao.observeUnknown(lang), studyCards) { marked, unknown, list ->
         val no = unknown.toHashSet()
@@ -225,7 +228,7 @@ class ReaderViewModel @JvmOverloads constructor(app: Application,
             removeAll(no)
         }
         KnownWords(words, no) as Set<String>
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LoadingVocabulary)
 
     /** How [word] is marked: "manual", "hsk3:4", "unknown"... or null. */
     fun knownMark(word: String) = knownDao.observe(lang, word)

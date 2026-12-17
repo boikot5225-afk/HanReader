@@ -294,7 +294,11 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     }
     val matcher = remember(known, engine) { KnownMatcher(known, engine) }
     // Words of this chapter treated as known (marked, learned or transparent compounds of them).
-    val knownHere = chapterWork(chapterScope, emptySet<String>(), matcher) { chapter?.let { matcher.knownIn(it) } ?: emptySet() }
+    val vocabulary = known as? KnownWords
+    val knownSnapshot = chapterWork<Set<String>?>(chapterScope, null, matcher) {
+        if (vocabulary == null) null else chapter?.let { matcher.knownIn(it) }
+    }
+    val knownHere = knownSnapshot.orEmpty()
     val bookWordsFlow = remember(book.entity.id) { vm.bookWords(book.entity.id) }
     val bookWords by bookWordsFlow.collectAsState(initial = emptyList())
     val userNames by vm.userNames.collectAsState()
@@ -388,10 +392,13 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
         if (lemmas.isEmpty() || eng == null || eng is ZhEngine) lemmas else chapterWords.filterTo(HashSet()) { eng.lemma(it) in lemmas }
     }
     val wantUnknown = appearance.markUnknown || appearance.gloss == GlossMode.UNKNOWN
-    val unknownSet = chapterWork(chapterScope, emptySet<String>(), chapterWords, knownHere, saved, names, wantUnknown) {
+    val unknownSet = chapterWork(chapterScope, emptySet<String>(), chapterWords, knownSnapshot, known, saved, names, wantUnknown, engine) {
         val eng = engine
-        if (!wantUnknown) emptySet()
-        else chapterWords.filterTo(HashSet()) { it !in knownHere && it !in saved && it !in names && (eng == null || !VocabularyStats.isName(it, eng)) }
+        if (!wantUnknown || knownSnapshot == null || vocabulary == null || eng == null) emptySet()
+        else chapterWords.filterTo(HashSet()) {
+            it !in knownHere && (it !in saved || it in vocabulary.unknown) &&
+                it !in names && !VocabularyStats.isName(it, eng)
+        }
     }
     // Words of the page whose card still shows its translation (Spanish habló: the card of hablar).
     val hintFor: Map<String, String> = chapterWork(chapterScope, emptyMap(), chapterWords, studyHints, names) {
@@ -549,8 +556,21 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
             if (extra.isEmpty()) readyGlosses else readyGlosses + extra
         }
     }
-    val hideKnownGloss: (Int, RToken) -> Boolean = remember(adaptivePage, hideOrdinary) {
-        { bi, t -> adaptivePage?.at(bi, t)?.hide ?: hideOrdinary(bi, t) }
+    // The same final decision drives both the drawn translation and exposure tracking.
+    val hideKnownGloss: (Int, RToken) -> Boolean = remember(adaptivePage, hideOrdinary,
+        appearance.gloss, unknownSet, known, names, ready.units, matcher, engine) {
+        val filter = if (appearance.gloss == GlossMode.UNKNOWN) UnknownGlossFilter(unknownSet, known, names) else null
+        val alphabetic = engine is com.hanreader.app.lang.AlphabeticModule
+        val hide: (Int, RToken) -> Boolean = { bi, t ->
+            val excluded = if (filter == null) false else {
+                val span = ready.units["$bi:${t.start}"]
+                val expression = span ?: t.phraseLemma ?: if (alphabetic)
+                    ContextRules.key(t.pinyin).substringBefore('/').takeIf { ' ' in it } else null
+                vocabulary == null || filter.excludes(t.text, expression, span == null && matcher.isDirectlyKnown(t))
+            }
+            excluded || (adaptivePage?.at(bi, t)?.hide ?: hideOrdinary(bi, t))
+        }
+        hide
     }
     // Extra glosses withheld by the adaptive policy never occupy space in RubyText.
     val hiddenExtra: (Int, RToken) -> Boolean = remember(adaptivePage) {

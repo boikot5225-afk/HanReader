@@ -524,7 +524,7 @@ fun RubyParagraph(
             translate(top = -offsetY) {
             for (g in laid.glosses) {
                 if (lines != null && ((g.lineTop / laid.lineHeight + 0.5f).toInt()) !in shown) continue
-                if (hideKnownGloss?.invoke(blockIndex, block.tokens[g.token]) == true) continue
+                if (g.token in noMarks || hideKnownGloss?.invoke(blockIndex, block.tokens[g.token]) == true) continue
                 drawText(g.layout, color = colors.gloss, topLeft = Offset(g.x, g.lineTop))
             }
             for (p in laid.items) {
