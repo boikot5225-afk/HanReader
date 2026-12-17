@@ -73,6 +73,8 @@ class FullBackupTest {
 
     @Test
     fun libraryRoundTrip() {
+        // Cache tests can leave synthetic book rows without files in the shared Robolectric DB.
+        cleanUp()
         val reader = ReaderViewModel(app)
         var imported: Result<Long>? = null
         reader.importBook(Uri.fromFile(sampleBook())) { imported = it }
