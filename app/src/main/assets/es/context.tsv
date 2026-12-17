@@ -39,3 +39,19 @@ corrido/сущ.	near:música,canción,componer,mexicano,tradición,origen,cantar
 saber	next:construir,comprender	уметь	способность, не знание факта
 blanqueo	near:dinero,cártel,droga,acusación,suiza	отмывание денег	финансы, не отбеливание ткани
 plaza	next:en & near:impuesto & near:mandar	территория контроля наркотрафика	контроль участка и сбор дани
+# 0.45.2 — local collocations and syntactic cues
+tocar	next:el,la,un,una & within:2:saxofón,saxo,guitarra,piano,violín,viola,flauta,trompeta,tambor,batería,contrabajo,arpa,clarinete,acordeón,violonchelo	играть на инструменте	музыкальное исполнение
+casco	next:viejo,antiguo,histórico & near:ciudad,pueblo,urbano,barrio,calle,centro,villa	исторический центр	часть города
+portero	within:6:vecino,edificio,portal,inmueble,inquilino	консьерж	жилой дом
+escuadra	next:de & within:2:barco,buque,navío,fragata,acorazado,destructor	эскадра	группа судов
+contar	prev:lo & before:se lo	рассказывать	рассказать это кому-либо
+contar	prev:lo & before:me lo	рассказывать	рассказать мне
+primero	next:página,plana,vez,fila,semana,parte,edición,etapa,visita	первый	порядковое числительное
+arrojar	prev:resultado,dato,cifra & next:por	полученный	результат исследования
+deshacer	within:4:niebla,bruma,neblina,nube,humo	рассеивать	рассеивание тумана или дыма
+pieza	after:de anticuario	антикварный предмет	антиквариат
+impulsor	prev:principal,el,un,gran	движущая сила	роль инициатора
+en	next:su,mi,tu,nuestra,vuestra & after:contra	против	оборот en su contra
+vecino	prev:mesa,casa,habitación,pueblo,país,ciudad,calle,barrio,isla,ría,edificio,apartamento	соседний	определение места
+boca	before:con la palabra en la & near:dejar	не дав договорить	оставить собеседника на полуслове
+de	prev:las & within:10:llamadas & next:los,las	от	источник звонков при пропуске существительного

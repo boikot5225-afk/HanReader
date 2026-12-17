@@ -21,6 +21,7 @@ read	地	!prev	dì
 read	地	prev=慢慢,轻轻,悄悄,静静,默默,渐渐,重重 & next-any:、，,	de	перечисление после наречия не меняет частицу на землю
 read	地	!next	dì
 read	地	next:上下里面板毯底方区点图球址位带铁窖狱震洞道形步主	dì	在地上, 地板
+read	地	prev:扭摆晃摇挪跳蹦 & earlier:左,右 & next	de	左摇右扭地听
 read	地	long-prev	de	不耐烦地问
 read	地	prev0:$ADVERB	de	慢地, 轻地
 read	地	*	dì
@@ -75,6 +76,7 @@ read	空	prev:有没抽得	kòng	有空
 read	空	next=儿	kòng
 read	干	prev:很太晒烤吹擦喝流哭榨洗烘变挺风晾抹舔蒸烧	gān	晒干
 read	倒	next:在地下	dǎo	倒在地上
+read	背	prev=起,着,直,了 & earlier:弓,挺,驼,佝偻	bèi	弓起背走路
 read	背	next:起包走回	bēi	背起
 read	量	prev:一	liáng	量一量
 read	量	next:一了体血身尺	liáng	量体温
@@ -87,6 +89,7 @@ read	了	prev=不	liǎo	受不了
 read	削	*	xiāo
 read	似	next:的	-	似的 shìde
 read	似	*	sì
+read	弹	prev=拆	dàn	拆弹
 read	弹	next:琴钢吉奏起了着过一	tán	弹琴
 read	系	next:上好着紧鞋领带住	jì	系鞋带
 read	盛	next:饭汤水满粥菜了	chéng	盛饭
@@ -165,3 +168,71 @@ sense	安检	prev=过	досмотр	过安检
 sense	几点	after:(?:冷雨|雨滴|雨水|雨点|细雨|小雨|春雨|秋雨)	несколько капель	几点冷雨
 # A disparaging description of an inexperienced passenger requires both cues.
 sense	土人	prev=的 & earlier:第一次,头一次,初次 & earlier:地铁	деревенщина (пренебр.)	第一次坐地铁的土人
+
+# Time, appearance and titles.
+sense	周	prev=这,本,下,上,每,哪,那,两,几,一,三,四,五,六,七,八,九,十 & !next:围边转长	неделя	这周
+sense	单薄	after:的?(?:衣衫|衣服|衣裳|外套|衬衫|布料|上衣|裙子|棉被)	тонкий	单薄的衣衫
+set	TITLE_SURNAMES	陈,王,李,张,刘,赵,孙,周,吴,徐,黄,林,马,杨,郭,曹,蒋,郑,何,朱,胡,许,罗,秦,梁,丁,宋,高,冯,唐,谢,董,杜,魏,程,肖
+sense	总	prev=$TITLE_SURNAMES & after:(?:很|您|你好|您好|请|来|在吗|今天|刚才|现在|这次|已经|说|问|点头|摇头|笑)	директор	陈总很忙
+read	重	next=又	chóng	重又坐下
+sense	重	next=又	снова	重又
+
+# Replies, shouting and direct address.
+set	REPLY_SOUND	(?:了|着)?(?:一声|几声|一两声|一句|几句|一嗓子)
+read	应	after:$REPLY_SOUND	yìng	应了一声
+sense	应	after:$REPLY_SOUND	откликнуться	应了一声
+read	喝	after:$REPLY_SOUND	hè	喝一句
+sense	喝	after:$REPLY_SOUND	крикнуть	冷喝一句
+set	SPEECH_TARGET	[一-鿿]{1,4}(?:喊道|说道|叫道|笑道|问道|喝道|吼道|道|喊|吼|说|问|微笑|笑了)$
+read	冲	!next:进出上向入到过开破下往 & after:$SPEECH_TARGET	chòng	冲某人道
+sense	冲	!next:进出上向入到过开破下往 & after:$SPEECH_TARGET	обращаясь к	冲某人说
+sense	道	next-any:：: & earlier:冲,开口,抿嘴,转身,回头,笑,低声	сказать	冲某人道：
+
+# Separated verbs, causative construction and copula.
+sense	解	after:了(?:个)?围	выручить	解了围
+sense	围	prev=了,个 & earlier:解	затруднение	解了围
+sense	令	after:(?:我|你|他|她|人|大家|众人|观众|读者)们?(?:大为|十分|特别|格外|非常|很|有些|感到)?(?:失望|难过|吃惊|意外|惊讶|震惊|高兴|满意|担心|感动|伤心|不安|害怕|困惑|兴奋|愤怒)	вызвать	令他失望
+read	数	after:到[一二三四五六七八九十百千万零两]	shǔ	数到三
+set	MAJORITY	(?:年轻|年老|年长|当地|本地|外地|男性|女性|学生|工人|白领|农民|老人|中年|儿童|青少年|普通|中国人)
+read	为	prev=多 & after:$MAJORITY & !later:考虑,着想,服务,争取	wéi	员工多为年轻人
+sense	为	prev=多 & after:$MAJORITY & !later:考虑,着想,服务,争取	являться	多为年轻人
+
+# Adjusting clocks, controls and settings, or disarming a bomb.
+read	调	next:快慢高低亮暗大小准	tiáo	调快时钟
+sense	调	next:快慢 & earlier:钟,表,挂钟,闹钟,手表,时钟,时间	перевести часы	把钟调快
+sense	调	next:快慢高低亮暗大小准	отрегулировать	调低音量
+sense	拆	next=弹	обезвредить	拆弹
+sense	弹	prev=拆	бомба	拆弹
+
+# 把 introduces the affected object. Distinguish classifiers, a handful and a sudden movement.
+sense	把	prev:$COUNTERS & next=刀,匕首,枪,伞,椅子,钥匙,菜刀,剪刀,扇子,斧头,手枪,刷子,梳子,锁	счётное слово для предметов с рукояткой
+sense	把	prev=一 & next=鼻涕,泪,眼泪,汗	полная горсть
+sense	把	prev=一 & next:抓揪攥拉推抱掀抽将把抬捡打坐拍掐拿	одним движением
+sense	把	prev=拿,取,借 & next=刀,枪,伞,钥匙,匕首	счётное слово для предметов с рукояткой
+sense	把	prev=一 & earlier:钥匙,刀,枪,伞,匕首 & !next	счётное слово для предметов с рукояткой
+sense	把	prev=洗,洗了 & next=脸	один раз
+sense	把	next=握住	ухватить, использовать
+sense	把	next-any:“「0123456789	маркер объекта действия
+sense	把	!prev:$COUNTERS & !next:住守握脉 & after:.{2}	маркер объекта действия
+sense	被	next & !next=子,褥,套,面,窝,单,角	маркер страдательного залога
+
+# A new situation or a completed action. Keep liǎo in potential complements.
+sense	了	prev=不	невозможность действия с 不
+sense	了	prev=周末,晚上,午夜,早上,中午,凌晨,半夜,年底,春天,夏天,秋天,冬天 & !next	уже · смена состояния
+sense	了	prev=开始,晚,早,迟,冷,热,黑,亮,累,够,快,大,小,远,低,高,老,多,少,变,不在 & !next	частица изменения состояния
+sense	了	prev=在,有,用,要,去,想 & earlier:不,再也不,没有,没 & !next	теперь уже · изменение состояния
+
+# A previous experience. Directional and temporal uses such as 走过 and 过了一会儿 stay separate.
+set	PAST_ACTIONS	浏览,查,听,听说,说,告诉,教,谈,讨论,见到,看到,遇到,想到,想,感到,去,来,看,读,吃,喝,学,试,尝试,喜欢,爱,恨,深爱,享受,接受,经历,发生,出现,存在,有,承诺,暗示,犯下,研究,分析,展示,汇报,联系,登录,使用,用,访问,参加,进入,离开,打听,提起,提到,认识,杀
+read	过	prev=$PAST_ACTIONS & !next:多少高低大分快慢久早晚度关河桥路街境安	guo
+sense	过	prev=$PAST_ACTIONS & !next:多少高低大分快慢久早晚度关河桥路街境安	частица опыта · доводилось
+sense	过	after:了(一会儿?|片刻|不久|几秒|几分钟|一阵|很久|半天)	прошло (о времени)
+sense	过	after:多久 & prev=没,没有	прошло (о времени)
+
+# A wish versus an unexpected outcome. Distinguish a question about purpose from one about activity.
+sense	不想	next=则	не думать
+sense	不想	prev	не хотеть
+sense	不想	after:付出|针对|再|让|去|做|说|拖累|告诉|知道|继续|放弃|参加	не хотеть
+sense	干什么	prev=在,正在	чем занят?
+sense	干什么	prev=要,想,打算,准备	что сделать?
+sense	干什么	prev=关门,开门,来,去,着,多,问,说,哭,笑,跑,看,找我,打我,这样 & !next	зачем?

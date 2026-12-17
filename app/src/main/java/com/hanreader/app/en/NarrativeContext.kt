@@ -1,0 +1,101 @@
+package com.hanreader.app.en
+
+import com.hanreader.app.lang.IN_PHRASE
+import com.hanreader.app.reader.RToken
+import com.hanreader.app.zh.TokenKind
+
+private val numerals = mapOf(
+    "one" to "один", "two" to "два", "three" to "три", "four" to "четыре", "five" to "пять",
+    "six" to "шесть", "seven" to "семь", "eight" to "восемь", "nine" to "девять", "ten" to "десять",
+    "eleven" to "одиннадцать", "twelve" to "двенадцать", "thirteen" to "тринадцать",
+    "fourteen" to "четырнадцать", "fifteen" to "пятнадцать", "sixteen" to "шестнадцать",
+    "seventeen" to "семнадцать", "eighteen" to "восемнадцать", "nineteen" to "девятнадцать",
+    "twenty" to "двадцать", "thirty" to "тридцать", "forty" to "сорок", "fifty" to "пятьдесят",
+    "sixty" to "шестьдесят", "seventy" to "семьдесят", "eighty" to "восемьдесят",
+    "ninety" to "девяносто", "hundred" to "сто", "thousand" to "тысяча"
+)
+private val timeUnits = setOf("minutes", "hours", "seconds", "days", "weeks", "months", "years")
+private val ordinals = Regex("""(?:ground|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|top|upper|lower|\d+(?:st|nd|rd|th))""")
+private val objectsByTouch = setOf("stool", "chair", "switch", "wall", "knob", "handle", "rail", "key", "keys", "pocket", "gun", "pulse")
+private val positionWords = setOf("a", "an", "the", "his", "her", "your", "my", "their", "our")
+private val colors = setOf("red", "green", "blue", "pink", "brown", "yellow", "gray", "grey", "purple", "orange")
+private val moneyVerbs = setOf("spend", "spent", "spending", "cost", "pay", "paid", "money", "cash", "owe", "owed", "lent", "gave")
+private val aircraft = setOf("down", "downed", "enemy", "fighter", "war", "flying", "flew", "pilots", "landed", "airport")
+
+/** Resolve local senses only inside an unbroken sequence of words. Existing phrase heads may
+ * be refined, but another expression's dependent words and stored offsets always stay intact. */
+internal fun applyNarrativeContext(tokens: MutableList<RToken>, text: String) {
+    for ((i, token) in tokens.withIndex()) {
+        if (token.kind != TokenKind.HAN || token.contextMeaning != null || token.pinyin == IN_PHRASE) continue
+        val word = EnForms.key(token.text)
+        if (token.phraseLemma != null && token.phraseLemma !in setOf("feel for", "figure on", "draw a breath", "get fired")) continue
+        fun at(n: Int): String? {
+            val j = i + 2 * n
+            val target = tokens.getOrNull(j) ?: return null
+            if (target.kind != TokenKind.HAN && target.kind != TokenKind.OTHER) return null
+            for (k in minOf(i, j) + 1 until maxOf(i, j) step 2) {
+                val space = tokens[k]
+                if (space.kind != TokenKind.SPACE || '\n' in space.text || '\r' in space.text) return null
+            }
+            return EnForms.key(target.text)
+        }
+        fun hint(value: String, key: String = token.pinyin) {
+            tokens[i] = token.copy(pinyin = key, contextMeaning = value)
+        }
+        fun expression(words: Int, lemma: String, gloss: String) {
+            val span = i until i + 2 * words step 2
+            if (span.any { tokens[it].contextMeaning != null || tokens[it].phraseLemma?.let { name -> name != lemma } == true }) return
+            for (j in span) tokens[j] = tokens[j].copy(
+                pinyin = if (j == i) lemma else IN_PHRASE, phraseLemma = lemma,
+                contextMeaning = if (j == i) gloss else null, defined = true)
+        }
+        when (word) {
+            in numerals -> if (at(1)?.removeSuffix("'") in timeUnits) hint(numerals.getValue(word), "$word/num")
+            "minutes'" -> if (at(-1) in numerals.keys) hint("минуты", "minute/noun")
+            "plane", "planes" -> if ((-5..3).any { at(it) in aircraft } &&
+                (-5..3).none { at(it) in setOf("geometry", "parallel", "coordinate", "inclined") })
+                hint(if (word == "planes") "самолёты" else "самолёт", "plane/noun")
+            "fired" -> if (at(-1) in setOf("get", "got", "getting", "gets") &&
+                at(1) !in setOf("at", "on", "upon", "up", "into", "out", "through"))
+                hint("быть уволенным", "fire/verb")
+            "jar" -> if (at(-1) == "a" && at(-2) == "with" && at(1) != "of" &&
+                (-6..-3).any { at(it) in setOf("down", "landed", "stopped", "shut", "closed", "hit", "fell") })
+                hint("резкий толчок", "jar/noun")
+            "feel", "feels", "feeling", "felt" -> if (at(1) == "for" &&
+                (if (at(2) in positionWords) at(3) in objectsByTouch || at(4) in objectsByTouch else at(2) in objectsByTouch))
+                expression(2, "feel for", "нащупать")
+            "blast" -> if (at(-1) == "full" && at(-2) in setOf("going", "went", "go", "running", "playing", "at", "on"))
+                hint("вовсю", "blast/noun")
+            "figure", "figures", "figuring", "figured" -> if (at(1) == "on" && at(2) != null &&
+                (word != "figure" && word != "figures" || token.pinyin == "figure/verb"))
+                expression(2, "figure on", "рассчитывать на")
+            "hunch" -> if (at(-1) in positionWords && at(-2) in setOf("play", "played", "follow", "followed", "have", "had", "on"))
+                hint("чутьё, догадка", "hunch/noun")
+            "head" -> if (at(-1) in positionWords && at(-2) in setOf("turn", "turned", "turning", "shook", "shake", "lifted", "raised", "lowered", "bent", "nodded"))
+                hint("голова", "head/noun")
+            "draw", "draws", "drew", "drawing", "drawn" -> if (at(1) == "a") {
+                if (at(2) == "breath") expression(3, "draw a breath", "вдохнуть")
+                else if (at(2) in setOf("long", "deep", "slow") && at(3) == "breath")
+                    expression(4, "draw a ${at(2)} breath", if (at(2) == "slow") "медленно вдохнуть" else "глубоко вдохнуть")
+            }
+            "floor" -> if (at(-1)?.matches(ordinals) == true && at(-2) == "the" &&
+                at(-3) in setOf("on", "to", "from", "at") && at(1) !in setOf("tile", "tiles", "board", "boards"))
+                hint("этаж", "floor/noun")
+            "shade" -> if (at(-1) in setOf("lighter", "darker", "paler", "deeper") || at(1) == "of" && at(2) in colors)
+                hint("оттенок", "shade/noun")
+            "bird" -> if (at(1) == "in" && at(2) in positionWords && (3..5).any { at(it) in setOf("suit", "coat", "uniform", "jacket") })
+                hint("тип, парень (разг.)", "bird/noun")
+            "joint" -> if (at(-1) in positionWords && at(-2) in setOf("in", "at", "into", "from") &&
+                (-8..-3).any { at(it) in moneyVerbs } && at(1) !in setOf("venture", "account", "project", "fund", "operation"))
+                hint("заведение (разг.)", "joint/noun")
+            "rug" -> if (at(-1) in positionWords && at(-2) in setOf("threw", "throw", "spread", "pulled", "draped", "tucked") &&
+                at(1) in setOf("over", "around") && at(2) in setOf("him", "her", "them", "me", "us", "myself", "himself", "herself"))
+                hint("плед", "rug/noun")
+            "bucks" -> if ((at(-1) in numerals.keys || at(-1)?.toIntOrNull() != null) &&
+                ((-5..-2).any { at(it) in moneyVerbs } || at(1) in setOf("each", "for", "per") ||
+                    token.end < text.length && text[token.end] in ",.!?" && at(-2) == null) &&
+                (-5..4).none { at(it) in setOf("deer", "antlers", "hunt", "hunted", "shot", "herd") })
+                hint("долларов (разг.)", "buck/noun")
+        }
+    }
+}

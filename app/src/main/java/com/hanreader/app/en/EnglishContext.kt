@@ -17,6 +17,8 @@ private val literalTie = Regex("""\b(?:shoelaces?|laces?|shoes?|rope|knots?|bow|
 private val reaction = Regex("""\b(?:huh|smokes in here)[?!,\s]+$""", RegexOption.IGNORE_CASE)
 private val address = Regex("""^[,\s]+pal\b""", RegexOption.IGNORE_CASE)
 private val question = Regex("""^,?\s*huh\s*\?\s+tie\s+that\s+for\s+me,?\s+pal\b""", RegexOption.IGNORE_CASE)
+private val phoneCue = Regex("""\b(?:one moment|hold on|operator|phone|switchboard|extension|connecting)\b""", RegexOption.IGNORE_CASE)
+private val conditional = Regex("""\bif (?:it (?:hadn['’]t been|weren['’]t|wasn['’]t|had not been|were not|was not)|not)\s+$""", RegexOption.IGNORE_CASE)
 private val speech = Regex("""[”"]\s*(?:[\p{L}’'-]+\s+){1,4}$""")
 
 /** Local hints for a few narrative frames. Never change the underlying text or the lexical cache. */
@@ -48,6 +50,29 @@ internal fun applyEnglishContext(tokens: MutableList<RToken>, text: String) {
                 pinyin = if (j == i) lemma else IN_PHRASE, contextMeaning = if (j == i) meaning else null)
         }
         when (word) {
+            "dark" -> if (token.phraseLemma == "dark figure" &&
+                (-5..5).none { at(it) in setOf("crime", "statistics", "reported", "unreported", "data") } &&
+                ((-4..-1).any { at(it) in setOf("slim", "tall", "saw", "noticed", "watched", "shadowy") } ||
+                    at(2) in setOf("behind", "stood", "moved", "stepped", "walked", "appeared", "emerged")))
+                hint("тёмный силуэт")
+            "for" -> if (conditional.containsMatchIn(before()) && token.phraseLemma == null)
+                hint("если бы не…")
+            "top" -> if (at(1) == "of" && at(2) in setOf("my", "his", "her", "your", "their", "the") &&
+                at(3) == "head" && at(-2) != "off") phrase(4, "top of the head", "макушка")
+            "one" -> if (at(1) == "thing" && token.phraseLemma == null)
+                phrase(2, "one thing", "одна вещь")
+            "go", "went", "going", "gone", "goes" -> if (token.phraseLemma == "go back" &&
+                at(2) in setOf("into", "inside", "outside", "upstairs", "downstairs", "home", "across", "through"))
+                hint("вернуться")
+            "hell" -> if (at(-1) == "the" && at(1) == "out" && at(2) == "of" &&
+                at(-2) in setOf("irritated", "irritates", "annoyed", "annoys", "scared", "scares", "frightened", "beat", "surprised"))
+                hint("ужасно (усиление)")
+            "close", "closed", "closes", "closing" -> if (at(1) == "off" && at(2) != null &&
+                token.phraseLemma == null && token.pinyin == "close/verb")
+                phrase(2, "close off", "отгородить; перекрыть")
+            "give" -> if (at(1) == "you" && at(2) == "the" && at(3) == "desk" &&
+                phoneCue.containsMatchIn(before())) phrase(4, "give you the desk", "соединить со стойкой регистрации")
+
             "smokes" -> if (at(-1) == null && at(1) == "in" && at(2) == "here" &&
                 question.containsMatchIn(after(tokens[i + 4].end)) && !before().trimEnd().endsWith(",")) {
                 hint("возможно, расистское обозначение чернокожих", "smoke/noun")
@@ -68,7 +93,12 @@ internal fun applyEnglishContext(tokens: MutableList<RToken>, text: String) {
                 at(2) == "muscles" && at(3) == "up")
                 phrase(4, "chew up", "болезненно стиснуть мышцы")
             "purred" -> if (speech.containsMatchIn(before()) && at(-1) !in setOf("cat", "kitten", "engine"))
-                hint("промурлыкал", "purr/verb")
+                hint(when (at(-1)) {
+                    "she", "woman", "girl", "lady" -> "промурлыкала"
+                    "he", "man", "boy", "gentleman" -> "промурлыкал"
+                    "they", "we" -> "промурлыкали"
+                    else -> "сказать мягким голосом"
+                }, "purr/verb")
             "city" -> if (token.phraseLemma == "city block") hint("городской квартал")
             "block", "blocks", "blocked", "blocking" -> {
                 if (token.phraseLemma != null) continue

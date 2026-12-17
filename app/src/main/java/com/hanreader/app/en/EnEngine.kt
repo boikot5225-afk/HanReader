@@ -23,7 +23,7 @@ class EnEngine(val dictionary: EnDictionary, override val loadMs: Long = 0, priv
 
     private fun convert(a: EnAnalysis, possessive: Boolean = false, canonical: EnAnalysis? = null): LexAnalysis {
         val e = a.entry
-        val entry = LexEntry(canonical?.entry?.word ?: e.word, if (EnDictionary.exclusivelyName(e)) "имя" else posNames[e.pos] ?: e.pos, e.russian.sortedBy { if (LOW_PRIORITY.containsMatchIn(it)) 1 else 0 }, e.english, rank = canonical?.entry?.rank ?: e.rank,
+        val entry = LexEntry(canonical?.entry?.word ?: e.word, posNames[e.pos] ?: e.pos, e.russian.sortedBy { if (LOW_PRIORITY.containsMatchIn(it)) 1 else 0 }, e.english, rank = canonical?.entry?.rank ?: e.rank,
             key = (canonical?.entry?.word ?: e.word) + "/" + e.pos,
             pronunciation = (canonical?.entry ?: e).pronunciations.map { it.ipa.trim() }
                 .distinctBy { it.removeSurrounding("[", "]").removeSurrounding("/").trim() }
@@ -124,7 +124,12 @@ class EnEngine(val dictionary: EnDictionary, override val loadMs: Long = 0, priv
             val nounPhraseAfter = after2?.let { EnForms.key(it) !in (OBJECTS+SUBJECTS+NOUN_MARKERS) && lexical(it).any { x -> x.entry.pos == "сущ." } } == true &&
                 next.any { it.entry.pos == "прил." } &&
                 (next.none { it.entry.pos == "сущ." } || dictionary.contains("$after $after2"))
-            val contractionFirst = !nounPhraseAfter && (next.any { "причастие" in it.grammar || "-ing" in it.grammar } ||
+            // A homograph of an irregular participle (gun → gin) is usually
+            // the possessed noun if the following verb starts the predicate.
+            val directNoun = next.firstOrNull()?.entry?.pos == "сущ." &&
+                next.none { "-ing" in it.grammar } &&
+                (after2 == null || lexical(after2).any { it.entry.isVerb })
+            val contractionFirst = !directNoun && !nounPhraseAfter && (next.any { "причастие" in it.grammar || "-ing" in it.grammar } ||
                 (next.any { it.entry.pos == "прил." } && next.none { it.entry.pos == "сущ." }))
             return if (contractionFirst && contracted != null) listOf(contracted) + possessive + ordinary
             else possessive + listOfNotNull(contracted) + ordinary
@@ -144,10 +149,19 @@ class EnEngine(val dictionary: EnDictionary, override val loadMs: Long = 0, priv
         // conjunctions. Prefer the attested grammatical reading in these frames,
         // retaining all alternatives for the dictionary panel.
         val preferredKey = when (key) {
+            "at" -> "at/prep"
+            "of" -> "of/prep"
+            "on" -> if (following == null && previous !in BE_FORMS) "on/adv" else "on/prep"
+            "to" -> if (following !in NOUN_MARKERS && following !in OBJECTS && after?.firstOrNull()?.isLowerCase() == true &&
+                next.any { it.entry.isVerb && it.grammar.isEmpty() && EnForms.key(it.entry.lemma) == following })
+                "to/particle" else "to/prep"
+            "is", "was", "were", "are", "am" -> "be/verb"
+            "me" -> "me/pron"
             "with" -> "with/prep"
             "and" -> "and/conj"
             "the" -> if ((following in COMPARATIVES || next.any { "сравнительная степень" in it.grammar }) &&
-                (after2 == null || EnForms.key(after2) in SUBJECTS)) "the/adv" else "the/article"
+                (after2 == null || EnForms.key(after2) in SUBJECTS ||
+                    following in COMPARATIVES && (previous == null || previous in OBJECTS))) "the/adv" else "the/article"
             "for" -> if (following in SUBJECTS && after2 != null &&
                 (EnForms.key(after2) in MODALS || lexical(after2).any { it.entry.isVerb }))
                 "for/conj" else "for/prep"
@@ -166,7 +180,10 @@ class EnEngine(val dictionary: EnDictionary, override val loadMs: Long = 0, priv
                 else -> null
             }
             "can" -> when {
-                following == "of" || previous in CAN_NOUN_MARKERS -> "can/noun"
+                following == "of" -> "can/noun"
+                next.any { it.entry.isVerb && it.grammar.isEmpty() && EnForms.key(it.entry.lemma) == following } &&
+                    following !in FINITE_AUX && following !in MODALS -> "can/verb"
+                previous in CAN_NOUN_MARKERS -> "can/noun"
                 else -> "can/verb"
             }
             else -> null
@@ -174,6 +191,8 @@ class EnEngine(val dictionary: EnDictionary, override val loadMs: Long = 0, priv
         fun score(a: LexAnalysis): Int {
             var value = if (a.entry.ru.isEmpty()) 5 else 0
             if (a.entry.isName) value += 3
+            if (secondBefore in BE_FORMS && before?.firstOrNull()?.isUpperCase() == true &&
+                a.entry.isVerb && "-ing" in a.grammar) value -= 20
             if (a.entry.isVerb && a.entry.rank==0) value+=2
             if (key in MODALS && a.entry.isVerb && EnForms.key(a.entry.lemma)==key && (previous in SUBJECTS || following !in (FINITE_AUX+MODALS) && next.any { it.entry.isVerb && EnForms.key(it.entry.lemma)==following && it.grammar.isEmpty() })) value-=12
             if (pastCandidate && key !in MODALS && a.entry.isVerb && ("Past Simple" in a.grammar || "причастие прошедшего" in a.grammar)) value-=5
@@ -283,6 +302,7 @@ class EnEngine(val dictionary: EnDictionary, override val loadMs: Long = 0, priv
             if (meaning != null) out[index] = token.copy(contextMeaning = meaning)
         }
         applyEnglishContext(out, text)
+        applyNarrativeContext(out, text)
         PreparedText(text, text, out)
     }
 
@@ -474,6 +494,9 @@ class EnEngine(val dictionary: EnDictionary, override val loadMs: Long = 0, priv
         "huh/intj" -> "а? / да?"
         "dinge/noun" -> "устар. расистское оскорбление"
         "with/prep" -> "с"
+        "me/pron" -> "меня, мне"
+        "of/prep" -> "кого, чего"
+        "to/particle" -> "показатель инфинитива"
         "the/article" -> "определённый артикль"
         "the/adv" -> "чем … тем"
         "can/noun" -> "банка"
@@ -497,12 +520,48 @@ class EnEngine(val dictionary: EnDictionary, override val loadMs: Long = 0, priv
     override fun cardTranslation(word: String, reading: String?): String? = pick(word, reading)?.let { it.ru.ifEmpty { it.en }.take(2).joinToString("; ").ifEmpty { null } }
     override fun lemma(word: String): String = choices(word).firstOrNull()?.entry?.lemma ?: EnForms.key(word)
     override fun reading(word: String): String? = choices(word).firstOrNull()?.entry?.pronunciation?.takeIf { it.isNotEmpty() }
-    override fun studyable(word: String): Boolean = choices(word).firstOrNull()?.entry?.let { !it.isName && (it.ru.isNotEmpty() || it.en.isNotEmpty()) } == true
+    override fun studyable(word: String): Boolean = choices(word).firstOrNull()?.entry?.let {
+        !it.isName && (it.ru.isNotEmpty() || it.en.isNotEmpty()) &&
+            !(word.firstOrNull()?.isUpperCase() == true && isName(word))
+    } == true
     override fun isName(word: String): Boolean {
         if (EnForms.key(word) == "i") return false
         val all = choices(word)
-        return if (all.isEmpty()) word.firstOrNull()?.isUpperCase() == true else all.all { it.entry.isName }
+        if (all.isEmpty()) return word.firstOrNull()?.isUpperCase() == true
+        if (all.all { it.entry.isName }) return true
+        // A proper noun still occupies a noun slot in grammar. Only exclude it
+        // from study if every dictionary analysis is exclusively a name.
+        if (word.firstOrNull()?.isUpperCase() != true || all.any { !it.entry.isName && it.entry.pos != "сущ." }) return false
+        val entries = dictionary.analyses(word)
+        return entries.isNotEmpty() && entries.all { it.entry.pos == "name" || EnDictionary.exclusivelyName(it.entry) }
     }
+    /** Suppress a name at this location without changing the POS used by its neighbours. */
+    override fun sureNames(tokens: List<RToken>): List<IntRange> {
+        fun nominal(i: Int): Boolean {
+            val t = tokens[i]
+            if (t.kind != TokenKind.HAN || t.text.firstOrNull()?.isUpperCase() != true ||
+                t.pinyin.substringAfterLast('/') !in setOf("noun", "name")) return false
+            val base = t.pinyin.substringBeforeLast('/')
+            return base.firstOrNull()?.isUpperCase() == true &&
+                dictionary.analyses(base).any { it.entry.word == base &&
+                    (it.entry.pos == "name" || EnDictionary.exclusivelyName(it.entry)) }
+        }
+        val out = mutableListOf<IntRange>()
+        for ((i, t) in tokens.withIndex()) {
+            if (!nominal(i)) continue
+            val previous = nextWord(tokens, i, -1)
+            val title = (previous ?: (i - 2).takeIf { it >= 1 && tokens[it].text == "." &&
+                tokens[it + 1].kind == TokenKind.SPACE && '\n' !in tokens[it + 1].text })?.let { j ->
+                val prefix = if (tokens[j].text == ".") tokens.getOrNull(j - 1)?.text else tokens[j].text
+                prefix?.lowercase() in setOf("mr", "mrs", "ms", "dr", "miss", "professor", "captain")
+            } == true
+            val paired = previous?.let(::nominal) == true || nextWord(tokens, i, 1)?.let(::nominal) == true
+            val possessive = EnForms.key(t.text).endsWith("'s") && t.pinyin.endsWith("/noun")
+            if (title || paired || possessive) out += i..i
+        }
+        return out
+    }
+
     override fun knownByParts(word: String, known: Set<String>): Boolean {
         if (lemma(word) in known || EnForms.key(word) in known) return true
         val expansions = EnForms.parse(word).expansions
@@ -607,7 +666,7 @@ class EnEngine(val dictionary: EnDictionary, override val loadMs: Long = 0, priv
         private val MINUTE_RECORDS = setOf("approve", "approved", "record", "recorded", "read", "meeting", "take", "taking", "took", "sign", "signed")
         private val TIME_FOLLOWERS = setOf("later", "earlier", "ago", "after", "before", "of", "or", "to", "and")
         private val CAN_NOUN_MARKERS = setOf("a", "an", "the", "my", "your", "his", "her", "its", "our", "their",
-            "tin", "soda", "beer", "garbage", "trash", "empty", "metal", "aluminium", "aluminum", "watering")
+            "tin", "coffee", "soda", "beer", "garbage", "trash", "empty", "metal", "aluminium", "aluminum", "watering")
         private val PAST_FIRST = mapOf("went" to "go", "gone" to "go", "saw" to "see", "left" to "leave", "found" to "find",
             "was" to "be", "were" to "be", "is" to "be", "are" to "be", "am" to "be", "been" to "be", "did" to "do", "does" to "do", "has" to "have", "had" to "have")
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)

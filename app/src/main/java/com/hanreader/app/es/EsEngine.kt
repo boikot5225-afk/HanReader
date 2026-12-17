@@ -222,6 +222,14 @@ class EsEngine(
             val before = words.getOrNull(k - 1)?.takeIf { linked(it, i) }?.let { tokens[it].text.lowercase() }
             val after = words.getOrNull(k + 1)?.takeIf { linked(i, it) }?.let { tokens[it].text.lowercase() }
             val a = analyses(t.text)
+            // Object clitic before an unambiguous finite verb (los veía), not an article (los libros).
+            if (t.text.equals("los", ignoreCase = true) && after != null) {
+                val following = analyses(after)
+                if (following.isNotEmpty() && following.all { it.entry.pos == "гл." && " л." in it.grammar }) {
+                    out[i] = t.copy(pinyin = "los#их")
+                    continue
+                }
+            }
             if (a.size < 2) continue
             val choice = when {
                 after in setOf("a", "al") && a.any { it.entry.lemma == "ir" } && a.any { it.entry.lemma == "ser" } -> "ir"
@@ -284,7 +292,9 @@ class EsEngine(
             val lemma = v.entry.lemma
             val after = words.getOrNull(k + 1)?.takeIf { linked(i, it) }?.let { tokens[it].text.lowercase() }
             // «se dice que», «se señaló que»: impersonal, the plain verb.
-            val reflexive = lemma !in NOT_PRONOMINAL && (v.grammar.endsWith("+ se") || (before == "se" && after != "que") ||
+            val seDative = lemma == "acercar" && before in setOf("le", "les", "me", "te", "nos", "os") &&
+                k >= 2 && linked(words[k - 2], words[k - 1]) && tokens[words[k - 2]].text.equals("se", ignoreCase = true)
+            val reflexive = lemma !in NOT_PRONOMINAL && (seDative || v.grammar.endsWith("+ se") || (before == "se" && after != "que") ||
                 (before == "me" && v.grammar.startsWith("1 л. ед. ч.")) || (before == "te" && v.grammar.startsWith("2 л. ед. ч.")) ||
                 (before == "nos" && v.grammar.startsWith("1 л. мн. ч.")))
             val gap = words.getOrNull(k + 1)?.takeIf { linked(i, it) }
@@ -321,7 +331,8 @@ class EsEngine(
             fun lemmas(k: Int) = lemmasOf.getOrPut(k) { analyses(out[idx[k]].text).flatMap { listOf(it.entry.key, it.entry.lemma) }.toSet() }
             val sentence = com.hanreader.app.lang.ContextRules.Sentence(
                 idx.map { out[it].text.lowercase() }, ::lemmas,
-                { k -> val t = out[idx[k]]; (analyses(t.text).firstOrNull { it.entry.key == t.pinyin } ?: analyses(t.text).firstOrNull())?.entry?.pos == "гл." })
+                { k -> val t = out[idx[k]]; (analyses(t.text).firstOrNull { it.entry.key == t.pinyin } ?: analyses(t.text).firstOrNull())?.entry?.pos == "гл." },
+                { a, b -> (idx[a] + 1 until idx[b]).all { out[it].kind == TokenKind.SPACE } })
             for (k in idx.indices) {
                 val t = out[idx[k]]
                 if (t.pinyin == IN_PHRASE) continue
