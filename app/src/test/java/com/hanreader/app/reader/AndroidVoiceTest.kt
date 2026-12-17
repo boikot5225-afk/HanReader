@@ -7,6 +7,7 @@ import android.speech.tts.Voice
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.test.core.app.ApplicationProvider
@@ -32,14 +33,15 @@ class AndroidVoiceTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     private val app = ApplicationProvider.getApplicationContext<Application>()
 
-    @Test fun chineseDialogOffersOnlyAndroidEvenWithOldServerSettings() {
+    @Test fun chineseDialogRequiresPairingEvenWithOldServerSettings() {
         val previous = Languages.current
         app.getSharedPreferences("neural_voice", 0).edit().putBoolean("enabled", true)
             .putString("url", "https://old-voice.invalid").putString("token", "obsolete-test-token").commit()
         try {
             Languages.current = Languages.CHINESE
-            compose.setContent { MaterialTheme { VoiceDialog {} } }
-            compose.onNodeWithText("Читает синтезатор речи Android.", substring = true).assertIsDisplayed()
+            compose.setContent { MaterialTheme { VoiceDialog(onDismiss = {}) } }
+            compose.onNodeWithText("✓ Android").assertIsDisplayed()
+            compose.onNodeWithText("Kokoro · Yunjian").assertIsNotEnabled()
             compose.onNodeWithText("Нейросетевой голос").assertDoesNotExist()
             compose.onNodeWithText("Адрес сервера").assertDoesNotExist()
         } finally {
