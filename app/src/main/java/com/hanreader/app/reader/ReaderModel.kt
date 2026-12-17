@@ -304,8 +304,74 @@ class ZhEngine(
                     contextMeaning = com.hanreader.app.zh.ZhRules.current.meaning(segmented, k)
                 )
             }
-            PreparedText(simple, shown, tokens)
+            PreparedText(simple, shown, joinActors(simple, markAttributiveDe(tokens), options))
         }
+    }
+
+    private val degreeAdverbs = setOf("很", "非常", "极其", "十分", "太")
+
+    // Only infer a modifier before a plausible head, with an adjacent degree phrase
+    // or a neutral-tone aspect marker. Keep lexical guò, sentence-final 的 and
+    // explicit contextual glosses untouched. Spaces and punctuation are tokens.
+    private fun markAttributiveDe(tokens: List<RToken>): List<RToken> {
+        var result: MutableList<RToken>? = null
+        for (i in 2 until tokens.lastIndex) {
+            val de = tokens[i]
+            if (de.text != "的" || de.pinyin != "de" || de.contextMeaning != null) continue
+            val left = tokens[i - 2]
+            val prev = tokens[i - 1]
+            val next = tokens[i + 1]
+            if (left.kind != TokenKind.HAN || prev.kind != TokenKind.HAN || next.kind != TokenKind.HAN) continue
+            if (next.text.first() in "是就却不都还也有没才在又更最话要能可会了么吗吧呀呢啊我你他她它") continue
+            val aspect = (prev.text == "着" && prev.pinyin == "zhe") ||
+                (prev.text == "过" && prev.pinyin == "guo")
+            val degree = left.text in degreeAdverbs && prev.text.length <= 2 &&
+                prev.text.first() !in "我你他她它"
+            if (!aspect && !degree) continue
+            if (result == null) result = tokens.toMutableList()
+            result[i] = de.copy(contextMeaning = "частица определения")
+        }
+        return result ?: tokens
+    }
+
+    // BookAnalyzer needs several mentions. On the first one, accept only a clause-initial
+    // speaker or actor. Never cut a lexical word (章程, 明天) to make a name.
+    private val actorCue = Regex("""[也又]?(?:笑着|笑了|笑道|苦笑|点点头|点头|摇摇头|摇头|皱眉|皱着眉|叹息|叹了口气|问道|说道|[说问道答][：:“「])""")
+    private val givenChars = "明晓文华章伟贵平光辉海林远志宏东勇强军涛杰云峰龙阳清玉梅兰丽芳春秋英国安玲慧珍翔红萍秀雪雅婷鹏飞宁岚宇俊荣浩建敏"
+
+    private fun joinActors(text: String, tokens: List<RToken>, options: TextOptions): List<RToken> {
+        var result: MutableList<RToken>? = null
+        var start = 0
+        for ((i, first) in tokens.withIndex()) {
+            if (first.kind != TokenKind.HAN || i < start || (first.text.length != 1 && first.text.length != 3)) continue
+            if (i > 0 && tokens[i - 1].kind != TokenKind.PUNCT && tokens[i - 1].kind != TokenKind.SPACE) continue
+            val end = first.start + 3
+            if (end >= text.length || !ChineseNames.isSurname(text[first.start]) ||
+                text[first.start + 1] !in givenChars || text[first.start + 2] !in givenChars ||
+                !actorCue.matchesAt(text, end)) continue
+            val name = text.substring(first.start, end)
+            if (name in options.blocked) continue
+            val last = if (first.text.length == 3) {
+                if (name !in options.extra || first.contextMeaning != null) continue
+                i
+            } else {
+                if (tokens.getOrNull(i + 2)?.end != end || name.take(2) in options.blocked ||
+                    name.takeLast(2) in options.blocked || name in options.extra) continue
+                i + 2
+            }
+            val parts = tokens.subList(i, last + 1)
+            val syllables = parts.flatMap { it.syllables }
+            if (syllables.size != 3) continue
+            val meaning = com.hanreader.app.zh.Palladius.name(syllables, chinese = true) ?: continue
+            if (result == null) result = ArrayList(tokens.size)
+            result.addAll(tokens.subList(start, i))
+            result.add(first.copy(text = name, end = end, display = parts.joinToString("") { it.display },
+                pinyin = syllables.joinToString(""), syllables = syllables, contextMeaning = meaning, defined = false))
+            start = last + 1
+        }
+        if (result == null) return tokens
+        result.addAll(tokens.subList(start, tokens.size))
+        return result
     }
 
     override fun reading(word: String): String? = dictionary.lookup(word)?.pinyin

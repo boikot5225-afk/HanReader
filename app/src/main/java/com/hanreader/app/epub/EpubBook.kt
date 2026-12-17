@@ -62,7 +62,7 @@ class EpubBook(file: File) : BookSource {
         val base = opfPath.substringBeforeLast('/', "")
 
         title = opf.firstText("dc|title", "title").ifBlank { file.nameWithoutExtension }
-        author = opf.firstText("dc|creator", "creator")
+        author = opf.authors()
         language = opf.firstText("dc|language", "language")
 
         data class Item(val path: String, val type: String, val properties: String)
@@ -452,6 +452,19 @@ class EpubBook(file: File) : BookSource {
         private val NOTE_NUMBER = Regex("[\\[(]?(\\d{1,3})[\\])]?")
 
         private fun xml(text: String): Document = Jsoup.parse(text, "", Parser.xmlParser())
+
+        /** EPUB 2 puts the role on the person, EPUB 3 can refine the person's id separately. */
+        private fun Document.authors(): String {
+            val roles = select("meta[property=role][refines]").filter { it.attr("refines").startsWith('#') }
+                .groupBy({ it.attr("refines").drop(1) }, { it.text().trim() })
+            return select("dc|creator, creator, dc|contributor, contributor").asSequence().filter { person ->
+                val declared = listOf(person.attr("opf:role"), person.attr("role")) +
+                    roles[person.id()].orEmpty()
+                val codes = declared.map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+                if (codes.isEmpty()) person.tagName().substringAfter(':').equals("creator", ignoreCase = true)
+                else codes.any { it == "aut" || it == "author" || it.endsWith("/relators/aut") }
+            }.map { it.text().trim() }.filter { it.isNotEmpty() }.distinct().joinToString(", ")
+        }
 
         private fun Document.firstText(vararg selectors: String): String {
             for (s in selectors) {

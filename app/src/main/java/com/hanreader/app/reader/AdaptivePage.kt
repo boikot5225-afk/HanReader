@@ -97,9 +97,20 @@ internal suspend fun exposureSnapshot(dao: WordHistoryDao?, language: String,
 
 internal fun decideAdaptive(token: RToken, gloss: String?, cards: List<WordCard>, signals: AdaptiveCardSignals,
     exposure: Exposure?, pinned: Boolean, needsHelp: Boolean, known: Boolean, marked: Boolean,
-    knownReading: Boolean): AdaptiveDecision {
-    val uncertain = gloss != null && protectAdaptiveSense(token, cards, gloss)
-    val help = pinned || needsHelp || uncertain || (!marked && signals.meaning == false)
+    knownReading: Boolean, automatic: String? = null): AdaptiveDecision {
+    // A positional gloss is normally pinned. Only an independently verified card can
+    // relax this for an automatic translation of exactly this word. Compare the raw
+    // text, since the optional AI indicator is presentation, not part of the sense.
+    val masteredCorrection = automatic?.takeIf {
+        signals.meaning == true && token.phraseLemma == null && (gloss == it || gloss == "$it ·") &&
+            it.none { c -> c in ",;/·；，" } &&
+            cards.singleOrNull()?.let { card ->
+                card.language != "zh-CN" || card.reading.isBlank() || card.reading == token.pinyin
+            } == true
+    }
+    val current = masteredCorrection ?: gloss
+    val uncertain = current != null && protectAdaptiveSense(token, cards, current)
+    val help = (pinned && masteredCorrection == null) || needsHelp || uncertain || (!marked && signals.meaning == false)
     val hide = adaptiveHide(exposure?.familiarity, exposure?.ordinal ?: 1, help,
         marked || known || signals.meaning == true)
     // A card for a different pronunciation must never suppress the reading of this token.
@@ -157,8 +168,9 @@ internal fun rememberAdaptivePage(
                     val address = "@$bi:${t.start}"
                     val values = ready.values.orEmpty()
                     if (values[address] == "" || lemma in names || t.text in names) continue
-                    val related = cards[lemma] ?: cards[t.text].orEmpty()
-                    val signal = signals.getOrPut(unit) { adaptiveCardSignals(related) }
+                    val cardKey = if (lemma in cards) lemma else t.text
+                    val related = cards[cardKey].orEmpty()
+                    val signal = signals.getOrPut(cardKey) { adaptiveCardSignals(related) }
                     val requested = unit !in grants && requests.wants(unit, at)
                     val explicit = t.text in marked || lemma in marked
                     val need = requested || requests.restored(unit, at) || t.text in unknown || lemma in unknown
@@ -170,7 +182,11 @@ internal fun rememberAdaptivePage(
                     if (requested && gloss != null && ready.values != null) grants[unit] = at
                     val decision = decideAdaptive(t, gloss, related, signal, snapshot[word.id],
                         address in values || t.text in hints, need, unit == lemma && matcher.isDirectlyKnown(t),
-                        explicit, t.text in knownHere)
+                        explicit, t.text in knownHere, ready.adaptiveCorrections[address]?.takeUnless {
+                            t.text in hints || "$bi:${t.start}" in ready.units ||
+                                (t.text != lemma && t.text in cards && lemma in cards) ||
+                                ready.contextualSenses[bi]?.containsKey(t.start) == true
+                        })
                     out.getOrPut(bi) { mutableMapOf() }[t.start] = decision.copy(extra = extra?.takeUnless { decision.hide })
                 }
                 AdaptivePage(out)

@@ -88,7 +88,8 @@ internal data class Selection(val block: Int, val first: Int, val last: Int, val
 internal data class ReaderGlosses(
     val values: Map<String, String>?,
     val units: Map<String, String> = emptyMap(),
-    val contextualSenses: Map<Int, Map<Int, String>> = emptyMap()
+    val contextualSenses: Map<Int, Map<Int, String>> = emptyMap(),
+    val adaptiveCorrections: Map<String, String> = emptyMap()
 ) {
     fun hideKnown(block: Int, token: RToken, matcher: KnownMatcher, known: Set<String>, manual: Map<String, String>,
                   showContextualSenses: Boolean = true): Boolean {
@@ -313,20 +314,28 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     val aiResource = book.epub.chapters.getOrNull(chapter?.index ?: -1)?.path.orEmpty()
     // Do not retain a previous strategy’s overlays while the new rows are being validated.
     val aiGlossScope = remember(glossScope, aiConfig.enabled, aiConfig.model, independent, aiConfig.useIndependentPro) { Any() }
-    val validAiRows by key(aiGlossScope, book.entity.id, chapter, engine, userMeanings, appearance.esVariant, aiResource, bookInfo) {
-        produceState(emptyList<AiCheck>(), aiRows) {
-            value = if (!supportedAi || !aiConfig.enabled || chapter == null || aiEngine == null) emptyList()
+    val (validAiRows, adaptiveCorrections) = key(aiGlossScope, book.entity.id, chapter, engine, userMeanings, appearance.esVariant, aiResource, bookInfo) {
+        val empty = emptyList<AiCheck>() to emptyMap<String, String>()
+        produceState(empty, aiRows) {
+            value = if (!supportedAi || !aiConfig.enabled || chapter == null || aiEngine == null) empty
             else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                aiRows.filter { it.chapter == chapter.index }.groupBy { it.block }.flatMap { (bi, rows) ->
+                val corrections = mutableMapOf<String, String>()
+                val valid = aiRows.filter { it.chapter == chapter.index }.groupBy { it.block }.flatMap { (bi, rows) ->
                     val fragment = AiContext.build(book.entity.id, chapter, bi, aiResource, aiEngine, userMeanings,
                         appearance.esVariant.name, includeMissing = true, bookInfo = bookInfo)
                         ?.withStrategy(aiConfig)
-                    if (fragment == null) emptyList() else AiContext.applicable(fragment, rows, aiConfig.model).filter { row ->
-                        fragment.protected.none { it.first < row.end && it.last >= row.start }
+                    if (fragment == null) return@flatMap emptyList()
+                    val matches = AiContext.applicable(fragment, rows, aiConfig.model)
+                    if (independent) for (row in matches) {
+                        val gloss = AiContext.adaptiveCorrection(fragment, row) ?: continue
+                        if (matches.none { it !== row && it.start < row.end && row.start < it.end })
+                            corrections["@$bi:${row.start}"] = gloss
                     }
+                    matches
                 }
+                valid to corrections
             }
-        }
+        }.value
     }
     val pinyinRows = remember(validAiRows) { validAiRows.filter { it.state == "accepted" && it.pinyin != null } }
     val displayChapter = remember(chapter, pinyinRows) { chapter?.let { AiPinyin.chapter(it, pinyinRows) } }
@@ -440,7 +449,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
                 ContextMeanings.ofBook(userMeanings, book.entity.id), eng, words)
         }
     }
-    val ready = chapterWork(aiGlossScope, ReaderGlosses(baseGlossFor), baseGlossFor, validAiRows, aiConfig.indicators,
+    val ready = chapterWork(aiGlossScope, ReaderGlosses(baseGlossFor), baseGlossFor, validAiRows, adaptiveCorrections, aiConfig.indicators,
         bookAiTerms, userMeanings, appearance.markContextSenses, matcher, cardsByWord) {
         val base = baseGlossFor
         val eng = engine
@@ -471,7 +480,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
                     }
                 }
             }
-            ReaderGlosses(glosses.takeIf { base != null }, units, senses)
+            ReaderGlosses(glosses.takeIf { base != null }, units, senses, adaptiveCorrections)
         }
     }
     val readyGlosses = ready.values

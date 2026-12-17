@@ -220,10 +220,10 @@ class Fb2Book(bytes: ByteArray, name: String) : BookSource {
     init {
         val info = doc.selectFirst("description > title-info")
         title = info?.selectFirst("book-title")?.text()?.trim().orEmpty().ifBlank { name }
-        author = info?.select("author")?.firstOrNull()?.let { a ->
+        author = info?.children().orEmpty().asSequence().filter { it.tagName() == "author" }.map { a ->
             listOf("first-name", "middle-name", "last-name").mapNotNull { a.selectFirst(it)?.text()?.trim()?.takeIf { s -> s.isNotEmpty() } }
                 .joinToString(" ").ifBlank { a.selectFirst("nickname")?.text().orEmpty() }
-        }.orEmpty()
+        }.filter { it.isNotBlank() }.distinct().joinToString(", ")
         binaries = doc.select("binary").associateBy { it.attr("id") }
         val body = doc.select("FictionBook > body, body").firstOrNull { it.attr("name").isBlank() || it.attr("name") == "main" }
             ?: throw EpubException("В FB2 нет текста (body)")

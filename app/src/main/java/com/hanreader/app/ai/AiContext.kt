@@ -15,7 +15,8 @@ import java.security.MessageDigest
 
 internal fun bookContext(book: com.hanreader.app.BookEntity, config: AiConfig): String? =
     if (!config.shareBookInfo) null else listOf(book.title, book.author)
-        .map { it.trim().take(160) }.filter { it.isNotBlank() }.joinToString(" — ").ifBlank { null }
+        .map { it.trim().take(160).dropLastWhile(Char::isHighSurrogate) }
+        .filter { it.isNotBlank() }.joinToString(" — ").ifBlank { null }
 
 data class AiTerm(val id: String, val original: String, val lemma: String, val base: String,
     val start: Int, val end: Int, val sentence: String, val reading: String? = null,
@@ -594,6 +595,20 @@ object AiContext {
         if (candidates.size == 1) return candidates.single()
         // Old clients/models can disambiguate repeated identical phrases with exact offsets.
         return candidates.singleOrNull { it.first == span.opt("start") && it.last + 1 == span.opt("end") }
+    }
+
+    /**
+     * Only automatic, single-term corrections may follow mastery of a matching card.
+     * Call after [applicable]. A manually chosen explanation has low confidence, and
+     * accepting a guarded proposal does not remove the original reason to protect it.
+     */
+    internal fun adaptiveCorrection(fragment: AiFragment, row: AiCheck): String? {
+        val gloss = row.translation?.takeIf { it.isNotBlank() } ?: return null
+        if (fragment.strategy == null || row.state != "accepted" || row.confidence != "high" ||
+            row.start != row.termStart || row.end != row.termEnd ||
+            fragment.protected.any { it.first < row.end && it.last >= row.start }) return null
+        val term = fragment.terms.singleOrNull { it.start == row.start && it.end == row.end } ?: return null
+        return gloss.takeUnless { needsSpanReview(fragment, term, row.start, row.original, it, null, null) }
     }
 
     /** Keep only rows whose context, base value and model still match; manual values always win. */

@@ -97,4 +97,62 @@ class IndependentTranslationTest {
         val japanese = original.copy(language = "ja-JP")
         assertEquals(japanese, japanese.withStrategy(pro))
     }
+
+    @Test fun pageContractListsEveryTargetAndDoesNotRepeatAdjacentParagraphs() {
+        val one = f.copy(previous = "Opening", next = "Other paragraph")
+        val two = f.copy(block = 1, previous = text, next = "Ending")
+        val western = IndependentTranslation.payload(listOf(one, two))
+        assertFalse(western.has("required_term_ids"))
+        val packet = IndependentTranslation.payload(listOf(one, two).map { it.copy(language = "zh-CN") })
+        val ids = packet.getJSONArray("required_term_ids")
+        for (task in listOf(IndependentTranslation.FLASH, IndependentTranslation.PRO)) {
+            assertTrue(IndependentTranslation.prompt(task, "zh-CN").contains("required_term_ids"))
+            assertFalse(IndependentTranslation.prompt(task, "es-ES").contains("required_term_ids"))
+        }
+        assertEquals(listOf("p0:t", "p1:t"), (0 until ids.length()).map(ids::getString))
+        assertTrue(packet.getString("output_language").contains("кириллица"))
+        val page = packet.getJSONArray("paragraphs")
+        assertEquals("Opening", page.getJSONObject(0).getString("previous_context"))
+        assertFalse(page.getJSONObject(0).has("next_context"))
+        assertFalse(page.getJSONObject(1).has("previous_context"))
+        assertEquals("Ending", page.getJSONObject(1).getString("next_context"))
+        val gap = IndependentTranslation.payload(listOf(one, two.copy(block = 2))).getJSONArray("paragraphs")
+        assertEquals("Other paragraph", gap.getJSONObject(0).getString("next_context"))
+        assertEquals(text, gap.getJSONObject(1).getString("previous_context"))
+    }
+
+    @Test fun mixedLanguagePageCannotOverwriteGoodGlossesWithSourceDefinitions() {
+        val first = term.copy(id = "first", start = 2, end = 7)
+        val both = f.copy(terms = listOf(first, term))
+        val packet = JSONObject().put("results", JSONArray()
+            .put(reply("first", gloss = "灯光")).put(reply(gloss = "свет")))
+        val parsed = IndependentTranslation.read(packet.toString(), both, flash.model)
+        assertEquals(listOf(first), parsed.rejected)
+        assertEquals(term.start, parsed.rows.single().start)
+        assertEquals("свет", parsed.rows.single().translation)
+    }
+
+    @Test fun copiedFocusIsRemovedOnlyForTheExactOccurrence() {
+        val text = "李明华问李明华"
+        val word = AiTerm("t", "明", "明", "ясный", 5, 6, text)
+        val zh = f.copy(language = "zh-CN", text = text, terms = listOf(word), boundaries = (0..7).toSet())
+        val name = parse(zh, reply(span = "李⟦明⟧华", gloss = "Ли Минхуа"))
+        assertEquals("李明华", name.original)
+        assertEquals(4, name.start)
+        assertEquals(7, name.end)
+        assertEquals("accepted", name.state)
+        for (bad in listOf("李明⟦华⟧", "李⟦明⟧华问", "李⟦明⟧⟦华⟧", "李⟦明⟧明华", "李⟦明华")) {
+            assertTrue(bad, runCatching { parse(zh, reply(span = bad)) }.exceptionOrNull() is AiResponseFailure)
+        }
+        val blocked = zh.copy(protected = listOf(4 until 5))
+        assertTrue(runCatching { parse(blocked, reply(span = "李⟦明⟧华")) }.exceptionOrNull() is AiResponseFailure)
+    }
+
+    @Test fun completedAspectIsNotAPastTense() {
+        val word = AiTerm("t", "了", "了", "частица завершённого действия", 1, 2, "吃了饭", reading = "le")
+        val zh = f.copy(language = "zh-CN", text = word.sentence, terms = listOf(word), boundaries = (0..3).toSet())
+        assertTrue(runCatching { parse(zh, reply(span = "了", gloss = "частица прошедшего времени")) }
+            .exceptionOrNull() is AiResponseFailure)
+        assertEquals("accepted", parse(zh, reply(span = "了", gloss = "показатель завершения")).state)
+    }
 }
