@@ -9,6 +9,7 @@ import android.util.LruCache
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.room.withTransaction
+import com.hanreader.app.AppearanceStore
 import com.hanreader.app.BookEntity
 import com.hanreader.app.KnownWord
 import com.hanreader.app.isLearned
@@ -233,14 +234,10 @@ class ReaderViewModel @JvmOverloads constructor(app: Application,
     /** How [word] is marked: "manual", "hsk3:4", "unknown"... or null. */
     fun knownMark(word: String) = knownDao.observe(lang, word)
 
-    private val _pinyinMode = MutableStateFlow(
-        PinyinMode.entries.firstOrNull { it.name == prefs.getString("pinyin", null) } ?: PinyinMode.ALL
-    )
-    val pinyinMode: StateFlow<PinyinMode> = _pinyinMode.asStateFlow()
+    val pinyinMode: StateFlow<PinyinMode> = AppearanceStore.pinyinMode
 
     fun setPinyinMode(mode: PinyinMode) {
-        _pinyinMode.value = mode
-        prefs.edit().putString("pinyin", mode.name).apply()
+        AppearanceStore.update { it.copy(pinyinMode = mode) }
     }
 
     private val chinese = com.hanreader.app.lang.Languages.current == com.hanreader.app.lang.Languages.CHINESE

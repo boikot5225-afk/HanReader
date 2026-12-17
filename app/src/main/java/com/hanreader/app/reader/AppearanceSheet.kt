@@ -6,6 +6,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -56,6 +59,7 @@ import com.hanreader.app.LexiconIcons
 import com.hanreader.app.LocalThemeSpec
 import com.hanreader.app.ReaderTheme
 import com.hanreader.app.ReadingMode
+import com.hanreader.app.ReadingProfile
 import com.hanreader.app.TextAlignMode
 import com.hanreader.app.WordFont
 import com.hanreader.app.lang.LanguageInfo
@@ -107,7 +111,38 @@ private val chinese: Boolean get() = Languages.current == Languages.CHINESE
 private fun t(w: String, at: Int, pinyin: String = "") = RToken(w, pinyin, TokenKind.HAN, at, at + w.length, true)
 private fun p(w: String, at: Int) = RToken(w, "", TokenKind.PUNCT, at, at + w.length, false)
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun ReadingProfilePicker(a: Appearance) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Section("Режим чтения")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ReadingProfile.entries.forEach { profile ->
+                FilterChip(
+                    selected = a.profile == profile,
+                    onClick = { AppearanceStore.selectProfile(profile) },
+                    label = { Text(profile.title) }
+                )
+            }
+        }
+        val explanation = when (a.profile) {
+            null -> "Сейчас действуют твои настройки. В каждом режиме можно настроить подсказки отдельно."
+            ReadingProfile.FREE -> "Нажми на слово, чтобы узнать перевод. Можно просто читать дальше."
+            ReadingProfile.ADAPTIVE -> when {
+                a.gloss == GlossMode.OFF -> "Включи перевод над словами ниже, чтобы настроить подсказки по истории чтения."
+                !a.glossFade -> "Подсказки не скрываются по истории чтения."
+                else -> "При повторных встречах перевод иногда скрывается. Нажми на слово, чтобы его увидеть. Отметка «Знаю» остаётся за тобой."
+            }
+            ReadingProfile.INTENSIVE -> "Читай с подробными подсказками. Для разбора нажми на слово."
+        }
+        Text(explanation, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (a.profile != null) {
+            TextButton(onClick = { AppearanceStore.selectProfile(null) }) { Text("Мои настройки") }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AppearanceSheet(onDismiss: () -> Unit, levelText: String? = null, showChapterTools: Boolean = true) {
     val a by AppearanceStore.appearance.collectAsState()
@@ -131,18 +166,36 @@ fun AppearanceSheet(onDismiss: () -> Unit, levelText: String? = null, showChapte
             val measurer = rememberTextMeasurer(cacheSize = 0)
             val han = WordFont
             val metrics = rememberRubyMetrics(measurer, a, spec, han)
+            // Illustrate the two independent rows without opening a dictionary or recording an encounter.
+            val sampleGlosses = remember(language, a.gloss) {
+                val words = when (language) {
+                    Languages.CHINESE -> mapOf("街灯" to "фонарь", "等" to "ждать")
+                    Languages.JAPANESE -> mapOf("街灯" to "фонарь", "夜" to "ночь")
+                    Languages.ENGLISH -> mapOf("waiting" to "ожидая", "night" to "ночь")
+                    Languages.SPANISH -> mapOf("farola" to "фонарь", "noche" to "ночь")
+                    else -> emptyMap()
+                }
+                when (a.gloss) {
+                    GlossMode.OFF -> null
+                    GlossMode.UNKNOWN -> words
+                    GlossMode.RECOMMENDED -> words.entries.take(1).associate { it.toPair() }
+                }
+            }
             Box(
                 Modifier.fillMaxWidth().background(spec.background).border(1.dp, spec.border, RoundedCornerShape(spec.corner))
                     .padding(horizontal = a.margin.coerceAtMost(28).dp, vertical = 14.dp)
             ) {
                 RubyParagraph(
-                    sample, metrics, showPinyin = chinese, hidePinyinFor = null, saved = language.appearanceKnownWords,
+                    sample, metrics, showPinyin = language.readingTitle != null && a.pinyinMode != PinyinMode.OFF,
+                    hidePinyinFor = language.appearanceKnownWords.takeIf { a.pinyinMode != PinyinMode.ALL },
+                    saved = language.appearanceKnownWords, glossFor = sampleGlosses,
                     selection = null, colors = rubyColors(a, spec), onTap = {}
                 )
             }
 
-            Section("Чтение")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (showChapterTools) ReadingProfilePicker(a)
+            Section("Перемещение по тексту")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ReadingMode.entries.forEach { m ->
                     FilterChip(selected = a.mode == m, onClick = { AppearanceStore.update { it.copy(mode = m) } }, label = { Text(m.title) })
                 }
@@ -193,18 +246,21 @@ fun AppearanceSheet(onDismiss: () -> Unit, levelText: String? = null, showChapte
                 }
             }
             Text("Перевод над словами", style = MaterialTheme.typography.bodyLarge)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 GlossMode.entries.forEach { m ->
                     FilterChip(selected = a.gloss == m, onClick = { AppearanceStore.update { it.copy(gloss = m) } }, label = { Text(m.title) })
                 }
             }
             if (a.gloss != GlossMode.OFF) {
                 if (showChapterTools) {
-                    SwitchRow("Убирать перевод после ${Appearance.GLOSS_REPEATS} встреч (от места, где начал читать)", a.glossFade) { on -> AppearanceStore.update { it.copy(glossFade = on) } }
+                    val fadeLabel = if (a.profile == ReadingProfile.ADAPTIVE)
+                        "Учитывать историю встреч и обращений к словарю"
+                    else "Убирать перевод после ${Appearance.GLOSS_REPEATS} встреч (от места, где начал читать)"
+                    SwitchRow(fadeLabel, a.glossFade) { on -> AppearanceStore.update { it.copy(glossFade = on) } }
                     SwitchRow("Итог главы: слова и выражения, которые стоит проверить", a.chapterSummary) { on -> AppearanceStore.update { it.copy(chapterSummary = on) } }
                 }
                 Text(
-                    (if (chinese) "Первое значение из словаря, мелко над пиньинем." else "Первое значение из словаря, мелко над словом.") + " В контексте значение может быть другим — полный перевод по нажатию на слово.",
+                    "Короткая подсказка может не подходить по смыслу. Нажми на слово, чтобы свериться со словарём.",
                     style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant
                 )
             }
@@ -289,7 +345,12 @@ fun AppearanceSheet(onDismiss: () -> Unit, levelText: String? = null, showChapte
             SwitchRow("Красная строка", a.indent) { on -> AppearanceStore.update { it.copy(indent = on) } }
             HorizontalDivider(color = scheme.outlineVariant)
             TextButton(onClick = {
-                AppearanceStore.update { Appearance(theme = it.theme, mode = it.mode, volumeKeys = it.volumeKeys, keepScreenOn = it.keepScreenOn, brightness = it.brightness) }
+                val defaults = Appearance()
+                AppearanceStore.update { it.copy(
+                    hanFont = defaults.hanFont, latinFont = defaults.latinFont, fontSize = defaults.fontSize,
+                    lineSpacing = defaults.lineSpacing, paragraphSpacing = defaults.paragraphSpacing,
+                    margin = defaults.margin, align = defaults.align, indent = defaults.indent, pinyinScale = defaults.pinyinScale
+                ) }
             }) { Text("Сбросить настройки текста") }
         }
     }
@@ -306,9 +367,13 @@ private fun LineSample(color: androidx.compose.ui.graphics.Color, text: String) 
 
 @Composable
 private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onChange),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
         Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-        Switch(checked = checked, onCheckedChange = onChange)
+        Switch(checked = checked, onCheckedChange = null)
     }
 }
 

@@ -1,0 +1,72 @@
+package com.hanreader.app
+
+import android.app.Application
+import androidx.test.core.app.ApplicationProvider
+import com.hanreader.app.reader.PinyinMode
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class ReadingProfilePreferencesTest {
+    private val app get() = ApplicationProvider.getApplicationContext<Application>()
+
+    @Test fun upgradingKeepsLegacyChoicesEvenWhenTheFirstActionIsSelectingAPreset() {
+        val legacy = app.getSharedPreferences("reader_settings", 0)
+        legacy.edit().putString("pinyin", "RECOMMENDED").apply()
+        app.getSharedPreferences("reader_appearance", 0).edit()
+            .putString("gloss", "RECOMMENDED").putBoolean("glossFade", false)
+            .putBoolean("markUnknown", true).putBoolean("colorUnknownByHistory", true)
+            .putBoolean("markContextSenses", false).putString("tones", "BOTH")
+            .putString("mode", "SCROLL").putInt("fontSize", 28).apply()
+
+        val initial = AppearancePreferences(app)
+        val personal = initial.read()
+        assertEquals(Appearance(pinyinMode = PinyinMode.RECOMMENDED, gloss = GlossMode.RECOMMENDED,
+            glossFade = false, markUnknown = true, colorUnknownByHistory = true, markContextSenses = false,
+            tones = ToneColors.BOTH, mode = ReadingMode.SCROLL, fontSize = 28), personal)
+        val free = initial.withProfile(personal, ReadingProfile.FREE)
+        initial.write(free)
+
+        val reopened = AppearancePreferences(app)
+        assertEquals(free, reopened.read())
+        assertEquals(PinyinMode.OFF, free.pinyinMode)
+        assertEquals(ToneColors.OFF, free.tones)
+        assertEquals(personal, reopened.withProfile(free, null))
+        assertEquals("RECOMMENDED", legacy.getString("pinyin", null))
+    }
+
+    @Test fun eachProfileRestoresItsOwnAidsAfterRestartAndSharesPageGeometry() {
+        val prefs = AppearancePreferences(app)
+        val personal = Appearance(pinyinMode = PinyinMode.OFF, markRecommended = true)
+        prefs.write(personal)
+        val adaptive = prefs.withProfile(personal, ReadingProfile.ADAPTIVE).copy(
+            gloss = GlossMode.RECOMMENDED, pinyinMode = PinyinMode.RECOMMENDED,
+            recommendedPerChapter = 21, tones = ToneColors.HAN, chapterSummary = false)
+        prefs.write(adaptive)
+        val intensive = prefs.withProfile(adaptive, ReadingProfile.INTENSIVE).copy(
+            markUnknown = true, colorUnknownByHistory = true, markContextSenses = false,
+            margin = 30, lineSpacing = .6f)
+        prefs.write(intensive)
+
+        val reopened = AppearancePreferences(app)
+        assertEquals(intensive, reopened.read())
+        assertEquals(adaptive.copy(margin = 30, lineSpacing = .6f),
+            reopened.withProfile(intensive, ReadingProfile.ADAPTIVE))
+        val original = reopened.withProfile(intensive, null)
+        reopened.write(original)
+        assertEquals(personal.copy(margin = 30, lineSpacing = .6f), AppearancePreferences(app).read())
+    }
+
+    @Test fun unrecognisedProfileKeepsTheOriginalAidSettings() {
+        app.getSharedPreferences("reader_appearance", 0).edit()
+            .putString("profile", "FUTURE").putString("gloss", "UNKNOWN").apply()
+        val current = AppearancePreferences(app).read()
+        assertNull(current.profile)
+        assertEquals(GlossMode.UNKNOWN, current.gloss)
+    }
+}

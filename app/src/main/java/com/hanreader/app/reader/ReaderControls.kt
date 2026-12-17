@@ -47,7 +47,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -59,6 +61,7 @@ import com.hanreader.app.Appearance
 import com.hanreader.app.AppearanceStore
 import com.hanreader.app.LexiconIcons
 import com.hanreader.app.LocalThemeSpec
+import com.hanreader.app.ReadingProfile
 import com.hanreader.app.WordFont
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -147,6 +150,42 @@ internal fun HardChapterPill(percent: Int, onPrepare: () -> Unit, onDismiss: () 
     }
 }
 
+/** Keep the profile next to the chapter position, out of the book text and the crowded top bar. */
+@Composable
+private fun ReadingProfileMenu(current: ReadingProfile?, modifier: Modifier = Modifier) {
+    var open by remember { mutableStateOf(false) }
+    Box(modifier, contentAlignment = Alignment.CenterEnd) {
+        TextButton(
+            onClick = { open = true },
+            modifier = Modifier.semantics {
+                contentDescription = "Режим чтения"
+                stateDescription = current?.title ?: "Мои настройки"
+            }
+        ) {
+            Text(current?.title ?: "Режим чтения", Modifier.weight(1f, fill = false))
+            Icon(LexiconIcons.ChevronDown, null, Modifier.size(18.dp))
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            Text("Режим чтения", Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            (ReadingProfile.entries + listOf<ReadingProfile?>(null)).forEach { option ->
+                if (option == null) HorizontalDivider()
+                DropdownMenuItem(
+                    text = { Text(option?.title ?: "Мои настройки") },
+                    modifier = Modifier.semantics { selected = current == option },
+                    onClick = {
+                        open = false
+                        AppearanceStore.selectProfile(option)
+                    },
+                    trailingIcon = {
+                        if (current == option) Icon(LexiconIcons.Check, null, tint = MaterialTheme.colorScheme.primary)
+                    }
+                )
+            }
+        }
+    }
+}
+
 /** The bottom half of the menu: position in the chapter, time left, chapters, brightness. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -173,13 +212,16 @@ internal fun ReaderBottomPanel(
         HorizontalDivider(color = scheme.outlineVariant)
         Row(verticalAlignment = Alignment.CenterVertically) {
             val shown = (dragging?.toInt() ?: progress.position) + 1
-            Text(
-                "Раздел ${chapterIndex + 1} из $chapterCount · " + (if (progress.pages) "стр. $shown из ${progress.count}" else "абзац $shown из ${progress.count}"),
-                Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium
-            )
-            if (progress.minutesLeft > 0) {
-                Text("≈ ${progress.minutesLeft} мин", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "Раздел ${chapterIndex + 1} из $chapterCount · " + (if (progress.pages) "стр. $shown из ${progress.count}" else "абзац $shown из ${progress.count}"),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                if (progress.minutesLeft > 0) {
+                    Text("≈ ${progress.minutesLeft} мин", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                }
             }
+            ReadingProfileMenu(appearance.profile, Modifier.weight(1f))
         }
         if (progress.count > 1) {
             Slider(

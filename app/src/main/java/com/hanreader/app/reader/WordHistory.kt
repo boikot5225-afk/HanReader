@@ -28,6 +28,19 @@ data class WordHistoryContext(val original: String, val start: Int, val end: Int
 
 @Dao
 abstract class WordHistoryDao {
+    // Count source locations, even when the reader taps the same word many times.
+    @Query("""
+        SELECT lemma, COUNT(*) AS encounters, SUM(CASE WHEN lookups > 0 THEN 1 ELSE 0 END) AS lookups,
+            COUNT(CASE WHEN lookups = 0 THEN firstWithoutHint END) AS unassisted,
+            COUNT(DISTINCT CASE WHEN lookups = 0 THEN date(firstWithoutHint / 1000, 'unixepoch', 'localtime') END) AS unassistedDays
+        FROM word_encounters WHERE language = :language AND lemma IN (:lemmas) GROUP BY lemma
+    """)
+    abstract suspend fun adaptiveHistory(language: String, lemmas: List<String>): List<WordFamiliarity>
+
+    @Query("SELECT id FROM word_encounters WHERE id IN (:ids)")
+    abstract suspend fun registered(ids: List<String>): List<String>
+
+
     @Query("""
         SELECT lemma, COUNT(*) AS encounters, COALESCE(SUM(lookups), 0) AS lookups,
             COUNT(CASE WHEN lookups = 0 THEN firstWithoutHint END) AS unassisted,
@@ -87,7 +100,7 @@ internal object WordHistory {
     /** Stable source offsets and hashes; pages, fonts, hints and images are not part of the key. */
     fun batch(source: EncounterSource, chapter: ChapterContent, spans: List<WikiVisibleSpan>,
         engine: LanguageModule, now: Long = System.currentTimeMillis(), selection: Boolean = false,
-        textHashes: MutableMap<Int, String>? = null,
+        textHashes: MutableMap<Int, String>? = null, adaptive: Boolean = false,
         withoutHint: (Int, Int) -> Boolean = { _, _ -> false },
         skip: (Int, Int, Int, Boolean) -> Boolean = { _, _, _, _ -> false }): EncounterBatch {
         val fragments = LinkedHashMap<String, ReadingFragment>()
@@ -132,11 +145,18 @@ internal object WordHistory {
                 if (tokens.isEmpty() || tokens.size > 6 || tokens.first().start != span.start || tokens.last().end != span.end) continue
                 val original = block.text.substring(span.start, span.end)
                 if (original.length > 180) continue
-                add(original, if (tokens.size == 1) engine.lemma(original) else original.lowercase(), span.start, span.end)
+                val lemma = when {
+                    adaptive && tokens.size == 1 -> adaptiveUnit(tokens.first(), engine)
+                    tokens.size == 1 -> engine.lemma(original)
+                    else -> original.lowercase()
+                }
+                add(original, lemma, span.start, span.end)
             } else for (tokenIndex in candidates) {
                 val token = block.tokens[tokenIndex]
                 val firstWithoutHint = now.takeIf { withoutHint(span.block, tokenIndex) }
-                add(token.text, engine.lemma(token.text), token.start, token.end, firstWithoutHint)
+                if (adaptive && token.pinyin == com.hanreader.app.lang.IN_PHRASE) continue
+                val lemma = if (adaptive) adaptiveUnit(token, engine) else engine.lemma(token.text)
+                add(token.text, lemma, token.start, token.end, firstWithoutHint)
             }
         }
         return EncounterBatch(fragments.values.toList(), words.values.toList())
@@ -145,14 +165,14 @@ internal object WordHistory {
 
 /** A chapter-local cache of source positions. Revisited words require no hashes, lemmas or SQL. */
 internal class WordHistorySession(private val source: EncounterSource, private val chapter: ChapterContent,
-    private val engine: LanguageModule) {
+    private val engine: LanguageModule, private val adaptive: Boolean = false) {
     private val mutex = Mutex()
     private val hashes = HashMap<Int, String>()
     private val seen = HashMap<Int, MutableMap<Long, Boolean>>()
     private fun position(start: Int, end: Int) = (start.toLong() shl 32) or (end.toLong() and 0xffffffffL)
     suspend fun record(spans: List<WikiVisibleSpan>, dao: WordHistoryDao,
         withoutHint: (Int, Int) -> Boolean = { _, _ -> false }): Int = mutex.withLock {
-        val batch = WordHistory.batch(source, chapter, spans, engine, textHashes = hashes, withoutHint = withoutHint,
+        val batch = WordHistory.batch(source, chapter, spans, engine, textHashes = hashes, adaptive = adaptive, withoutHint = withoutHint,
             skip = { block, start, end, unassisted ->
                 val recorded = seen[block]?.get(position(start, end))
                 recorded == true || (recorded == false && !unassisted)

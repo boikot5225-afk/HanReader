@@ -61,10 +61,12 @@ internal fun historyEnabled(): Boolean {
 internal data class HistoryHints(
     val glosses: Map<String, String>?,
     val kept: Map<Int, Set<Int>>? = null,
-    val hidden: ((Int, RToken) -> Boolean)? = null
+    val hidden: ((Int, RToken) -> Boolean)? = null,
+    val requireGloss: Boolean = false
 ) {
     fun isUnassisted(block: Int, index: Int, token: RToken): Boolean {
         val hints = glosses ?: return true
+        if (requireGloss && glossOf(hints, token, block) == null) return false
         if (hidden?.invoke(block, token) == true) return true
         // A multiword hint can be shown over a different token in the same expression.
         if (token.pinyin == com.hanreader.app.lang.IN_PHRASE || hints["@$block:${token.start}"] == "") return false
@@ -75,11 +77,12 @@ internal data class HistoryHints(
 
 @Composable
 internal fun TrackWordEncounters(source: EncounterSource, chapter: ChapterContent?, engine: LanguageModule?,
-    visible: List<WikiVisibleSpan>, active: Boolean, daoOverride: WordHistoryDao? = null, hints: HistoryHints? = null) {
+    visible: List<WikiVisibleSpan>, active: Boolean, daoOverride: WordHistoryDao? = null, hints: HistoryHints? = null,
+    adaptive: Boolean = false) {
     val context = LocalContext.current
     val enabled = historyEnabled()
-    val session = remember(source, chapter, engine) { if (chapter != null && engine != null) WordHistorySession(source, chapter, engine) else null }
-    LaunchedEffect(source, chapter, engine, visible, active, enabled, hints) {
+    val session = remember(source, chapter, engine, adaptive) { if (chapter != null && engine != null) WordHistorySession(source, chapter, engine, adaptive) else null }
+    LaunchedEffect(source, chapter, engine, visible, active, enabled, hints, adaptive) {
         if (!enabled || !active || chapter == null || engine == null || visible.isEmpty()) return@LaunchedEffect
         delay(700) // Passing pages and scroll flings do not count as reading.
         try {
@@ -95,7 +98,7 @@ internal fun TrackWordEncounters(source: EncounterSource, chapter: ChapterConten
 
 @Composable
 internal fun RecordWordLookup(source: EncounterSource, chapter: ChapterContent, engine: LanguageModule,
-    span: WikiVisibleSpan, daoOverride: WordHistoryDao? = null) {
+    span: WikiVisibleSpan, daoOverride: WordHistoryDao? = null, adaptive: Boolean = false) {
     val context = LocalContext.current
     val enabled = historyEnabled()
     LaunchedEffect(source, chapter, engine, span, enabled) {
@@ -103,7 +106,7 @@ internal fun RecordWordLookup(source: EncounterSource, chapter: ChapterContent, 
         try {
             withContext(Dispatchers.Default) {
                 (daoOverride ?: LexiconDatabase.get(context).wordHistoryDao()).record(
-                    WordHistory.batch(source, chapter, listOf(span), engine, selection = true), lookup = true)
+                    WordHistory.batch(source, chapter, listOf(span), engine, selection = true, adaptive = adaptive), lookup = true)
             }
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { historyError.value = "Не удалось сохранить историю. Проверь свободное место." }

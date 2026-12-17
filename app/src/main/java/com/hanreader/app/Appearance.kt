@@ -1,6 +1,7 @@
 package com.hanreader.app
 
 import android.content.Context
+import com.hanreader.app.reader.PinyinMode
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -214,6 +215,11 @@ enum class TextAlignMode(val title: String) { LEFT("По левому краю")
 
 enum class ReadingMode(val title: String) { PAGES("Страницы"), SCROLL("Прокрутка") }
 
+/** Presets for learning aids. A null profile keeps the reader’s original individual choices. */
+enum class ReadingProfile(val title: String) {
+    FREE("Свободный"), ADAPTIVE("Адаптивный"), INTENSIVE("Интенсивный")
+}
+
 /** A short translation above the pinyin: none, over unknown words, or only over recommended ones. */
 enum class GlossMode(val title: String) { OFF("Выкл"), UNKNOWN("Над незнакомыми"), RECOMMENDED("Над рекомендуемыми") }
 
@@ -263,7 +269,9 @@ data class Appearance(
     /** At the end of a chapter: «Итог главы» with its words and phrases worth a second look. */
     val chapterSummary: Boolean = true,
     /** Spanish: the variant whose regional senses come first (Spain, Latin America) or none. */
-    val esVariant: com.hanreader.app.es.EsVariant = com.hanreader.app.es.EsVariant.ANY
+    val esVariant: com.hanreader.app.es.EsVariant = com.hanreader.app.es.EsVariant.ANY,
+    val profile: ReadingProfile? = null,
+    val pinyinMode: PinyinMode = PinyinMode.ALL
 ) {
     fun hanFontFor(spec: ThemeSpec): HanFont =
         if (com.hanreader.app.lang.Languages.current.readingTitle != null) hanFont?.takeIf { !it.latin } ?: spec.defaultHanFont
@@ -282,17 +290,45 @@ data class Appearance(
 
 /** One process-wide appearance, observed by the app theme and the reader. */
 object AppearanceStore {
-    private const val PREFS = "reader_appearance"
     private val state = MutableStateFlow(Appearance())
-    private var loaded = false
     val appearance: StateFlow<Appearance> = state.asStateFlow()
+    private val reading = MutableStateFlow(state.value.pinyinMode)
+    internal val pinyinMode = reading.asStateFlow()
+    private var settings: AppearancePreferences? = null
 
     fun load(context: Context) {
-        if (loaded) return
-        loaded = true
-        val p = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (settings != null) return
+        val preferences = AppearancePreferences(context.applicationContext)
+        settings = preferences
+        publish(preferences.read())
+    }
+
+    private fun publish(value: Appearance) {
+        state.value = value
+        reading.value = value.pinyinMode
+    }
+
+    fun selectProfile(profile: ReadingProfile?) {
+        val preferences = settings ?: return
+        if (profile != state.value.profile) update { preferences.withProfile(it, profile) }
+    }
+
+    fun update(transform: (Appearance) -> Appearance) {
+        val next = transform(state.value)
+        settings?.write(next)
+        publish(next)
+    }
+}
+
+/** Unprefixed keys belong to the pre-profile reader. Switching modes never overwrites them. */
+internal class AppearancePreferences(context: Context) {
+    private val p = context.getSharedPreferences("reader_appearance", Context.MODE_PRIVATE)
+    private val legacy = context.getSharedPreferences("reader_settings", Context.MODE_PRIVATE)
+
+    fun read(): Appearance {
         val d = Appearance()
-        state.value = Appearance(
+        val profile = ReadingProfile.entries.firstOrNull { it.name == p.getString("profile", null) }
+        val common = Appearance(
             theme = ReaderTheme.entries.firstOrNull { it.name == p.getString("theme", null) } ?: d.theme,
             hanFont = HanFont.entries.firstOrNull { it.name == p.getString("hanFont", null) },
             latinFont = HanFont.entries.firstOrNull { it.name == p.getString("latinFont", null) },
@@ -307,27 +343,39 @@ object AppearanceStore {
             volumeKeys = p.getBoolean("volumeKeys", d.volumeKeys),
             keepScreenOn = p.getBoolean("keepScreenOn", d.keepScreenOn),
             brightness = p.getFloat("brightness", d.brightness).coerceAtMost(1f),
-            markUnknown = p.getBoolean("markUnknown", d.markUnknown),
-            colorUnknownByHistory = p.getBoolean("colorUnknownByHistory", d.colorUnknownByHistory),
-            markContextSenses = p.getBoolean("markContextSenses", d.markContextSenses),
-            markRecommended = p.getBoolean("markRecommended", d.markRecommended),
-            recommendedPerChapter = p.getInt("recommendedPerChapter", d.recommendedPerChapter).coerceIn(Appearance.RECOMMENDED),
-            gloss = GlossMode.entries.firstOrNull { it.name == p.getString("gloss", null) } ?: d.gloss,
             script = ScriptMode.entries.firstOrNull { it.name == p.getString("script", null) } ?: d.script,
-            tones = ToneColors.entries.firstOrNull { it.name == p.getString("tones", null) } ?: d.tones,
-            glossFade = p.getBoolean("glossFade", d.glossFade),
-            chapterSummary = p.getBoolean("chapterSummary", d.chapterSummary),
             esVariant = com.hanreader.app.es.EsVariant.entries.firstOrNull { it.name == p.getString("esVariant", null) } ?: d.esVariant
         )
-        appContext = context.applicationContext
+        return withProfile(common, profile)
     }
 
-    private var appContext: Context? = null
+    fun withProfile(common: Appearance, profile: ReadingProfile?): Appearance {
+        val d = when (profile) {
+            null -> Appearance(pinyinMode = PinyinMode.entries.firstOrNull { it.name == legacy.getString("pinyin", null) }
+                ?: PinyinMode.ALL)
+            ReadingProfile.FREE -> Appearance(pinyinMode = PinyinMode.OFF, markContextSenses = false,
+                glossFade = false, chapterSummary = false)
+            ReadingProfile.ADAPTIVE -> Appearance(gloss = GlossMode.UNKNOWN, pinyinMode = PinyinMode.UNKNOWN)
+            ReadingProfile.INTENSIVE -> Appearance(gloss = GlossMode.UNKNOWN, glossFade = false)
+        }
+        val prefix = profile?.let { "${it.name}." }.orEmpty()
+        return common.copy(
+            profile = profile,
+            pinyinMode = PinyinMode.entries.firstOrNull { it.name == p.getString(prefix + "pinyin", null) } ?: d.pinyinMode,
+            markUnknown = p.getBoolean(prefix + "markUnknown", d.markUnknown),
+            colorUnknownByHistory = p.getBoolean(prefix + "colorUnknownByHistory", d.colorUnknownByHistory),
+            markContextSenses = p.getBoolean(prefix + "markContextSenses", d.markContextSenses),
+            markRecommended = p.getBoolean(prefix + "markRecommended", d.markRecommended),
+            recommendedPerChapter = p.getInt(prefix + "recommendedPerChapter", d.recommendedPerChapter).coerceIn(Appearance.RECOMMENDED),
+            gloss = GlossMode.entries.firstOrNull { it.name == p.getString(prefix + "gloss", null) } ?: d.gloss,
+            tones = ToneColors.entries.firstOrNull { it.name == p.getString(prefix + "tones", null) } ?: d.tones,
+            glossFade = p.getBoolean(prefix + "glossFade", d.glossFade),
+            chapterSummary = p.getBoolean(prefix + "chapterSummary", d.chapterSummary)
+        )
+    }
 
-    fun update(transform: (Appearance) -> Appearance) {
-        val next = transform(state.value)
-        state.value = next
-        appContext?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)?.edit()?.apply {
+    fun write(next: Appearance) {
+        p.edit().apply {
             putString("theme", next.theme.name)
             if (next.hanFont == null) remove("hanFont") else putString("hanFont", next.hanFont.name)
             if (next.latinFont == null) remove("latinFont") else putString("latinFont", next.latinFont.name)
@@ -342,16 +390,19 @@ object AppearanceStore {
             putBoolean("volumeKeys", next.volumeKeys)
             putBoolean("keepScreenOn", next.keepScreenOn)
             putFloat("brightness", next.brightness)
-            putBoolean("markUnknown", next.markUnknown)
-            putBoolean("colorUnknownByHistory", next.colorUnknownByHistory)
-            putBoolean("markContextSenses", next.markContextSenses)
-            putBoolean("markRecommended", next.markRecommended)
-            putInt("recommendedPerChapter", next.recommendedPerChapter)
-            putString("gloss", next.gloss.name)
+            putString("profile", next.profile?.name)
+            val prefix = next.profile?.let { "${it.name}." }.orEmpty()
+            putString(prefix + "pinyin", next.pinyinMode.name)
+            putBoolean(prefix + "markUnknown", next.markUnknown)
+            putBoolean(prefix + "colorUnknownByHistory", next.colorUnknownByHistory)
+            putBoolean(prefix + "markContextSenses", next.markContextSenses)
+            putBoolean(prefix + "markRecommended", next.markRecommended)
+            putInt(prefix + "recommendedPerChapter", next.recommendedPerChapter)
+            putString(prefix + "gloss", next.gloss.name)
             putString("script", next.script.name)
-            putString("tones", next.tones.name)
-            putBoolean("glossFade", next.glossFade)
-            putBoolean("chapterSummary", next.chapterSummary)
+            putString(prefix + "tones", next.tones.name)
+            putBoolean(prefix + "glossFade", next.glossFade)
+            putBoolean(prefix + "chapterSummary", next.chapterSummary)
             putString("esVariant", next.esVariant.name)
             apply()
         }

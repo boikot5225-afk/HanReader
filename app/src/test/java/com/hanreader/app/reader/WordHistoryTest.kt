@@ -36,6 +36,34 @@ class WordHistoryTest {
     }
     @After fun close() { db.close() }
 
+    @Test fun adaptiveSnapshotCountsDifferentPlacesAndDistinctLookupLocations() = runBlocking {
+        val dao = db.wordHistoryDao()
+        val batch = batch("Hablo y hablamos. Hablo y hablamos.")
+        val words = batch.words.filter { it.lemma == "hablar" }
+        dao.record(batch.copy(words = words.take(3)))
+        val exposures = exposureSnapshot(dao, engine.info.tag, words)
+        val next = exposures.getValue(words[3].id)
+        assertTrue(adaptiveHide(next.familiarity, next.ordinal, false, false))
+        assertEquals(2L, exposures.getValue(words.first().id).familiarity!!.encounters)
+        repeat(3) { dao.record(batch.copy(words = words.take(1)), lookup = true) }
+        val after = exposureSnapshot(dao, engine.info.tag, words).getValue(words[3].id)
+        assertEquals(1L, after.familiarity!!.lookups)
+    }
+
+    @Test fun dictionaryRequestCanCrossChaptersAndBeRenewed() {
+        val requests = ReadingRequests()
+        val first = ReadingPlace(0, 0, 0)
+        val next = ReadingPlace(1, 0, 0)
+        requests.request("charge", first)
+        assertFalse(requests.wants("charge", first))
+        assertTrue(requests.wants("charge", next))
+        requests.grant("charge", next)
+        requests.request("charge", next)
+        assertTrue(requests.restored("charge", next))
+        assertFalse(requests.wants("charge", next))
+        assertTrue(requests.wants("charge", next.copy(start = 10)))
+    }
+
     @Test fun repeatedPagesAndOverlappingSpansDoNotInflateEncounters() = runBlocking {
         val dao = db.wordHistoryDao()
         val first = batch()

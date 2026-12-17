@@ -444,7 +444,8 @@ fun RubyParagraph(
     spokenWord: Boolean = true,
     directlyKnown: ((RToken) -> Boolean)? = null,
     hideKnownGloss: ((Int, RToken) -> Boolean)? = null,
-    contextSenseStarts: Set<Int> = emptySet()
+    contextSenseStarts: Set<Int> = emptySet(),
+    hideReading: ((RToken) -> Boolean)? = null
 ) {
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val density = LocalDensity.current
@@ -561,7 +562,7 @@ fun RubyParagraph(
                         Offset(p.x - pad, p.lineTop + laid.hanTop), Size(inner + 2 * pad, laid.hanHeight),
                         cornerRadius = CornerRadius(4.dp.toPx()))
                 }
-                p.pinyinLayout?.let { pl ->
+                if (hideReading?.invoke(t) != true) p.pinyinLayout?.let { pl ->
                     val ruby = t.ruby
                     if (ruby != null) {
                         // Furigana: each reading centred over its kanji, kept inside the word.

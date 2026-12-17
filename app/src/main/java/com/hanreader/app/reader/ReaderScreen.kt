@@ -69,6 +69,7 @@ import com.hanreader.app.LearningSettingsStore
 import com.hanreader.app.LocalThemeSpec
 import com.hanreader.app.ReaderSave
 import com.hanreader.app.ReadingMode
+import com.hanreader.app.ReadingProfile
 import com.hanreader.app.Speaker
 import com.hanreader.app.WordFont
 import com.hanreader.app.ai.*
@@ -143,7 +144,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     val cardsByWord by vm.cardsByWord.collectAsState()
     val engine by vm.engine.collectAsState()
     val known by vm.knownWords.collectAsState()
-    val pinyinMode by vm.pinyinMode.collectAsState()
+    val marked by vm.markedKnown.collectAsState()
     val speed by vm.speed.collectAsState()
     val loadingState by vm.loadingState.collectAsState()
     // Keep the document launcher alive if loading completes while the file picker is open.
@@ -164,6 +165,11 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     DisposableEffect(speaker) { onDispose { speaker.close() } }
 
     val appearance by AppearanceStore.appearance.collectAsState()
+    val pinyinMode = appearance.pinyinMode
+    val adaptive = appearance.profile == ReadingProfile.ADAPTIVE
+    val free = appearance.profile == ReadingProfile.FREE
+    val classicFade = !adaptive && appearance.glossFade
+    val requests = remember(book.entity.id, language, adaptive) { ReadingRequests() }
     var showAppearance by remember { mutableStateOf(false) }
     var showToc by remember { mutableStateOf(false) }
     var showKnowledge by remember(book.entity.id) { mutableStateOf(false) }
@@ -294,7 +300,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     val aiFlow = remember(book.entity.id, chapter?.index) { ai.repository.observeChapter(book.entity.id, chapter?.index ?: -1) }
     val aiRows by aiFlow.collectAsState(initial = emptyList())
     val aiBusy by ai.repository.busy.collectAsState()
-    val automaticAi = aiConfig.automatic && !com.hanreader.app.diary.DiaryEntry.isDiaryReading(book.entity.fileName)
+    val automaticAi = !free && aiConfig.automatic && !com.hanreader.app.diary.DiaryEntry.isDiaryReading(book.entity.fileName)
     val supportedAi = AiContext.supports(com.hanreader.app.lang.Languages.current.tag)
     val allBookAiTerms by ai.repository.bookTerms.collectAsState()
     // Names and split words DeepSeek identified anywhere in this book: shown in every chapter, never asked again.
@@ -465,7 +471,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     }
     val readyGlosses = ready.values
     val contextualSenses = if (appearance.markContextSenses) ready.contextualSenses else emptyMap()
-    val hideKnownGloss: (Int, RToken) -> Boolean = remember(matcher, known, localMeanings, ready.units,
+    val hideOrdinary: (Int, RToken) -> Boolean = remember(matcher, known, localMeanings, ready.units,
         ready.contextualSenses, appearance.markContextSenses) {
         { block, token -> ready.hideKnown(block, token, matcher, known, localMeanings, appearance.markContextSenses) }
     }
@@ -475,12 +481,12 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     // Fading translations: a word's first few appearances carry it, the later ones only the underline.
     // Counted from where reading started in this chapter (the place the book opened at), not from its start.
     val fadeFrom = remember(chapter?.index) { if (chapter != null && book.entity.chapterIndex == chapter.index) book.entity.blockIndex else 0 }
-    val glossTokens: Map<Int, Set<Int>>? = chapterWork(glossScope, null, glossFor, appearance.glossFade, fadeFrom) {
+    val glossTokens: Map<Int, Set<Int>>? = chapterWork(glossScope, null, glossFor, classicFade, fadeFrom) {
         val g = glossFor
-        if (g == null || chapter == null || !appearance.glossFade) null else fadingGlosses(chapter, g, com.hanreader.app.Appearance.GLOSS_REPEATS, fadeFrom)
+        if (g == null || chapter == null || !classicFade) null else fadingGlosses(chapter, g, com.hanreader.app.Appearance.GLOSS_REPEATS, fadeFrom)
     }
     val hidePinyinFor = when (pinyinMode) {
-        PinyinMode.UNKNOWN -> knownHere
+        PinyinMode.UNKNOWN -> if (adaptive) null else knownHere
         PinyinMode.RECOMMENDED -> chapterWords - recommendedSet
         else -> null
     }
@@ -506,14 +512,31 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     val aiSpans = remember(encounterSpans, mediaAiSpans) { readerAiSpans(encounterSpans, mediaAiSpans) }
     val familiarity = rememberWordFamiliarity(appearance.markUnknown && appearance.colorUnknownByHistory,
         chapter, engine, encounterSpans, unknownSet)
+    // Freeze each decision while the viewport stays still. Reserve ruby space even when hiding it.
+    val adaptivePage = if (adaptive) rememberAdaptivePage(encounterSource, chapter, engine, encounterSpans,
+        ready, cardsByWord, known, marked, knownHere, hintFor, requests,
+        appearance.gloss == GlossMode.UNKNOWN, appearance.glossFade && historyEnabled()) else null
+    val presentedGlosses = remember(readyGlosses, adaptivePage) {
+        if (readyGlosses == null || adaptivePage == null) readyGlosses else {
+            val extra = buildMap<String, String> {
+                adaptivePage.decisions.forEach { (bi, tokens) ->
+                    tokens.forEach { (start, d) -> d.extra?.let { put("@$bi:$start", it) } }
+                }
+            }
+            if (extra.isEmpty()) readyGlosses else readyGlosses + extra
+        }
+    }
+    val hideKnownGloss: (Int, RToken) -> Boolean = remember(adaptivePage, hideOrdinary) {
+        { bi, t -> adaptivePage?.at(bi, t)?.hide ?: hideOrdinary(bi, t) }
+    }
     val historyHints = when {
-        appearance.gloss == GlossMode.OFF -> HistoryHints(null)
-        readyGlosses == null || (appearance.glossFade && glossTokens == null) -> null
-        else -> HistoryHints(readyGlosses, glossTokens.takeIf { appearance.glossFade }, hideKnownGloss)
+        appearance.gloss == GlossMode.OFF -> if (appearance.profile == null) HistoryHints(null) else null
+        presentedGlosses == null || (classicFade && glossTokens == null) -> null
+        else -> HistoryHints(presentedGlosses, glossTokens.takeIf { classicFade }, hideKnownGloss, requireGloss = adaptive)
     }
     TrackWordEncounters(encounterSource, chapter, engine, encounterSpans,
         !sheetOpen && !chrome && bookNote == null && noteText == null &&
-            aiLifecycle.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED), hints = historyHints)
+            aiLifecycle.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED), hints = historyHints, adaptive = adaptive)
     var automaticAiJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val currentAiSpans by androidx.compose.runtime.rememberUpdatedState(aiSpans)
     val pendingProposals = remember(validAiRows) { validAiRows.filter { it.state == "proposed" }.groupBy { it.block } }
@@ -523,7 +546,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
         aiConfig.consent, aiConfig.model, appearance.esVariant, aiLifecycle) {
         onDispose { automaticAiJob?.cancel(); automaticAiJob = null }
     }
-    LaunchedEffect(book.entity.id, chapter, aiSpans, mediaAiSpans.firstOrNull(), matcher, saved, names, aiConfig,
+    LaunchedEffect(book.entity.id, chapter, aiSpans, mediaAiSpans.firstOrNull(), matcher, saved, names, aiConfig, automaticAi,
         userMeanings, appearance.esVariant, appearance.markContextSenses, aiLifecycle, aiObscured, aiReady, bookAiTerms, pendingProposals) {
         if (!supportedAi || !aiConfig.enabled || !automaticAi || !aiConfig.hasKey || !aiReady ||
             chapter == null || aiEngine == null || aiObscured ||
@@ -644,7 +667,10 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
             metrics = metrics,
             showPinyin = showPinyin,
             hidePinyinFor = if (showPinyin) hidePinyinFor else null,
-            saved = studying,
+            saved = if (free) emptySet() else studying,
+            hideReading = if (adaptive && pinyinMode == PinyinMode.UNKNOWN) {
+                { token -> adaptivePage?.at(i, token)?.hideReading ?: (token.text in knownHere) }
+            } else null,
             selection = selection?.takeIf { it.block == i }?.let { it.first..it.last },
             colors = colors,
             onTap = { t ->
@@ -659,8 +685,8 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
                 selection = Selection(i, minOf(a, b), maxOf(a, b), phrase = true, done = done)
             },
             lines = lines,
-            glossFor = glossFor,
-            glossOnly = if (appearance.glossFade) glossTokens?.get(i) else null,
+            glossFor = glossesForMode(appearance.gloss, presentedGlosses),
+            glossOnly = if (classicFade) glossTokens?.get(i) else null,
             blockIndex = i,
             unknownMarks = if (appearance.markUnknown) unknownSet else null,
             directlyKnown = matcher::isDirectlyKnown,
@@ -907,7 +933,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
         }
         // A chapter well below comfortable reading: offer to prepare its words, once, for a few seconds.
         val cov = coverage
-        val hard = chapter != null && cov != null && cov.total >= 50 && cov.percent < 90 && chapter.index !in hardShown
+        val hard = !free && chapter != null && cov != null && cov.total >= 50 && cov.percent < 90 && chapter.index !in hardShown
         LaunchedEffect(chapter?.index, hard) {
             if (hard) { delay(9_000); chapter?.let { hardShown = hardShown + it.index } }
         }
@@ -1187,7 +1213,13 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
         val feedback by ai.repository.wordFeedback.collectAsState()
         val usage by ai.repository.usage.collectAsState()
         RecordWordLookup(encounterSource, chapter, eng,
-            WikiVisibleSpan(sel.block, start, end))
+            WikiVisibleSpan(sel.block, start, end), adaptive = adaptive)
+        if (adaptive) LaunchedEffect(requests, chapter.index, sel.block, start, end) {
+            val unit = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                adaptiveUnit(block.tokens[sel.first], eng)
+            }
+            requests.request(unit, ReadingPlace(chapter.index, sel.block, start))
+        }
         WordSheet(
             onWikipedia = openWikipedia,
             entityPanel = entityControls,
