@@ -89,6 +89,30 @@ fun AiSettingsDialog(onClose: () -> Unit) {
                 FilterChip(c.automatic, { ai.settings.update(c.copy(automatic = true)) }, label = { Text("Автоматически") })
             }
             Text("При чтении проверяются незнакомые слова, а при воспроизведении — ещё и ближайшие реплики. При включённой подсветке новых значений проверяются и некоторые знакомые китайские иероглифы с несколькими значениями. Уверенные исправления появляются над текстом. Сомнительные остаются в карточке слова.", style = MaterialTheme.typography.bodySmall)
+            Text("Перевод подсказок", style = MaterialTheme.typography.titleSmall)
+            Row {
+                Switch(c.useIndependent, enabled = c.model == "deepseek-flash",
+                    onCheckedChange = { ai.settings.update(c.copy(independentFlash = it)) })
+                Text("Независимый перевод Flash", Modifier.padding(12.dp))
+            }
+            Text("Для английского, испанского и китайского Flash переведёт слово или выражение по контексту. Словарный перевод в этот запрос не входит. У каждого режима свой кэш, поэтому при переключении возможны новые платные запросы.",
+                style = MaterialTheme.typography.bodySmall)
+            if (c.model != "deepseek-flash") {
+                Text("Для независимого перевода сохрани модель deepseek-flash.", style = MaterialTheme.typography.bodySmall)
+            }
+            if (c.useIndependent) {
+                Row {
+                    Switch(c.useIndependentPro,
+                        onCheckedChange = { ai.settings.update(c.copy(independentPro = it)) })
+                    Text("Передавать расхождения в V4 Pro", Modifier.padding(12.dp))
+                }
+                Text("Если переводы различаются, Pro получит контекст и оба варианта. На одно действие или экран отправляется не более одного дополнительного платного пакета в пределах дневного лимита. Остальные подсказки останутся у Flash. Тариф Pro выше.",
+                    style = MaterialTheme.typography.bodySmall)
+                Text("При отключении независимого перевода снова действуют настройки ниже.",
+                    style = MaterialTheme.typography.bodySmall)
+            }
+            Text(if (c.useIndependent) "Проверка по словарю · японский" else "Проверка по словарю",
+                style = MaterialTheme.typography.titleSmall)
             Row {
                 Switch(c.twoStage, onCheckedChange = { ai.settings.update(c.copy(twoStage = it)) })
                 Text("Перепроверять сомнительные переводы при ручном запросе", Modifier.padding(12.dp))

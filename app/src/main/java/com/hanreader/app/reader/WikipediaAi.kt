@@ -38,10 +38,11 @@ internal fun rememberWikipediaAi(ai: ContextAi, reading: WikiReading?, engine: L
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { repo.notice("Не удалось подготовить кеш ИИ. Словарь доступен без проверки.") }
     }
-    val validationKey = remember(reading?.document?.key, reading?.textChapter?.blocks, rows, engine, meanings, appearance.script, appearance.esVariant, config.model, enabled) { Any() }
+    val validationKey = remember(reading?.document?.key, reading?.textChapter?.blocks, rows, engine, meanings, appearance.script, appearance.esVariant,
+        config.model, config.useIndependent, config.useIndependentPro, enabled) { Any() }
     val validated by produceState<Pair<Any, List<AiCheck>>?>(null, validationKey) {
         value = validationKey to if (!enabled || reading == null || engine == null) emptyList() else withContext(Dispatchers.Default) {
-            WikiAiContext.applicable(reading, engine, meanings, appearance, rows, config.model)
+            WikiAiContext.applicable(reading, engine, meanings, appearance, rows, config.model, config)
         }
     }
     val valid = validated?.takeIf { it.first === validationKey }?.second.orEmpty()

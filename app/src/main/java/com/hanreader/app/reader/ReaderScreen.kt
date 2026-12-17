@@ -301,21 +301,26 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     val aiRows by aiFlow.collectAsState(initial = emptyList())
     val aiBusy by ai.repository.busy.collectAsState()
     val automaticAi = !free && aiConfig.automatic && !com.hanreader.app.diary.DiaryEntry.isDiaryReading(book.entity.fileName)
-    val supportedAi = AiContext.supports(com.hanreader.app.lang.Languages.current.tag)
+    val aiLanguage = com.hanreader.app.lang.Languages.current.tag
+    val supportedAi = AiContext.supports(aiLanguage)
+    val independent = aiConfig.useIndependent && aiLanguage != "ja-JP"
     val allBookAiTerms by ai.repository.bookTerms.collectAsState()
-    // Names and split words DeepSeek identified anywhere in this book: shown in every chapter, never asked again.
-    val bookAiTerms = if (supportedAi && aiConfig.enabled) allBookAiTerms[book.entity.id].orEmpty() else emptyMap()
+    // Legacy book-wide AI guesses would otherwise suppress a fresh independent lookup.
+    val bookAiTerms = if (supportedAi && aiConfig.enabled && !independent) allBookAiTerms[book.entity.id].orEmpty() else emptyMap()
     val aiReady by vm.aiReady.collectAsState()
     val aiEngine = engine
     val bookInfo = com.hanreader.app.ai.bookContext(book.entity, aiConfig)
     val aiResource = book.epub.chapters.getOrNull(chapter?.index ?: -1)?.path.orEmpty()
-    val validAiRows by key(book.entity.id, chapter, engine, userMeanings, aiConfig.enabled, aiConfig.model, appearance.esVariant, aiResource, bookInfo) {
+    // Do not retain a previous strategy’s overlays while the new rows are being validated.
+    val aiGlossScope = remember(glossScope, aiConfig.enabled, aiConfig.model, independent, aiConfig.useIndependentPro) { Any() }
+    val validAiRows by key(aiGlossScope, book.entity.id, chapter, engine, userMeanings, appearance.esVariant, aiResource, bookInfo) {
         produceState(emptyList<AiCheck>(), aiRows) {
             value = if (!supportedAi || !aiConfig.enabled || chapter == null || aiEngine == null) emptyList()
             else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
                 aiRows.filter { it.chapter == chapter.index }.groupBy { it.block }.flatMap { (bi, rows) ->
                     val fragment = AiContext.build(book.entity.id, chapter, bi, aiResource, aiEngine, userMeanings,
                         appearance.esVariant.name, includeMissing = true, bookInfo = bookInfo)
+                        ?.withStrategy(aiConfig)
                     if (fragment == null) emptyList() else AiContext.applicable(fragment, rows, aiConfig.model).filter { row ->
                         fragment.protected.none { it.first < row.end && it.last >= row.start }
                     }
@@ -435,7 +440,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
                 ContextMeanings.ofBook(userMeanings, book.entity.id), eng, words)
         }
     }
-    val ready = chapterWork(glossScope, ReaderGlosses(baseGlossFor), baseGlossFor, validAiRows, aiConfig.indicators,
+    val ready = chapterWork(aiGlossScope, ReaderGlosses(baseGlossFor), baseGlossFor, validAiRows, aiConfig.indicators,
         bookAiTerms, userMeanings, appearance.markContextSenses, matcher, cardsByWord) {
         val base = baseGlossFor
         val eng = engine
@@ -481,7 +486,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     // Fading translations: a word's first few appearances carry it, the later ones only the underline.
     // Counted from where reading started in this chapter (the place the book opened at), not from its start.
     val fadeFrom = remember(chapter?.index) { if (chapter != null && book.entity.chapterIndex == chapter.index) book.entity.blockIndex else 0 }
-    val glossTokens: Map<Int, Set<Int>>? = chapterWork(glossScope, null, glossFor, classicFade, fadeFrom) {
+    val glossTokens: Map<Int, Set<Int>>? = chapterWork(aiGlossScope, null, glossFor, classicFade, fadeFrom) {
         val g = glossFor
         if (g == null || chapter == null || !classicFade) null else fadingGlosses(chapter, g, com.hanreader.app.Appearance.GLOSS_REPEATS, fadeFrom)
     }
@@ -543,7 +548,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     val aiObscured = sheetOpen || chrome || bookNote != null || noteText != null
     val currentAiObscured by androidx.compose.runtime.rememberUpdatedState(aiObscured)
     DisposableEffect(book.entity.id, chapter, aiConfig.enabled, aiConfig.automatic, aiConfig.hasKey,
-        aiConfig.consent, aiConfig.model, appearance.esVariant, aiLifecycle) {
+        aiConfig.consent, aiConfig.model, independent, aiConfig.useIndependentPro, appearance.esVariant, aiLifecycle) {
         onDispose { automaticAiJob?.cancel(); automaticAiJob = null }
     }
     LaunchedEffect(book.entity.id, chapter, aiSpans, mediaAiSpans.firstOrNull(), matcher, saved, names, aiConfig, automaticAi,

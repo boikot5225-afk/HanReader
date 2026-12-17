@@ -25,9 +25,9 @@ data class AiFragment(val book: Long, val chapter: Int, val block: Int, val reso
     val manualHash: String, val terms: List<AiTerm>, val boundaries: Set<Int>,
     val protected: List<IntRange> = emptyList(), val language: String = "es-ES",
     val readings: Map<Int, String> = emptyMap(), val articleKey: String? = null,
-    val review: Map<String, AiCheck> = emptyMap(), val bookInfo: String? = null) {
+    val review: Map<String, AiCheck> = emptyMap(), val bookInfo: String? = null, val strategy: String? = null) {
     val contextHash: String get() = AiContext.hash(JSONArray(listOf(book, resource, chapter, block,
-        text, previous, next, variant, manualHash, AiContext.rules(language)) + listOfNotNull(bookInfo)).toString())
+        text, previous, next, variant, manualHash, AiContext.rules(language)) + listOfNotNull(bookInfo) + listOfNotNull(strategy?.let { listOf("translation-strategy", it) })).toString())
     fun key(term: AiTerm, model: String, legacy: Boolean = false): String {
         val parts = mutableListOf<Any>(contextHash, model, term.start, term.end, term.original, term.lemma, term.base)
         term.reading?.let { parts += it }
@@ -565,7 +565,7 @@ object AiContext {
      * Recover offsets only from an exact whole-token quote containing this entire occurrence.
      * Never round a partial quote to a nearby boundary: that can silently include a different word.
      */
-    private fun sourceRange(span: JSONObject, term: AiTerm, fragment: AiFragment): IntRange? {
+    internal fun sourceRange(span: JSONObject, term: AiTerm, fragment: AiFragment): IntRange? {
         val raw = (span.opt("text") as? String)?.replace(EDGE, "") ?: return null
         if (raw.isBlank() || raw.length > 180) return null
         val variants = linkedSetOf(raw,

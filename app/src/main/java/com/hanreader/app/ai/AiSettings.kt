@@ -26,9 +26,14 @@ data class AiConfig(
     /** Opt-in for one paid proposal review per manual check. */
     val twoStage: Boolean = false,
     /** Explicit consent to the higher Pro tariff on the second pass only. */
-    val hybridReview: Boolean = false
+    val hybridReview: Boolean = false,
+    /** Independent translation is opt-in and never inherits classic Pro consent. */
+    val independentFlash: Boolean = false,
+    val independentPro: Boolean = false
 ) {
     val canUseHybridReview: Boolean get() = twoStage && model == "deepseek-flash"
+    val useIndependent: Boolean get() = independentFlash && model == "deepseek-flash"
+    val useIndependentPro: Boolean get() = useIndependent && independentPro
 }
 
 /** The ciphertext is excluded from both Android backup and our explicit book archive. */
@@ -75,7 +80,8 @@ class AiSettings(context: Context, val vault: AiKeyVault = AiKeyVault(context)) 
         prefs.getBoolean("consent", false), prefs.getBoolean("indicators", true),
         prefs.getString("model", "deepseek-flash")!!, prefs.getInt("daily_limit", 100).coerceIn(1, MAX_LIMIT), vault.exists(),
         prefs.getBoolean("shareBookInfo", false), prefs.getBoolean("twoStage", false),
-        prefs.getBoolean("hybridReview", false))
+        prefs.getBoolean("hybridReview", false),
+        prefs.getBoolean("independentFlash", false), prefs.getBoolean("independentPro", false))
     private val _config = MutableStateFlow(load())
     val config = _config.asStateFlow()
     fun update(value: AiConfig) {
@@ -85,6 +91,8 @@ class AiSettings(context: Context, val vault: AiKeyVault = AiKeyVault(context)) 
             .putBoolean("consent", value.consent).putBoolean("indicators", value.indicators)
             .putBoolean("shareBookInfo", value.shareBookInfo).putBoolean("twoStage", value.twoStage)
             .putBoolean("hybridReview", value.hybridReview && value.canUseHybridReview)
+            .putBoolean("independentFlash", value.useIndependent)
+            .putBoolean("independentPro", value.useIndependentPro)
             .putString("model", value.model).putInt("daily_limit", value.limit).apply()
         _config.value = load()
     }

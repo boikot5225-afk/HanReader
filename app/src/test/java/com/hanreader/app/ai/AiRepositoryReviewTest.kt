@@ -201,4 +201,82 @@ class AiRepositoryReviewTest {
         assertEquals(listOf(false, true), calls)
         assertEquals(listOf("deepseek-flash", "deepseek-v4-pro"), models)
     }
+
+    private fun independentRepo(flash: String = "тропа", pro: String? = "улика") =
+        AiRepository(db, AiClient { _, model, payload ->
+            models += model
+            val second = model == "deepseek-v4-pro"
+            val target = payload.getJSONArray("terms").getJSONObject(0)
+            assertEquals(second, target.has("current_translation"))
+            assertEquals(second, target.has("candidate"))
+            if (second) {
+                assertEquals(flash, target.getJSONObject("candidate").getString("translation"))
+                if (pro == null) throw java.io.IOException("timeout")
+            }
+            val row = JSONObject().put("term_id", term.id).put("span", term.original)
+                .put("translation", if (second) pro else flash)
+            AiReply(JSONObject().put("results", JSONArray().put(row)).toString(), 13, true)
+        }, { config }, { "mock-key" })
+
+    @Test fun independentModesKeepSeparateCachesAndReuseTheirOwnAnswers() = runBlocking {
+        val repo = independentRepo()
+        config = config.copy(independentFlash = true, twoStage = true, hybridReview = true)
+        assertEquals("тропа", repo.check(fragment, false) { true }.single().translation)
+        config = config.copy(independentPro = true)
+        val corrected = repo.check(fragment, false) { true }.single()
+        assertEquals("улика", corrected.translation)
+        assertEquals(corrected, repo.check(fragment, false) { true }.single())
+        config = config.copy(independentPro = false)
+        assertEquals("тропа", repo.check(fragment, false) { true }.single().translation)
+        assertEquals(listOf("deepseek-flash", "deepseek-flash", "deepseek-v4-pro"), models)
+        assertEquals(39L, repo.usage.value.tokens)
+    }
+
+    @Test fun dictionaryAgreementNeedsNoPaidReview() = runBlocking {
+        config = config.copy(independentFlash = true, independentPro = true)
+        val row = independentRepo("ДОРОЖКА.").check(fragment, false) { true }.single()
+        assertEquals("checked", row.state)
+        assertEquals(listOf("deepseek-flash"), models)
+    }
+
+    @Test fun proTimeoutKeepsFlashWithoutRebilling() = runBlocking {
+        config = config.copy(independentFlash = true, independentPro = true)
+        val repo = independentRepo(pro = null)
+        repeat(2) { assertEquals("тропа", repo.check(fragment, false) { true }.single().translation) }
+        assertEquals(2, models.size)
+        assertEquals(1, repo.usage.value.unknown)
+    }
+
+    @Test fun dailyLimitKeepsIndependentFlash() = runBlocking {
+        config = config.copy(independentFlash = true, independentPro = true, limit = 1)
+        val repo = independentRepo()
+        assertEquals("тропа", repo.check(fragment, false) { true }.single().translation)
+        assertEquals(listOf("deepseek-flash"), models)
+    }
+
+    @Test fun oneProBatchPerViewportEvenWhenFlashNeedsTwo() = runBlocking {
+        config = config.copy(automatic = true, independentFlash = true, independentPro = true)
+        val repo = AiRepository(db, AiClient { _, model, payload ->
+            models += model
+            val paragraphs = payload.optJSONArray("paragraphs") ?: JSONArray().put(payload)
+            val reply = JSONArray()
+            for (i in 0 until paragraphs.length()) {
+                val t = paragraphs.getJSONObject(i).getJSONArray("terms").getJSONObject(0)
+                val pro = model == "deepseek-v4-pro"
+                assertEquals(pro, t.has("current_translation"))
+                assertEquals(pro, t.has("candidate"))
+                reply.put(JSONObject().put("term_id", t.getString("term_id"))
+                    .put("span", "pista").put("translation", if (pro) "улика" else "тропа"))
+            }
+            AiReply(JSONObject().put("results", reply).toString(), 12, true)
+        }, { config }, { "mock-key" })
+        val batch = (0..AiContext.BATCH).map {
+            AiVisibleCheck(fragment.copy(block = it), { true }, { true })
+        }
+        repeat(2) { repo.checkVisibleGroup(batch) }
+        assertEquals(listOf("deepseek-flash", "deepseek-v4-pro", "deepseek-flash"), models)
+        val rows = db.aiCheckDao().all()
+        assertEquals(AiContext.BATCH, rows.count { it.translation == "улика" })
+        assertEquals(1, rows.count { it.translation == "тропа" })
+    }
 }

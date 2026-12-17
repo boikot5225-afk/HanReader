@@ -31,8 +31,8 @@ internal object WikiAiContext {
         return fragment.copy(terms = candidates.sortedByDescending { if (' ' in it.lemma) 1 else 0 }.take(AiContext.BATCH))
     }
     fun applicable(reading: WikiReading, engine: LanguageModule, meanings: Map<String, String>, appearance: Appearance,
-        rows: List<AiCheck>, model: String): List<AiCheck> = rows.groupBy { it.block }.flatMap { (block, checks) ->
-        val fragment = build(reading, block, engine, meanings, appearance, includeMissing = true)
+        rows: List<AiCheck>, model: String, config: AiConfig = AiConfig(model = model)): List<AiCheck> = rows.groupBy { it.block }.flatMap { (block, checks) ->
+        val fragment = build(reading, block, engine, meanings, appearance, includeMissing = true)?.withStrategy(config)
         if (fragment == null) emptyList() else AiContext.applicable(fragment, checks, model).filter { row ->
             fragment.protected.none { it.first < row.end && it.last >= row.start }
         }

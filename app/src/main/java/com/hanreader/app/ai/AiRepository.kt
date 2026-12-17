@@ -228,9 +228,11 @@ class AiRepository(
         stillValid: suspend () -> Boolean): List<AiCheck> =
         checkInternal(fragment, true, canStart, stillValid, allowMissing)
 
-    private suspend fun checkInternal(fragment: AiFragment, automatic: Boolean, canStart: suspend () -> Boolean,
+    private suspend fun checkInternal(input: AiFragment, automatic: Boolean, canStart: suspend () -> Boolean,
         stillValid: suspend () -> Boolean, allowMissing: Boolean = false): List<AiCheck> = mutex.withLock {
         val c = config()
+        val fragment = input.withStrategy(c)
+        val budget = ProBudget(c.useIndependentPro)
         if (!allowed(fragment, c, automatic)) return@withLock emptyList()
         val (existing, pending) = pending(fragment, c, automatic, allowMissing)
         if (pending.isEmpty() && existing.isNotEmpty() && !automatic) _message.value = "Показан сохранённый результат. Новый запрос не нужен."
@@ -239,9 +241,9 @@ class AiRepository(
         for (batch in batches(pending, automatic)) {
             currentCoroutineContext().ensureActive()
             if (!exists(fragment) || !canStart() || !stillValid()) break
-            out += send(listOf(AiVisibleCheck(fragment.copy(terms = batch), canStart, stillValid)), c) ?: return@withLock out
+            out += send(listOf(AiVisibleCheck(fragment.copy(terms = batch), canStart, stillValid)), c, budget) ?: return@withLock out
         }
-        if ((automatic || c.twoStage) && (out.any { it.state == "proposed" || it.state == "checked" })) {
+        if (fragment.strategy == null && (automatic || c.twoStage) && out.any { it.state == "proposed" || it.state == "checked" }) {
             val item = AiVisibleCheck(fragment, canStart, stillValid)
             // Reload only the reviewed keys. The reader may have changed a choice in flight.
             val reviewed = reviewProposals(listOf(item), c, automatic)
@@ -261,8 +263,10 @@ class AiRepository(
     /** The reader's request for words of several paragraphs (chapter preparation): grouped as [checkVisibleGroup]. */
     suspend fun checkGroup(items: List<AiVisibleCheck>): Unit = group(items, automatic = false)
 
-    private suspend fun group(items: List<AiVisibleCheck>, automatic: Boolean): Unit = mutex.withLock {
+    private suspend fun group(input: List<AiVisibleCheck>, automatic: Boolean): Unit = mutex.withLock {
         val c = config()
+        val items = input.map { AiVisibleCheck(it.fragment.withStrategy(c), it.canStart, it.stillValid) }
+        val budget = ProBudget(c.useIndependentPro)
         var allowedAny = false
         val seen = HashSet<String>()
         val parts = items.flatMap { item ->
@@ -280,7 +284,7 @@ class AiRepository(
         var missing = 0
         for (part in parts) {
             val partMissing = if (automatic) part.fragment.terms.count { it.base.isBlank() } else 0
-            if (groups.isEmpty() || size + part.fragment.terms.size > AiContext.BATCH || missing + partMissing > AUTO_MISSING) {
+            if (groups.isEmpty() || groups.last().first().fragment.language != part.fragment.language || size + part.fragment.terms.size > AiContext.BATCH || missing + partMissing > AUTO_MISSING) {
                 groups += ArrayList<AiVisibleCheck>()
                 size = 0
                 missing = 0
@@ -295,9 +299,9 @@ class AiRepository(
             if (ready.isEmpty()) continue
             if (automatic && sent >= AUTO_BATCHES) break
             sent++
-            if (send(ready, c) == null) return@withLock
+            if (send(ready, c, budget) == null) return@withLock
         }
-        if (automatic || c.twoStage) reviewProposals(items, c, automatic)
+        if (automatic || c.twoStage) reviewProposals(items.filter { it.fragment.strategy == null }, c, automatic)
     }
 
     /** One extra packet for this viewport or manual action. Never retry the review itself. */
@@ -411,6 +415,63 @@ class AiRepository(
         return cached.values.toList() to pending
     }
 
+    /** A single budget is shared by every batch of a viewport or manual action. */
+    private class ProBudget(var available: Boolean, var partial: Boolean = false)
+
+    private suspend fun independentRound(parts: List<AiVisibleCheck>, c: AiConfig, budget: ProBudget): Round {
+        suspend fun translate(fragments: List<AiFragment>, model: String): List<AiParsed?> {
+            if (!c.shareBookInfo && fragments.any { it.bookInfo != null }) throw AiFailure("Проверь настройки передачи данных книги.")
+            val reply = request(IndependentTranslation.payload(fragments), c, model)
+            if (!reply.finished) throw AiFailure("Ответ DeepSeek обрезан.")
+            val contents = if (fragments.size == 1) listOf(reply.content) else AiContext.splitGroup(reply.content, fragments.size)
+            return withContext(Dispatchers.Default) {
+                fragments.mapIndexed { i, fragment ->
+                    try { IndependentTranslation.read(contents[i], fragment, c.model) }
+                    catch (_: AiResponseFailure) { null }
+                }
+            }
+        }
+        val first = translate(parts.map { it.fragment }, c.model)
+        val review = linkedMapOf<Int, AiFragment>()
+        if (budget.available) for ((i, item) in parts.withIndex()) {
+            val f = item.fragment
+            val rows = first[i]?.rows ?: continue
+            val candidates = f.terms.mapNotNull { t ->
+                val row = rows.singleOrNull { it.termStart == t.start && it.termEnd == t.end && it.translation != null }
+                row?.let { t.id to it }
+            }.toMap()
+            if (candidates.isNotEmpty() && item.canStart() && item.stillValid() && exists(f)) {
+                review[i] = f.copy(terms = f.terms.filter { it.id in candidates }, review = candidates)
+            }
+        }
+        val verified = if (review.isEmpty()) emptyMap() else {
+            budget.available = false
+            try {
+                val answers = translate(review.values.toList(), TextModel.PRO.id)
+                if (answers.any { it == null || it.rejected.isNotEmpty() }) budget.partial = true
+                review.keys.zip(answers).toMap()
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) {
+                // The daily cap, an invalid response or a timeout must not discard valid Flash results.
+                budget.partial = true
+                emptyMap()
+            }
+        }
+        val out = mutableListOf<AiCheck>()
+        val rejected = mutableListOf<AiVisibleCheck>()
+        for ((i, item) in parts.withIndex()) {
+            if (config() != c || !item.stillValid()) continue
+            val f = item.fragment
+            val flash = first[i]
+            val missed = flash?.rejected ?: f.terms
+            if (missed.isNotEmpty()) rejected += AiVisibleCheck(f.copy(terms = missed), item.canStart, item.stillValid)
+            if (flash == null) continue
+            val merged = IndependentTranslation.merge(flash.rows, verified[i]?.rows.orEmpty())
+            out += save(f, merged, item.stillValid) ?: continue
+        }
+        return Round(out, emptyList(), rejected)
+    }
+
     /** What one request gave: the saved rows, what was wrong, and the words worth asking again. */
     private class Round(val out: List<AiCheck>, val problems: List<AiResponseProblem>, val again: List<AiVisibleCheck>)
 
@@ -455,16 +516,17 @@ class AiRepository(
      * at most one extra request, within the daily limit. Network failures are never repeated.
      * Null: nothing was kept (failure, or the text changed), and the caller stops.
      */
-    private suspend fun send(parts: List<AiVisibleCheck>, c: AiConfig): List<AiCheck>? {
+    private suspend fun send(parts: List<AiVisibleCheck>, c: AiConfig, budget: ProBudget): List<AiCheck>? {
         for (part in parts) attempts += part.fragment.terms.map { part.fragment.key(it, c.model) }
         val locations = parts.flatMap { it.fragment.wordLocations(c.model) }
         _wordFeedback.update { it.copy(checking = locations, failures = it.failures - locations.toSet()) }
         try {
-            val first = round(parts, c, null)
+            val independent = parts.first().fragment.strategy != null
+            val first = if (independent) independentRound(parts, c, budget) else round(parts, c, null)
             val out = first.out.toMutableList()
             var problems = first.problems
             var again = first.again
-            if (again.isNotEmpty()) {
+            if (!independent && again.isNotEmpty()) {
                 val ready = again.filter { exists(it.fragment) && it.canStart() && it.stillValid() }
                 if (ready.isNotEmpty() && config() == c) try {
                     val second = round(ready, c, problems.firstOrNull() ?: AiResponseProblem.TERMS)
@@ -480,6 +542,7 @@ class AiRepository(
             if (rejected.isNotEmpty()) noticeWords(rejected, unclearWord(problems.firstOrNull() ?: AiResponseProblem.TERMS))
             _message.value = if (rejected.isNotEmpty()) "Для ${rejected.size} из ${locations.size} слов DeepSeek не дал " +
                     "надёжного ответа — у них оставлен словарь. Остальное сохранено."
+                else if (budget.partial) "Pro проверил не все подсказки. Для остальных сохранён результат Flash."
                 else if (out.any { it.state == "accepted" && it.pinyin != null }) "Контекстное чтение сохранено."
                 else if (out.any { it.state == "accepted" }) "Контекстные значения сохранены."
                 else if (out.any { it.state == "proposed" }) "Есть предложение ИИ — открой карточку слова."
@@ -570,8 +633,9 @@ class AiRepository(
     }
 
     /** The reader explicitly chose a short meaning from an explanation already shown on screen. */
-    internal suspend fun useExplanationGloss(fragment: AiFragment, gloss: String, model: String,
+    internal suspend fun useExplanationGloss(input: AiFragment, gloss: String, model: String,
         stillValid: suspend () -> Boolean): Boolean = mutex.withLock {
+        val fragment = input.withStrategy(config())
         val term = fragment.terms.singleOrNull() ?: return@withLock false
         if (fragment.articleKey != null || !AiExplain.shortGloss(gloss) || config().model != model || !config().enabled ||
             term.start !in fragment.boundaries || term.end !in fragment.boundaries ||

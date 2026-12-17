@@ -50,6 +50,8 @@ class DeepSeekClient : AiClient {
                             DiaryAi.TRANSLATE -> DiaryAi.translatePrompt
                             DiaryAi.REVIEW -> DiaryAi.reviewPrompt
                             DiaryAi.NATURAL -> DiaryAi.naturalPrompt
+                            IndependentTranslation.FLASH -> IndependentTranslation.flashPrompt
+                            IndependentTranslation.PRO -> IndependentTranslation.proPrompt
                             else -> SYSTEM
                         }))
                         .put(JSONObject().put("role", "user").put("content", payload.toString())))
