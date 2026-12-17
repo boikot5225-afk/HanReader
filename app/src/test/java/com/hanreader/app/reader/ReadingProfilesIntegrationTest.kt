@@ -90,9 +90,13 @@ class ReadingProfilesIntegrationTest {
         val originalLanguage = Languages.current
         AppearanceStore.load(app)
         val original = AppearanceStore.appearance.value
+        // The store survives this test. Restore both edited profiles, including the inactive one.
+        AppearanceStore.selectProfile(ReadingProfile.ADAPTIVE)
+        val previousAdaptive = AppearanceStore.appearance.value
+        AppearanceStore.selectProfile(null)
+        val previousPersonal = AppearanceStore.appearance.value
         try {
             Languages.current = Languages.CHINESE
-            AppearanceStore.selectProfile(null)
             AppearanceStore.update { it.copy(gloss = GlossMode.RECOMMENDED, markRecommended = true) }
             val vm = ReaderViewModel(app)
             compose.activity.viewModelStore.put("profiles", vm)
@@ -138,6 +142,8 @@ class ReadingProfilesIntegrationTest {
             }
         } finally {
             compose.activity.viewModelStore.clear()
+            AppearanceStore.update { previousAdaptive }
+            AppearanceStore.update { previousPersonal }
             AppearanceStore.selectProfile(original.profile)
             AppearanceStore.update { original }
             Languages.current = originalLanguage
