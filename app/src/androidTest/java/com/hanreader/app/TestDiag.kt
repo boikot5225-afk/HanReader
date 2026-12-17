@@ -1,6 +1,7 @@
 package com.hanreader.app
 
 import androidx.compose.ui.test.ComposeTimeoutException
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
@@ -52,16 +53,20 @@ private fun ComposeTestRule.visibleText(text: String, substring: Boolean = false
     }
 
 internal fun ComposeTestRule.turnFirstPage(firstChapter: String, nextChapter: String) {
-    waitOrExplain("first page of $firstChapter", 60_000) {
-        visibleText(firstChapter) && visibleText("1 / ", substring = true)
-    }
+    // The first layout can still be replaced while the language engine analyses the chapter.
+    val coverage = hasContentDescription("Подготовиться к разделу", substring = true)
+    fun ready(title: String) = visibleText(title) && visibleText("1 / ", substring = true) &&
+        onAllNodes(coverage).fetchSemanticsNodes().any { !it.boundsInRoot.isEmpty }
+    waitOrExplain("first page of $firstChapter", 60_000) { ready(firstChapter) }
     val crossesChapter = visibleText("1 / 1")
     // Stay clear of the system Back gesture at the screen edge.
-    onRoot().performTouchInput { swipeLeft(startX = width * 0.8f, endX = width * 0.2f) }
+    onNode(hasScrollToIndexAction()).performTouchInput {
+        swipeLeft(startX = width * 0.85f, endX = width * 0.15f, durationMillis = 350)
+    }
     // A single-page chapter starts asynchronous loading. Compose idle alone misses this transition.
     if (crossesChapter) {
         waitOrExplain("first page of $nextChapter", 60_000) {
-            visibleText(nextChapter) && visibleText("1 / ", substring = true)
+            ready(nextChapter)
         }
     } else {
         waitOrExplain("second page of $firstChapter", 15_000) {
