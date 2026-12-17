@@ -293,12 +293,28 @@ class ContextAiTest {
         val text = List(AiContext.BATCH + 4) { "pista" }.joinToString(" ") + " en los periódicos."
         val f = fragment(text)
         val late = f.terms.last { it.original == "pista" }
+        // Repeated targets need exact offsets. A missing quote would test a separate review request.
+        reply = { payload ->
+            val response = fakeReply(payload)
+            val json = JSONObject(response.content)
+            val terms = payload.getJSONArray("terms")
+            val results = json.getJSONArray("results")
+            for (i in 0 until terms.length()) {
+                val term = terms.getJSONObject(i)
+                if (term.getString("original") == "pista") {
+                    results.getJSONObject(i).put("span", JSONObject().put("text", "pista")
+                        .put("start", term.getInt("start")).put("end", term.getInt("end")))
+                }
+            }
+            response.copy(content = json.toString())
+        }
         val check = AiVisibleCheck(f, { true }) { true }
         repo.checkVisibleGroup(listOf(check))
         assertEquals(2, calls)
         val saved = repo.observe(7).first()
         assertEquals(f.terms.size, saved.size)
         assertEquals("улика", saved.single { it.start == late.start }.translation)
+        assertTrue(saved.filter { it.original == "pista" }.all { it.state == "accepted" })
         repo.checkVisibleGroup(listOf(check))
         assertEquals(2, calls)
     }

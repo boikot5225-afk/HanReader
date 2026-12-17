@@ -169,6 +169,8 @@ class EnEngine(val dictionary: EnDictionary, override val loadMs: Long = 0, priv
             "a", "an" -> if (after != null && (word.first().isLowerCase() || before == null))
                 "$key/article" else null
             "at" -> "at/prep"
+            // A following determiner also fits verb objects. Do not invent a multiword verb for "by the river".
+            "by" -> if (following in NOUN_MARKERS || following in OBJECTS) "by/prep" else null
             "of" -> "of/prep"
             "on" -> if (following == null && previous !in BE_FORMS) "on/adv" else "on/prep"
             "to" -> if (following !in NOUN_MARKERS && following !in OBJECTS && after?.firstOrNull()?.isLowerCase() == true &&

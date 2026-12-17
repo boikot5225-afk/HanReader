@@ -57,7 +57,7 @@ class AiLanguagesTest {
                 .put("needs_correction", correct).put("suggested_translation", if (correct) translation else JSONObject.NULL)
                 .put("explanation", JSONObject.NULL).put("confidence", "high")
             if (correct && span != null) {
-                val start = f.text.indexOf(span)
+                val start = if (span == t.original) t.start else f.text.indexOf(span)
                 r.put("span", JSONObject().put("start", start).put("end", start + span.length).put("text", span))
             }
             results.put(r)
@@ -70,6 +70,7 @@ class AiLanguagesTest {
         assertEquals("en-US", f.json().getString("language"))
         assertEquals("ru", f.json().getString("target_language"))
         assertEquals("go", f.terms.first { it.original == "went" }.lemma)
+        assertEquals("by", f.terms.single { it.original == "by" }.lemma)
         assertEquals("ANY", f.variant)
         assertEquals(f.contextHash, fragment(f.text, en, "LATAM").contextHash)
         var calls = 0
@@ -176,7 +177,7 @@ class AiLanguagesTest {
         val payload = f.json().getJSONArray("terms").getJSONObject(0)
         assertTrue(payload.getBoolean("check_furigana"))
         assertEquals("にんき", payload.getString("surface_reading"))
-        val legacy = AiContext.validate(response(f, "人気", "присутствие людей"), f, model).single()
+        val legacy = AiContext.validate(response(f, "人気", "присутствие людей", "人気"), f, model).single()
             .copy(cacheKey = f.key(term, model, legacy = true))
         db.aiCheckDao().put(listOf(legacy))
         var calls = 0
@@ -260,8 +261,8 @@ class AiLanguagesTest {
     @Test fun englishSeparatedPhrasalVerbIsValidatedAsOneContextualUnit() {
         val f = fragment("She turned it off.", en)
         // The English module now recognises the separated expression before the AI check.
-        assertEquals("turn off", f.terms.first { it.original == "turned" }.lemma)
-        val rows = AiContext.validate(response(f, "turned", "выключила", "turned it off"), f, "model")
+        assertEquals("turn off", f.terms.single { it.original == "turned it off" }.lemma)
+        val rows = AiContext.validate(response(f, "turned it off", "выключила", "turned it off"), f, "model")
         val b = chapter(f.text, en).blocks[0] as ReaderBlock.Text
         val glosses = hashMapOf<String, String>()
         AiContext.overlay(glosses, b, 0, rows, false)
