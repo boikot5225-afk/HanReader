@@ -412,6 +412,25 @@ class EnEngine(val dictionary: EnDictionary, override val loadMs: Long = 0, priv
         val exact = if (dictionary.contains(surface)) lexical(surface).firstOrNull { usefulPhrase(it.entry.lemma) } else null
         fun valid(key: String): Boolean {
             val parts=EnForms.key(key).split(' ')
+            // A short alias for "I told you so" must not swallow the start of an instruction.
+            if (key.equals("I told you so", ignoreCase = true) && parts.last() != EnForms.key(tokens[b].text)) {
+                val next = nextWord(tokens, b, 1)
+                if (next != null && (EnForms.key(tokens[next].text) == "to" ||
+                    (EnForms.key(tokens[next].text) in setOf("not", "never") &&
+                        nextWord(tokens, next, 1)?.let { EnForms.key(tokens[it].text) } == "to"))) return false
+            }
+            // In "told me to go", preserve the infinitive. Keep the food sense of "to go".
+            if (key == "to go" && tokens[a].pinyin == "to/particle") {
+                var prev = nextWord(tokens, a, -1)
+                if (prev != null && EnForms.key(tokens[prev].text) in setOf("not", "never"))
+                    prev = nextWord(tokens, prev, -1)
+                if (prev != null) {
+                    val recipient = tokens[prev].text
+                    if (EnForms.key(recipient) == "told") return false
+                    if ((EnForms.key(recipient) in personalObjects || recipient.firstOrNull()?.isUpperCase() == true) &&
+                        nextWord(tokens, prev, -1)?.let { EnForms.key(tokens[it].text) } == "told") return false
+                }
+            }
             // Do not convert a literal gaze (look into her eyes) into an investigation.
             if (key == "look into") {
                 val next = nextWord(tokens, b, 1) ?: return false

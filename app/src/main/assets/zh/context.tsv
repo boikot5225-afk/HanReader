@@ -236,3 +236,10 @@ sense	不想	after:付出|针对|再|让|去|做|说|拖累|告诉|知道|继续
 sense	干什么	prev=在,正在	чем занят?
 sense	干什么	prev=要,想,打算,准备	что сделать?
 sense	干什么	prev=关门,开门,来,去,着,多,问,说,哭,笑,跑,看,找我,打我,这样 & !next	зачем?
+
+# Curated complete names only. A bare 曾 stays an adverb unless explicitly introduced as a surname.
+set	ATOMIC_NAMES	曾日华
+read	曾日华	*	Zēng Rì huá
+sense	曾日华	*	Цзэн Жихуа
+read	曾	prev=姓 & !next	Zēng
+sense	曾	prev=姓 & !next	Цзэн (фамилия)

@@ -20,6 +20,10 @@ private val objectsByTouch = setOf("stool", "chair", "switch", "wall", "knob", "
 private val positionWords = setOf("a", "an", "the", "his", "her", "your", "my", "their", "our")
 private val colors = setOf("red", "green", "blue", "pink", "brown", "yellow", "gray", "grey", "purple", "orange")
 private val moneyVerbs = setOf("spend", "spent", "spending", "cost", "pay", "paid", "money", "cash", "owe", "owed", "lent", "gave")
+internal val personalObjects = setOf("me", "you", "him", "her", "us", "them", "someone", "somebody", "anyone", "anybody")
+private val passiveForms = setOf("am", "is", "are", "was", "were", "been", "wasn't", "weren't", "isn't", "aren't")
+private val subjectPronouns = setOf("i", "you", "he", "she", "we", "they")
+private val movementVerbs = setOf("go", "goes", "went", "come", "came", "stay", "stayed", "sit", "sat", "stand", "stood")
 private val aircraft = setOf("down", "downed", "enemy", "fighter", "war", "flying", "flew", "pilots", "landed", "airport")
 
 /** Resolve local senses only inside an unbroken sequence of words. Existing phrase heads may
@@ -27,6 +31,10 @@ private val aircraft = setOf("down", "downed", "enemy", "fighter", "war", "flyin
 internal fun applyNarrativeContext(tokens: MutableList<RToken>, text: String) {
     for ((i, token) in tokens.withIndex()) {
         if (token.kind != TokenKind.HAN || token.contextMeaning != null || token.pinyin == IN_PHRASE) continue
+        if (token.phraseLemma == "go jump in the lake") {
+            tokens[i] = token.copy(contextMeaning = "иди к чёрту")
+            continue
+        }
         val word = EnForms.key(token.text)
         if (token.phraseLemma != null && token.phraseLemma !in setOf("feel for", "figure on", "draw a breath", "get fired")) continue
         fun at(n: Int): String? {
@@ -50,6 +58,29 @@ internal fun applyNarrativeContext(tokens: MutableList<RToken>, text: String) {
                 contextMeaning = if (j == i) gloss else null, defined = true)
         }
         when (word) {
+            "told" -> {
+                // "Told her to wait" and "was told to wait", but not "told it to her".
+                val passive = at(-1) in passiveForms
+                val recipient = at(1) in personalObjects ||
+                    (at(1) != null && tokens[i + 2].text.firstOrNull()?.isUpperCase() == true)
+                val start = if (passive) 1 else 2
+                val infinitive = if (at(start) in setOf("not", "never")) start + 1 else start
+                val instruction = (passive || recipient) && at(infinitive) == "to" &&
+                    tokens[i + 2 * infinitive].pinyin == "to/particle"
+                // Ellipsis in "go where I am told" requires a movement cue, unlike "I am told".
+                val direction = passive && at(-2) in subjectPronouns && at(-3) == "where" &&
+                    at(-4) in movementVerbs && at(1) == null
+                if (instruction || direction) {
+                    hint(if (at(-1) == "something") "подсказать" else "велеть", "tell/verb")
+                }
+            }
+            "expect", "expects", "expected", "expecting" -> {
+                // Restrict to a person at the end of the clause or an explicit arrival time.
+                // "Expect him to ..." and "expect her call" have different complements.
+                if (at(1) in personalObjects && (at(2) == null ||
+                        (at(2) in setOf("here", "today", "tomorrow", "tonight", "soon", "now", "yesterday") && at(3) == null)))
+                    hint("ждать", "expect/verb")
+            }
             in numerals -> if (at(1)?.removeSuffix("'") in timeUnits) hint(numerals.getValue(word), "$word/num")
             "minutes'" -> if (at(-1) in numerals.keys) hint("минуты", "minute/noun")
             "plane", "planes" -> if ((-5..3).any { at(it) in aircraft } &&

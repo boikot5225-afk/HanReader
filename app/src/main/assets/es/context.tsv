@@ -55,3 +55,6 @@ en	next:su,mi,tu,nuestra,vuestra & after:contra	против	оборот en su 
 vecino	prev:mesa,casa,habitación,pueblo,país,ciudad,calle,barrio,isla,ría,edificio,apartamento	соседний	определение места
 boca	before:con la palabra en la & near:dejar	не дав договорить	оставить собеседника на полуслове
 de	prev:las & within:10:llamadas & next:los,las	от	источник звонков при пропуске существительного
+# AM-008 — направление движения к предмету и назначение метки
+a	prev:dirigir,dirigirse,dirigiéndose,acercar,acercarse,acercándose & next:la & after:la mesa	к	движение к столу
+de	prev:marca & next:lectura	для	метка для чтения

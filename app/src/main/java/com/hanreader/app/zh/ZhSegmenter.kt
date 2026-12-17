@@ -161,6 +161,7 @@ class ZhSegmenter(private val dict: ZhDictionary) {
         val back = IntArray(n + 1)
         best[0] = 0.0
         val maxLen = dict.maxWordLength.coerceAtMost(MAX_WORD)
+        val atomicNames = ZhRules.current.atomicNames
         for (i in 0 until n) {
             if (best[i] == Double.MAX_VALUE) continue
             val base = from + i
@@ -169,7 +170,8 @@ class ZhSegmenter(private val dict: ZhDictionary) {
             val limit = minOf(maxLen, n - i)
             for (len in 2..limit) {
                 val w = text.substring(base, base + len)
-                if (dict.contains(w) && !dict.isLoose(w) && w !in blocked) relax(best, back, i, len, cost(w))
+                if (w in atomicNames && w !in blocked) relax(best, back, i, len, extraCost)
+                else if (dict.contains(w) && !dict.isLoose(w) && w !in blocked) relax(best, back, i, len, cost(w))
             }
             if (extra.isNotEmpty()) {
                 for (len in 2..minOf(MAX_WORD, n - i)) {

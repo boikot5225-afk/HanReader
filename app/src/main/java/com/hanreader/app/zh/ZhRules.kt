@@ -13,6 +13,8 @@ import java.io.InputStream
  *   sense \t 词       \t conditions \t Russian sense of this occurrence    \t note
  *   set   \t NAME      \t value — then $NAME anywhere in conditions stands for the value
  *
+ * The reserved ATOMIC_NAMES set also proposes complete names to the segmenter. Keep this
+ * list narrow: names.tsv alone contains ambiguous sequences that can be ordinary words.
  * Conditions are joined by " & ", all must hold; "!" before one negates it; "*" always holds.
  * prev / next are the neighbouring Chinese words (inside a combination: the rest of it).
  *  - prev, next            — there is one (!prev: the clause starts here);
@@ -32,7 +34,8 @@ import java.io.InputStream
 class ZhRules private constructor(
     private val reads: Map<String, List<Rule>>,
     private val splits: Map<String, List<Rule>>,
-    private val senses: Map<String, List<Rule>> = emptyMap()
+    private val senses: Map<String, List<Rule>> = emptyMap(),
+    internal val atomicNames: Set<String> = emptySet()
 ) {
     private class Rule(val conditions: List<Condition>, val result: String)
 
@@ -45,7 +48,7 @@ class ZhRules private constructor(
     /** Where a rule looks: [prev] / [next] words, and the tokens when the word is a token of its own. */
     private class Place(val prev: String?, val next: String?, val tokens: List<ZhToken>?, val i: Int)
 
-    val isEmpty: Boolean get() = reads.isEmpty() && splits.isEmpty() && senses.isEmpty()
+    val isEmpty: Boolean get() = reads.isEmpty() && splits.isEmpty() && senses.isEmpty() && atomicNames.isEmpty()
 
     /** A Russian sense for this occurrence, independent of its pinyin. */
     fun meaning(tokens: List<ZhToken>, i: Int): String? {
@@ -196,7 +199,9 @@ class ZhRules private constructor(
                 val target = when (kind) { "read" -> reads; "split" -> splits; else -> senses }
                 for (w in p[1].split(',').map { it.trim() }.filter { it.isNotEmpty() }) target.getOrPut(w) { ArrayList() } += Rule(conditions, result)
             }
-            return ZhRules(reads, splits, senses)
+            val names = sets["ATOMIC_NAMES"].orEmpty().split(',').map { it.trim() }
+                .filter { it.length > 1 }.toSet()
+            return ZhRules(reads, splits, senses, names)
         }
     }
 }
