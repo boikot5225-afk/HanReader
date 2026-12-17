@@ -80,6 +80,7 @@ fun StatsScreen(vm: ReaderViewModel, onClose: () -> Unit) {
                     StatTile("Повторения", "${todayRow.reviews}", "сегодня", Modifier.weight(1f))
                 }
             }
+            item { DailyVocabulary(vm, today, known, cards) }
             item { InputTotal(days.sumOf { it.readChars.toLong() }) }
             item {
                 ChartPanel(

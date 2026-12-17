@@ -247,6 +247,7 @@ data class Appearance(
     val indent: Boolean = true,
     /** Pinyin size relative to the characters. */
     val pinyinScale: Float = 0.5f,
+    val glossScale: Float = 0.42f,
     val mode: ReadingMode = ReadingMode.PAGES,
     /** Volume keys turn pages in page mode. */
     val volumeKeys: Boolean = true,
@@ -285,6 +286,7 @@ data class Appearance(
         val PARAGRAPH_SPACING = 4..32
         val MARGINS = 8..44
         val PINYIN_SCALE = 0.38f..0.7f
+        val GLOSS_SCALE = 0.38f..0.70f
         val RECOMMENDED = 3..40
         const val GLOSS_REPEATS = 3
     }
@@ -341,6 +343,7 @@ internal class AppearancePreferences(context: Context) {
             align = TextAlignMode.entries.firstOrNull { it.name == p.getString("align", null) } ?: d.align,
             indent = p.getBoolean("indent", d.indent),
             pinyinScale = p.getFloat("pinyinScale", d.pinyinScale).coerceIn(Appearance.PINYIN_SCALE),
+            glossScale = p.getFloat("glossScale", d.glossScale).coerceIn(Appearance.GLOSS_SCALE),
             mode = ReadingMode.entries.firstOrNull { it.name == p.getString("mode", null) } ?: d.mode,
             volumeKeys = p.getBoolean("volumeKeys", d.volumeKeys),
             keepScreenOn = p.getBoolean("keepScreenOn", d.keepScreenOn),
@@ -389,6 +392,7 @@ internal class AppearancePreferences(context: Context) {
             putString("align", next.align.name)
             putBoolean("indent", next.indent)
             putFloat("pinyinScale", next.pinyinScale)
+            putFloat("glossScale", next.glossScale)
             putString("mode", next.mode.name)
             putBoolean("volumeKeys", next.volumeKeys)
             putBoolean("keepScreenOn", next.keepScreenOn)

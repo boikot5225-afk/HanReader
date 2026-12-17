@@ -255,6 +255,31 @@ class ReaderViewModel @JvmOverloads constructor(app: Application,
         viewModelScope.launch { knownDao.put(KnownWord(word, if (known) "manual" else UNKNOWN, language = lang)) }
     }
 
+    /** Restore the exact previous source (including level or explicit unknown).
+     * Never undo over a more recent change. */
+    internal fun markWithUndo(word: String, done: (KnownWord?, KnownWord) -> Unit) {
+        viewModelScope.launch {
+            val next = KnownWord(word, "manual", language = lang)
+            val old = db.withTransaction {
+                val previous = knownDao.markForUndo(lang, word)
+                if (previous?.source != "manual") knownDao.put(next)
+                previous
+            }
+            if (old?.source != "manual") done(old, next)
+        }
+    }
+
+    internal fun undoMark(old: KnownWord?, next: KnownWord, restored: () -> Unit) {
+        viewModelScope.launch {
+            val changed = db.withTransaction {
+                if (knownDao.markForUndo(lang, next.word) != next) return@withTransaction false
+                if (old == null) knownDao.remove(lang, next.word) else knownDao.put(old)
+                true
+            }
+            if (changed) restored()
+        }
+    }
+
     /** Removes the reader's own mark: the word is known again only if the chosen level has it. */
     fun clearKnown(word: String) {
         viewModelScope.launch {

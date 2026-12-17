@@ -433,6 +433,9 @@ interface KnownWordDao {
     @Query("SELECT * FROM known_words WHERE language = :language AND word = :word")
     fun observe(language: String, word: String): Flow<KnownWord?>
 
+    @Query("SELECT * FROM known_words WHERE language = :language AND word = :word")
+    suspend fun markForUndo(language: String, word: String): KnownWord?
+
     /** Every language's marks (backup). */
     @Query("SELECT * FROM known_words ORDER BY language, word")
     suspend fun all(): List<KnownWord>

@@ -63,7 +63,23 @@ fun AiSettingsDialog(onClose: () -> Unit) {
             if (c.hasKey) {
                 val number = ai.settings.deviceId?.let { " №$it" }.orEmpty()
                 Text("Устройство$number привязано. Настройки DeepSeek и голоса выбираются отдельно.")
-                TextButton(enabled = !saving && !busy, onClick = {
+                var access by remember(number) { mutableStateOf<String?>(null) }
+                var checking by remember(number) { mutableStateOf(false) }
+                OutlinedButton(enabled = !saving && !checking && !busy, onClick = {
+                    checking = true
+                    access = null
+                    scope.launch {
+                        try {
+                            access = withContext(Dispatchers.IO) { AmautaDevice.checkAccess(ai.settings) }
+                        } finally { checking = false }
+                    }
+                }) { Text(if (checking) "Проверяю доступ…" else "Проверить доступ бесплатно") }
+                access?.let {
+                    Text(it)
+                    Text("Проверка касается только доступа к шлюзу. Для проверки ответа DeepSeek есть платная кнопка ниже. Для проверки Kokoro прослушай голос в читалке.",
+                        style = MaterialTheme.typography.bodySmall)
+                }
+                TextButton(enabled = !saving && !busy && !checking, onClick = {
                     action {
                         val revoked = withContext(Dispatchers.IO) { AmautaDevice.unpair(ai.settings) }
                         localMessage = if (revoked) "Устройство отключено."
@@ -184,8 +200,7 @@ fun AiSettingsDialog(onClose: () -> Unit) {
                 Switch(c.indicators, onCheckedChange = { ai.settings.update(c.copy(indicators = it)) })
                 Text("Отмечать исправления точкой", Modifier.padding(12.dp))
             }
-            Text("Сегодня: запросов ${usage.requests}/${c.limit}, токенов ${usage.tokens}" +
-                if (usage.unknown > 0) ". Расход ещё ${usage.unknown} запросов неизвестен." else ".")
+            DailyAiUsage(usage, c.limit)
             Text("Счётчик общий для проверки, объяснений и генерации. Он обнуляется в полночь. Один запрос на проверку охватывает до ${AiContext.BATCH} видимых слов.", style = MaterialTheme.typography.bodySmall)
             TextButton(enabled = c.enabled && c.hasKey && c.consent && !busy && !saving,
                 onClick = { localMessage = null; action { ai.repository.probe() } }) { Text(if (busy) "Проверяю…" else "Проверить подключение (платный запрос)") }
@@ -217,6 +232,53 @@ fun AiSettingsDialog(onClose: () -> Unit) {
         text = { Text("Удалятся исправления, предложения и отказы. Ручные значения останутся. Повторная проверка потребует запросов.") },
         confirmButton = { TextButton(onClick = { confirmClear = false; action { ai.repository.clear(true); localMessage = "Результаты ИИ удалены." } }) { Text("Удалить") } },
         dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Отмена") } })
+}
+
+@Composable
+private fun DailyAiUsage(usage: AiUsage, limit: Int) {
+    val context = LocalContext.current
+    val prefs = remember(context) { context.getSharedPreferences("context_ai_usage", android.content.Context.MODE_PRIVATE) }
+    var flash by remember { mutableStateOf(prefs.getString("rate_flash", "").orEmpty()) }
+    var pro by remember { mutableStateOf(prefs.getString("rate_pro", "").orEmpty()) }
+    var expanded by remember { mutableStateOf(false) }
+    val estimate = usage.estimate(flash, pro)
+    Text("Сегодня на устройстве", style = MaterialTheme.typography.titleMedium)
+    Text("Запросов ${usage.requests} из $limit · осталось ${(limit - usage.requests).coerceAtLeast(0)}")
+    Text("Токенов ${usage.tokens} · Flash ${usage.flash} · Pro ${usage.pro}")
+    if (usage.unclassified > 0) Text("Без указания модели — ${usage.unclassified} токенов.")
+    if (usage.unknown > 0) Text("Запросы с неизвестным расходом — ${usage.unknown}.")
+    if (estimate != null) {
+        val amount = if (estimate < 0.0001) "меньше 0,0001" else String.format(java.util.Locale.getDefault(), "около %.4f", estimate)
+        Text("По средним ценам выходит $amount USD", style = MaterialTheme.typography.bodyMedium)
+        if (usage.unknown > 0 || usage.unclassified > 0)
+            Text("Оценка частичная. Учтены только токены с известной моделью.", style = MaterialTheme.typography.bodySmall)
+    }
+    TextButton(onClick = { expanded = !expanded }) {
+        Text(if (expanded) "Скрыть расчёт" else "Оценить стоимость")
+    }
+    if (expanded) {
+        Text("Введи свою среднюю цену за миллион токенов в долларах. Шлюз передаёт только общее число токенов. Средняя цена зависит от длины запросов и ответов, а также от попаданий в кеш. Точную сумму смотри в кабинете DeepSeek.",
+            style = MaterialTheme.typography.bodySmall)
+        RateInput("Flash", flash) {
+            flash = it
+            prefs.edit().putString("rate_flash", it).apply()
+        }
+        RateInput("Pro", pro) {
+            pro = it
+            prefs.edit().putString("rate_pro", it).apply()
+        }
+        if (estimate == null && usage.flash + usage.pro > 0)
+            Text("Укажи положительную цену для каждой использованной модели.", style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun RateInput(name: String, value: String, onChange: (String) -> Unit) {
+    OutlinedTextField(value, { text ->
+        if (text.length <= 12 && text.all { it in '0'..'9' || it == '.' || it == ',' } &&
+            text.count { it == '.' || it == ',' } <= 1) onChange(text)
+    }, label = { Text("$name · USD за 1 млн") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal))
 }
 
 /** The journal as text through the system share sheet (Telegram, mail...). */

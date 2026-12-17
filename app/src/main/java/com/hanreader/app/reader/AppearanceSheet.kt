@@ -145,7 +145,8 @@ internal fun ReadingProfilePicker(a: Appearance) {
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun AppearanceSheet(onDismiss: () -> Unit, levelText: String? = null, showChapterTools: Boolean = true) {
+fun AppearanceSheet(onDismiss: () -> Unit, levelText: String? = null, showChapterTools: Boolean = true,
+    onRevealHints: (() -> Unit)? = null) {
     val a by AppearanceStore.appearance.collectAsState()
     val language = Languages.current
     val sample = remember(language) { when (language) {
@@ -196,6 +197,18 @@ fun AppearanceSheet(onDismiss: () -> Unit, levelText: String? = null, showChapte
 
             if (showChapterTools) {
                 ReadingProfilePicker(a)
+                if (language == Languages.CHINESE) {
+                    SwitchRow("Перевод и пиньинь только над незнакомыми",
+                        a.gloss == GlossMode.UNKNOWN && a.pinyinMode == PinyinMode.UNKNOWN) { on ->
+                        AppearanceStore.update { it.copy(
+                            gloss = if (on) GlossMode.UNKNOWN else GlossMode.OFF,
+                            pinyinMode = if (on) PinyinMode.UNKNOWN else PinyinMode.OFF
+                        ) }
+                    }
+                }
+                if (onRevealHints != null) {
+                    TextButton(onClick = onRevealHints) { Text("Показать все подсказки на 15 секунд") }
+                }
                 SwitchRow("Краткий словарь по нажатию", a.compactDictionary) { on ->
                     AppearanceStore.update { it.copy(compactDictionary = on) }
                 }
@@ -344,6 +357,8 @@ fun AppearanceSheet(onDismiss: () -> Unit, levelText: String? = null, showChapte
                 a.margin.toFloat(), Appearance.MARGINS.first.toFloat()..Appearance.MARGINS.last.toFloat()) { v ->
                 AppearanceStore.update { it.copy(margin = v.roundToInt()) }
             }
+            LabeledSlider("Размер перевода над словами", String.format(Locale.ROOT, "%.0f%%", a.glossScale * 100),
+                a.glossScale, Appearance.GLOSS_SCALE) { v -> AppearanceStore.update { it.copy(glossScale = (v * 50).roundToInt() / 50f) } }
             if (chinese) LabeledSlider("Размер пиньиня", String.format(Locale.ROOT, "%.0f%%", a.pinyinScale * 100),
                 a.pinyinScale, Appearance.PINYIN_SCALE) { v -> AppearanceStore.update { it.copy(pinyinScale = (v * 50).roundToInt() / 50f) } }
 
@@ -359,7 +374,8 @@ fun AppearanceSheet(onDismiss: () -> Unit, levelText: String? = null, showChapte
                 AppearanceStore.update { it.copy(
                     hanFont = defaults.hanFont, latinFont = defaults.latinFont, fontSize = defaults.fontSize,
                     lineSpacing = defaults.lineSpacing, paragraphSpacing = defaults.paragraphSpacing,
-                    margin = defaults.margin, align = defaults.align, indent = defaults.indent, pinyinScale = defaults.pinyinScale
+                    margin = defaults.margin, align = defaults.align, indent = defaults.indent, pinyinScale = defaults.pinyinScale,
+                    glossScale = defaults.glossScale
                 ) }
             }) { Text("Сбросить настройки текста") }
         }

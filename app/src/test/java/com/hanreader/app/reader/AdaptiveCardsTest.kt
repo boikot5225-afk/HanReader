@@ -25,6 +25,70 @@ class AdaptiveCardsTest {
 
     private fun signals(vararg answers: CardAnswer) = adaptiveCardSignals(listOf(card(*answers)))
 
+    @Test fun explicitKnowledgeWinsOverFailedPronunciationAndStalePage() {
+        val token = RToken("行", "xíng", com.hanreader.app.zh.TokenKind.HAN, 0, 1, true)
+        val cards = listOf(card(spoken.copy(correct = false)))
+        val marked = KnownWords(setOf(token.text), emptySet())
+        val decision = decideAdaptive(token, null, cards, adaptiveCardSignals(cards), null,
+            pinned = false, needsHelp = true, known = true, marked = true, knownReading = true)
+        assertEquals(false, decision.hideReading)
+        assertEquals(false, decision.needsPronunciation)
+
+        // The chapter can still contain the word in its unknown set while the mark propagates.
+        val stale = setOf(token.text)
+        fun hidden(vocabulary: KnownWords): Boolean {
+            val matcher = KnownMatcher(vocabulary, null)
+            val filter = UnknownGlossFilter(stale, vocabulary, emptySet())
+            return filter.hidePinyin(token.text, matcher.isDirectlyKnown(token), decision.hideReading,
+                needsPronunciation = decision.needsPronunciation)
+        }
+        assertEquals(true, hidden(marked))
+        assertEquals(false, hidden(KnownWords(emptySet(), stale)))
+    }
+
+    @Test fun savedWordsRestoreOnlyTheFailedChannel() {
+        val filter = UnknownGlossFilter(emptySet(), emptySet(), emptySet())
+        val token = RToken("行", "xíng", com.hanreader.app.zh.TokenKind.HAN, 0, 1, true)
+        fun visible(vararg candidates: WordCard): Pair<Boolean, Boolean> {
+            val cards = candidates.toList()
+            val d = decideAdaptive(token, null, cards, adaptiveCardSignals(cards), null,
+                pinned = false, needsHelp = false, known = false, marked = false, knownReading = false)
+            val meaningVisible = !filter.excludes("行", null, false, needsMeaning = d.needsMeaning)
+            val readingVisible = !filter.hidePinyin("行", false, d.hideReading,
+                needsPronunciation = d.needsPronunciation)
+            return meaningVisible to readingVisible
+        }
+        val failed = card(meaning.copy(correct = false), spoken.copy(time = second, correct = false))
+        assertEquals(false to false, visible(base))
+        assertEquals(false to true, visible(card(spoken.copy(correct = false))))
+        assertEquals(true to false, visible(card(meaning.copy(correct = false))))
+        assertEquals(true to true, visible(failed))
+        assertEquals(false to false, visible(failed.copy(reading = "háng")))
+        assertEquals(false to false, visible(failed, base))
+    }
+
+    @Test fun failedPracticeCannotRestoreHintsForNamesOrKnownWords() {
+        val filter = UnknownGlossFilter(emptySet(), setOf("的"), setOf("侯贵平"))
+        for (word in listOf("的", "侯贵平")) {
+            assertEquals(true, filter.excludes(word, null, false, needsMeaning = true))
+            assertEquals(true, filter.hidePinyin(word, false, false, needsPronunciation = true))
+        }
+    }
+
+    @Test fun successfulPronunciationOnlySuppressesTheMatchingReading() {
+        val cards = listOf(card(spoken, spoken.copy(time = second)))
+        val filter = UnknownGlossFilter(setOf("行"), emptySet(), emptySet())
+        fun hidden(reading: String): Boolean {
+            val token = RToken("行", reading, com.hanreader.app.zh.TokenKind.HAN, 0, 1, true)
+            val decision = decideAdaptive(token, null, cards, adaptiveCardSignals(cards), null,
+                pinned = false, needsHelp = false, known = false, marked = false, knownReading = false)
+            return filter.hidePinyin(token.text, false, decision.hideReading)
+        }
+        assertEquals(true, hidden("xíng"))
+        assertEquals(false, hidden("háng"))
+        assertEquals(false, filter.excludes("行", null, false))
+    }
+
     @Test fun unrelatedSkillsAndLifetimeCountersGiveNoEvidence() {
         assertEquals(AdaptiveCardSignals(), adaptiveCardSignals(emptyList()))
         assertEquals(AdaptiveCardSignals(), adaptiveCardSignals(listOf(base.copy(

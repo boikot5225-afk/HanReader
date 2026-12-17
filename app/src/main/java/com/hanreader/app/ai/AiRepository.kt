@@ -11,7 +11,29 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** Requests and tokens of one day ([day]: epoch day); the limit is per day. */
-data class AiUsage(val requests: Int = 0, val tokens: Long = 0, val unknown: Int = 0, val day: Long = 0)
+data class AiUsage(val requests: Int = 0, val tokens: Long = 0, val unknown: Int = 0, val day: Long = 0,
+    val flash: Long = 0, val pro: Long = 0) {
+    // Previous builds stored only the total. Never attribute those tokens to today's selected model.
+    val unclassified: Long get() = tokens - flash - pro
+
+    internal fun record(model: String, count: Long?): AiUsage {
+        if (count == null) return copy(unknown = unknown + 1)
+        return copy(tokens = tokens + count,
+            flash = flash + if (model == "deepseek-flash" || model == "deepseek-v4-flash") count else 0L,
+            pro = pro + if (model == "deepseek-v4-pro") count else 0L)
+    }
+
+    /** User-supplied blended USD rates per million. The gateway reports no input/output split. */
+    internal fun estimate(flashRate: String, proRate: String): Double? {
+        fun price(count: Long, rate: String): Double? {
+            if (count == 0L) return 0.0
+            val usd = rate.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0 && it <= 1000000 } ?: return null
+            return usd * count / 1000000
+        }
+        if (flash + pro == 0L) return null
+        return (price(flash, flashRate) ?: return null) + (price(pro, proRate) ?: return null)
+    }
+}
 
 /** Where the day's usage lives between launches of the app. */
 interface AiUsageStore { fun load(): AiUsage; fun save(usage: AiUsage) }
@@ -24,9 +46,11 @@ private class MemoryUsage : AiUsageStore {
 
 private class PrefsUsage(context: Context) : AiUsageStore {
     private val prefs = context.getSharedPreferences("context_ai_usage", Context.MODE_PRIVATE)
-    override fun load() = AiUsage(prefs.getInt("requests", 0), prefs.getLong("tokens", 0), prefs.getInt("unknown", 0), prefs.getLong("day", 0))
+    override fun load() = AiUsage(prefs.getInt("requests", 0), prefs.getLong("tokens", 0), prefs.getInt("unknown", 0), prefs.getLong("day", 0),
+        prefs.getLong("flash_tokens", 0), prefs.getLong("pro_tokens", 0))
     override fun save(usage: AiUsage) {
         prefs.edit().putInt("requests", usage.requests).putLong("tokens", usage.tokens)
+            .putLong("flash_tokens", usage.flash).putLong("pro_tokens", usage.pro)
             .putInt("unknown", usage.unknown).putLong("day", usage.day).apply()
     }
 }
@@ -181,8 +205,7 @@ class AiRepository(
         var accounted = false
         try {
             val reply = client.complete(secret, model, payload)
-            setUsage(_usage.value.copy(tokens = _usage.value.tokens + (reply.tokens ?: 0),
-                unknown = _usage.value.unknown + if (reply.tokens == null) 1 else 0))
+            setUsage(_usage.value.record(model, reply.tokens))
             accounted = true
             return reply
         } finally {

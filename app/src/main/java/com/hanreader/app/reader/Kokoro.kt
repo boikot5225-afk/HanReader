@@ -7,6 +7,8 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 import org.json.JSONObject
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 internal object Kokoro {
     val voices = listOf("zf_xiaobei", "zf_xiaoni", "zf_xiaoxiao", "zf_xiaoyi",
@@ -20,12 +22,30 @@ internal object Kokoro {
         settings(context).edit().putString("voice", voice).apply()
     }
 
+    // The gateway has a single speech slot. Preview, seek and prefetch share it.
+    private val slot = Mutex()
+    private fun folder(context: Context) = File(context.cacheDir, "kokoro-v1")
+
+    suspend fun clearCache(context: Context): Boolean = slot.withLock {
+        val dir = folder(context)
+        !dir.exists() || dir.listFiles()?.map { it.delete() }?.all { it } == true
+    }
+
     // A local cache is keyed by voice and exact input, never by a public URL or book title.
-    fun audio(context: Context, voice: String, text: String, live: () -> Boolean): ByteArray {
-        val folder = File(context.cacheDir, "kokoro-v1").apply { mkdirs() }
+    suspend fun audio(context: Context, voice: String, text: String, live: () -> Boolean): ByteArray = slot.withLock {
+        check(live())
+        require(voice in voices)
+        val folder = folder(context).apply { mkdirs() }
         val hash = MessageDigest.getInstance("SHA-256").digest("$voice|$text".toByteArray())
         val file = File(folder, hash.joinToString("") { "%02x".format(it) })
-        if (file.length() in 45L..5000000L) return file.readBytes()
+        if (file.length() in 45L..5000000L) {
+            val cached = runCatching { file.readBytes() }.getOrNull()
+            if (cached != null && validAudio(cached)) {
+                file.setLastModified(System.currentTimeMillis())
+                return@withLock cached
+            }
+            file.delete()
+        }
         val token = requireNotNull(AmautaDevice.token(context))
         check(live())
         val connection = URL(AmautaDevice.BASE + "/speech").openConnection() as HttpURLConnection
@@ -54,8 +74,7 @@ internal object Kokoro {
                 }
             }
             out.toByteArray().also {
-                check(it.size > 44 && String(it, 0, 4, Charsets.US_ASCII) == "RIFF" &&
-                    String(it, 8, 4, Charsets.US_ASCII) == "WAVE")
+                check(validAudio(it))
             }
         } finally { connection.disconnect() }
         if (live()) runCatching {
@@ -67,6 +86,10 @@ internal object Kokoro {
                 if (used > 64L * 1024 * 1024) it.delete()
             }
         }
-        return bytes
+        bytes
     }
+
+    internal fun validAudio(bytes: ByteArray): Boolean =
+        bytes.size in 45..5_000_000 && String(bytes, 0, 4, Charsets.US_ASCII) == "RIFF" &&
+            String(bytes, 8, 4, Charsets.US_ASCII) == "WAVE"
 }

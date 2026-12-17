@@ -54,6 +54,20 @@ class DeviceGateway(unittest.TestCase):
             self.post("/v1/pair",{"code":new},status=401)
 
     @patch("gateway.upstream")
+    def test_android_access_diagnostics_require_auth_without_using_quota(self, upstream):
+        # AmautaDevice.checkAccess sends {} to both services. A 422 only confirms
+        # access if validation follows authentication and precedes billing.
+        token = self.connect()
+        for route in (g.CHAT, g.SPEECH):
+            self.post(route, {}, token, 422)
+        self.post("/v1/unpair", {}, token)
+        for route in (g.CHAT, g.SPEECH):
+            self.post(route, {}, token, 401)
+        upstream.assert_not_called()
+        with g.database() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM usage").fetchone()[0], 0)
+
+    @patch("gateway.upstream")
     def test_shared_auth_separate_credentials_and_revocation(self,up):
         token = self.connect()
         up.return_value = b"{}", 123

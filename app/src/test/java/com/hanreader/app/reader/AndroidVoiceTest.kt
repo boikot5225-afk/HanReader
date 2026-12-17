@@ -26,12 +26,44 @@ import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowTextToSpeech
 import java.util.Locale
+import java.io.File
+import java.security.MessageDigest
+import kotlinx.coroutines.runBlocking
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class AndroidVoiceTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     private val app = ApplicationProvider.getApplicationContext<Application>()
+
+    @Test fun cachedVoiceIsIsolatedAndClearingDoesNotDeleteOtherAudio() = runBlocking {
+        val folder = File(app.cacheDir, "kokoro-v1").apply { mkdirs() }
+        val other = File.createTempFile("unrelated-", ".wav", app.cacheDir)
+        try {
+            val voices = Kokoro.voices
+            assertEquals(8, voices.toSet().size)
+            val text = "夜色渐深。"
+            val clips = voices.mapIndexed { index, voice ->
+                val key = MessageDigest.getInstance("SHA-256").digest("$voice|$text".toByteArray())
+                val file = File(folder, key.joinToString("") { "%02x".format(it) })
+                val bytes = ByteArray(64) { index.toByte() }
+                "RIFF".toByteArray().copyInto(bytes)
+                "WAVE".toByteArray().copyInto(bytes, 8)
+                file.writeBytes(bytes)
+                bytes
+            }
+            voices.forEachIndexed { index, voice ->
+                assertTrue(Kokoro.audio(app, voice, text) { true }.contentEquals(clips[index]))
+            }
+            assertTrue(!Kokoro.validAudio(ByteArray(64)))
+            assertTrue(!Kokoro.validAudio(clips.first().copyOf(44)))
+            assertTrue(Kokoro.clearCache(app))
+            assertTrue(folder.listFiles()?.isEmpty() == true)
+            assertTrue(other.exists())
+        } finally {
+            other.delete()
+        }
+    }
 
     @Test fun chineseDialogRequiresPairingEvenWithOldServerSettings() {
         val previous = Languages.current

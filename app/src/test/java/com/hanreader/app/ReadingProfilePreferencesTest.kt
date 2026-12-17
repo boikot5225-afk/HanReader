@@ -42,7 +42,8 @@ class ReadingProfilePreferencesTest {
 
     @Test fun eachProfileRestoresItsOwnAidsAfterRestartAndSharesPageGeometry() {
         val prefs = AppearancePreferences(app)
-        val personal = Appearance(pinyinMode = PinyinMode.OFF, markRecommended = true)
+        val personal = Appearance(pinyinMode = PinyinMode.OFF, markRecommended = true,
+            pinyinScale = .46f, glossScale = .58f)
         prefs.write(personal)
         val adaptive = prefs.withProfile(personal, ReadingProfile.ADAPTIVE).copy(
             gloss = GlossMode.RECOMMENDED, pinyinMode = PinyinMode.RECOMMENDED,

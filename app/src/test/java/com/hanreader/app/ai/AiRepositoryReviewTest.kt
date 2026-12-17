@@ -120,7 +120,22 @@ class AiRepositoryReviewTest {
         assertEquals(result, repository().check(fragment, false) { true }.single())
         assertEquals(listOf("deepseek-flash", "deepseek-v4-pro"), models)
         assertEquals(2, repo.usage.value.requests)
-        assertEquals(22L, repo.usage.value.tokens)
+        val usage = repo.usage.value
+        assertEquals(22L, usage.tokens)
+        assertEquals(11L, usage.flash)
+        assertEquals(11L, usage.pro)
+        assertEquals(0.000033, usage.estimate("0,5", "2.5")!!, 1e-10)
+        assertNull(usage.estimate("0.5", ""))
+    }
+
+    @Test fun oldTokensAndMissingRepliesAreNeverPricedAsFlash() {
+        val usage = AiUsage(tokens = 100).record("deepseek-v4-pro", null).record("custom", 20)
+        assertEquals(120L, usage.unclassified)
+        assertEquals(1, usage.unknown)
+        assertNull(usage.estimate("1", "2"))
+        val flash = usage.record("deepseek-v4-flash", 1000)
+        assertEquals(0.001, flash.estimate("1", "")!!, 1e-10)
+        assertNull(flash.estimate("NaN", "1"))
     }
 
     @Test fun hybridDoesNotEnableReviewOrReplaceACustomModel() = runBlocking {

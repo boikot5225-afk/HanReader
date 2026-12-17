@@ -28,7 +28,8 @@ internal fun adaptiveHide(
     return if (history.level == FamiliarityLevel.FAMILIAR) !fourth else fourth
 }
 
-internal data class AdaptiveDecision(val hide: Boolean, val hideReading: Boolean, val extra: String? = null)
+internal data class AdaptiveDecision(val hide: Boolean, val hideReading: Boolean, val extra: String? = null,
+    val needsMeaning: Boolean = false, val needsPronunciation: Boolean = false)
 internal data class Exposure(val familiarity: WordFamiliarity?, val ordinal: Int,
     val resumeTrials: Boolean = false, val previouslySeen: Boolean = false)
 
@@ -68,7 +69,14 @@ internal fun decideAdaptive(token: RToken, gloss: String?, cards: List<WordCard>
         signals.pronunciation == true && sameReading -> true
         else -> knownReading && cards.isEmpty() && !needsHelp
     }
-    return AdaptiveDecision(hide, hideReading)
+    // Only a failed attempt on one matching card can restore a saved word's hint.
+    // Ambiguous card sets also return false signals and must not count as a failure.
+    val matching = !known && !knownReading && !explicit && cards.singleOrNull()?.let {
+        compatibleReading(token, it)
+    } == true
+    return AdaptiveDecision(hide, hideReading,
+        needsMeaning = matching && signals.meaning == false,
+        needsPronunciation = matching && sameReading && signals.pronunciation == false)
 }
 
 /** Apply after all dictionary, card, manual and AI overlays, including positional ones.
@@ -78,8 +86,14 @@ internal class UnknownGlossFilter(
     private val known: Set<String>,
     private val names: Set<String>
 ) {
-    fun excludes(word: String, expression: String?, directlyKnown: Boolean): Boolean {
+    // Pinyin belongs to the printed word even if a gloss spans several words.
+    // A pronunciation trial can hide more hints, never restore one on a known word.
+    fun hidePinyin(word: String, directlyKnown: Boolean, adaptiveHideReading: Boolean?,
+        needsPronunciation: Boolean = false): Boolean =
+        excludes(word, null, directlyKnown, needsPronunciation) || adaptiveHideReading == true
+
+    fun excludes(word: String, expression: String?, directlyKnown: Boolean, needsMeaning: Boolean = false): Boolean {
         if (expression != null) return expression in names || expression in known || directlyKnown
-        return directlyKnown || word !in unknown || word in names || word in known
+        return directlyKnown || (!needsMeaning && word !in unknown) || word in names || word in known
     }
 }

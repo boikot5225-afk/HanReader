@@ -49,6 +49,46 @@ object AmautaDevice {
         return revoked
     }
 
+    /**
+     * The 0.46 gateway authorizes before validating the body and reserves quota only after
+     * validation. An empty object is invalid on both routes, so no provider can be invoked.
+     * This is an access check only. A successful synthesis or paid response requires a real call.
+     */
+    internal fun checkAccess(settings: AiSettings): String {
+        val token = runCatching { settings.vault.read() }.getOrNull()?.takeIf(tokenPattern::matches)
+            ?: return "Не удалось открыть токен. Подключи устройство заново."
+        fun probe(path: String): String = try {
+            val connection = URL("$BASE/$path").openConnection() as HttpsURLConnection
+            try {
+                connection.instanceFollowRedirects = false
+                connection.useCaches = false
+                connection.connectTimeout = 5_000
+                connection.readTimeout = 5_000
+                connection.requestMethod = "POST"
+                connection.doOutput = true
+                connection.setRequestProperty("Content-Type", "application/json")
+                connection.setRequestProperty("Authorization", "Bearer $token")
+                connection.setFixedLengthStreamingMode(2)
+                connection.outputStream.use { it.write("{}".toByteArray()) }
+                when (val status = connection.responseCode) {
+                    422 -> "шлюз принял токен"
+                    401 -> "токен отклонён, подключи устройство заново"
+                    403 -> "доступ запрещён"
+                    404 -> "маршрут не установлен"
+                    429 -> "слишком много запросов"
+                    else -> "доступ не подтверждён (HTTP $status)"
+                }
+            } finally { connection.disconnect() }
+        } catch (_: java.net.SocketTimeoutException) {
+            "время ожидания истекло"
+        } catch (_: javax.net.ssl.SSLException) {
+            "ошибка защищённого соединения"
+        } catch (_: Exception) {
+            "нет связи с сервером"
+        }
+        return "DeepSeek — ${probe("chat/completions")}\nKokoro — ${probe("speech")}"
+    }
+
     private fun post(path: String, body: JSONObject, token: String? = null): JSONObject {
         val connection = URL("$BASE/$path").openConnection() as HttpsURLConnection
         try {

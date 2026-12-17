@@ -390,7 +390,21 @@ internal fun ChapterFooter(
 internal fun ReadAloudBar(r: ReadAloud, onSeek: () -> Unit, modifier: Modifier = Modifier) {
     var voiceMenu by remember { mutableStateOf(false) }
     var practiceMenu by remember { mutableStateOf(false) }
-    if (voiceMenu) VoiceDialog(onDismiss = { voiceMenu = false }, onChanged = r::voiceChanged)
+    var resumeAfterPreview by remember(r) { mutableStateOf(false) }
+    if (voiceMenu) VoiceDialog(
+        onDismiss = {
+            voiceMenu = false
+            if (resumeAfterPreview && r.active && !r.playing) r.resume()
+            resumeAfterPreview = false
+        },
+        onChanged = r::voiceChanged,
+        onPreview = {
+            if (r.playing) {
+                r.pause()
+                resumeAfterPreview = true
+            }
+        }
+    )
     if (practiceMenu) ReadAloudPracticeDialog(r, onDismiss = { practiceMenu = false },
         onVoice = { practiceMenu = false; voiceMenu = true })
     Surface(

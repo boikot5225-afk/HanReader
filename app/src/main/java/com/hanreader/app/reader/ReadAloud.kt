@@ -348,6 +348,8 @@ class ReadAloud internal constructor(
                 applySpeed(prepared, clip)
                 prepared.start()
                 followPlayer(prepared, clip, timeline)
+                // A queued clip may have completed while the dictionary was open.
+                prefetch()
                 publish()
                 return
             } catch (_: IllegalStateException) {
@@ -820,6 +822,8 @@ class ReadAloud internal constructor(
         for (clip in clips.values.toList()) {
             if (clip.index !in keep && clip !== currentClip && clip.ready) forget(clip)
         }
+        // Do not send upcoming book text to the server during single-sentence practice.
+        if (remote != null && (mode == SpeechMode.SINGLE || (repeat && repetitions == 0))) return
         clips.values.firstOrNull { !it.ready }?.let { waiting ->
             val age = SystemClock.uptimeMillis() - waiting.requestedAt
             if (age >= RECORDING_TIMEOUT_MS && !waiting.reportedStuck) {

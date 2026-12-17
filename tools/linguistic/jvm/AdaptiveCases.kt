@@ -32,6 +32,16 @@ fun main(args: Array<String>) {
     expect("no hints before vocabulary loads", UnknownGlossFilter(emptySet(), emptySet(), emptySet())
         .excludes("了", null, false))
 
+    expect("known particle despite pronunciation help", filter.hidePinyin("的", false, false))
+    expect("known overrides stale chapter", filter.hidePinyin("了", false, false))
+    expect("direct mark before page refresh", filter.hidePinyin("真相", true, false))
+    expect("no name reading", filter.hidePinyin("侯贵平", false, null))
+    expect("unknown keeps reading without translation", !filter.hidePinyin("真相", false, null))
+    expect("unknown keeps requested reading", !filter.hidePinyin("弄清", false, false))
+    expect("mastered pronunciation stays hidden", filter.hidePinyin("弄清", false, true))
+    expect("pending vocabulary hides pinyin", UnknownGlossFilter(emptySet(), emptySet(), emptySet())
+        .hidePinyin("了", false, null))
+
     val word = "行"
     val token = RToken(word, "xíng", TokenKind.HAN, 0, 1, true)
     val fresh = WordFamiliarity(word, 0, 0, 0, 0)

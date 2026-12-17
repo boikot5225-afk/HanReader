@@ -563,7 +563,7 @@ fun RubyParagraph(
                         Offset(p.x - pad, p.lineTop + laid.hanTop), Size(inner + 2 * pad, laid.hanHeight),
                         cornerRadius = CornerRadius(4.dp.toPx()))
                 }
-                if (hideReading?.invoke(t) != true) p.pinyinLayout?.let { pl ->
+                if (hideReading == null || (p.token !in noMarks && !hideReading(t))) p.pinyinLayout?.let { pl ->
                     val ruby = t.ruby
                     if (ruby != null) {
                         // Furigana: each reading centred over its kanji, kept inside the word.
@@ -675,7 +675,7 @@ data class RubyColors(
 /** Text styles of the reader from the appearance settings and the theme. */
 @Composable
 fun rememberRubyMetrics(measurer: TextMeasurer, a: Appearance, spec: ThemeSpec, han: FontFamily): RubyMetrics =
-    remember(measurer, a.fontSize, a.pinyinScale, spec, han, a.tones) {
+    remember(measurer, a.fontSize, a.pinyinScale, a.glossScale, spec, han, a.tones) {
         val size = a.fontSize.sp
         val base = TextStyle(fontSize = size, fontFamily = han, color = spec.text)
         RubyMetrics(
@@ -689,7 +689,7 @@ fun rememberRubyMetrics(measurer: TextMeasurer, a: Appearance, spec: ThemeSpec, 
                 color = spec.pinyin
             ),
             headingStyle = base.copy(fontSize = size * 1.25f, fontWeight = FontWeight.SemiBold),
-            glossStyle = TextStyle(fontSize = size * 0.42f, fontFamily = spec.body, color = spec.muted),
+            glossStyle = TextStyle(fontSize = size * a.glossScale, fontFamily = spec.body, color = spec.muted),
             tones = a.tones,
             tonePalette = if (spec.dark) Tones.DARK else Tones.LIGHT
         )

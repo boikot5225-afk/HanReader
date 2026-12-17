@@ -33,8 +33,39 @@ data class WordHistoryContext(val original: String, val start: Int, val end: Int
     val lookups: Int, val title: String, val chapterTitle: String, val textStart: Int, val text: String,
     val firstWithoutHint: Long? = null)
 
+data class RecentExample(@Embedded val encounter: WordEncounter, val bookId: Long?, val title: String,
+    val chapter: Int, val chapterTitle: String, val textStart: Int, val text: String)
+data class RecentWord(val lemma: String, val todayPlaces: Int, val firstSeen: Long, val assistedPlaces: Int)
+
 @Dao
 abstract class WordHistoryDao {
+    // Lookups have no timestamp. Attribute assisted positions to their first exposure, never to a tap date.
+    @Query("""
+        SELECT w.lemma AS lemma, SUM(CASE WHEN w.firstSeen >= :midnight THEN 1 ELSE 0 END) AS todayPlaces,
+            MIN(w.firstSeen) AS firstSeen,
+            SUM(CASE WHEN w.firstSeen >= :since AND w.lookups > 0 THEN 1 ELSE 0 END) AS assistedPlaces
+        FROM word_encounters w
+        JOIN reading_fragments f ON f.id = w.fragmentId
+        WHERE w.language = :language AND w.firstSeen < :tomorrow AND f.bookId IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM book_words b
+              WHERE b.bookId = f.bookId AND b.word = w.lemma AND b.ignored = 1)
+        GROUP BY w.lemma
+        HAVING MAX(w.firstSeen) >= :midnight OR SUM(CASE WHEN w.firstSeen >= :since AND w.lookups > 0 THEN 1 ELSE 0 END) >= 2
+    """)
+    abstract suspend fun recentWords(language: String, since: Long, midnight: Long, tomorrow: Long): List<RecentWord>
+
+    @Query("""
+        SELECT w.*, f.bookId, f.title, f.chapter, f.chapterTitle, f.textStart, f.text
+        FROM word_encounters w JOIN reading_fragments f ON f.id = w.fragmentId
+        WHERE w.language = :language AND w.lemma = :lemma AND w.lookups > 0
+          AND w.firstSeen >= :since AND w.firstSeen < :tomorrow AND f.bookId IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM book_words b
+              WHERE b.bookId = f.bookId AND b.word = w.lemma AND b.ignored = 1)
+        ORDER BY w.firstSeen DESC, w.id LIMIT 1
+    """)
+    abstract suspend fun recentExample(language: String, lemma: String, since: Long, tomorrow: Long): RecentExample?
+
+
     // Count source locations, even when the reader taps the same word many times.
     @Query("""
         SELECT lemma, COUNT(*) AS encounters, SUM(CASE WHEN lookups > 0 THEN 1 ELSE 0 END) AS lookups,
