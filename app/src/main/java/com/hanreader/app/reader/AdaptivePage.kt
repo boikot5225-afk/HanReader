@@ -4,13 +4,23 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import com.hanreader.app.LexiconDatabase
 import com.hanreader.app.WordCard
+import com.hanreader.app.lang.ContextRules
 import com.hanreader.app.lang.LanguageModule
+import com.hanreader.app.lang.IN_PHRASE
+import com.hanreader.app.zh.TokenKind
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 internal data class ReadingPlace(val chapter: Int, val block: Int, val start: Int)
+
+/** A tap on a dependent particle refers to the whole expression. */
+internal fun adaptiveRequestKey(tokens: List<RToken>, index: Int, engine: LanguageModule): String? {
+    val head = tokens.getOrNull(historyHeadIndex(tokens, index)) ?: return null
+    if (head.kind != TokenKind.HAN || head.pinyin == IN_PHRASE) return null
+    return adaptiveKey(head, engine).takeIf { it.isNotBlank() }
+}
 
 /** A dictionary lookup asks for help at one more location, even across a chapter boundary. */
 internal class ReadingRequests {
@@ -27,15 +37,49 @@ internal class ReadingRequests {
         return scoped.filterValues { it in units }
     }
 
+    // Only monitor new locations when old lookup density is high. A later batch
+    // verifies these IDs in Room. A preloaded or quickly skipped page cannot qualify.
+    private val recent = object : LinkedHashMap<String, String>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > 512
+    }
+
+    @Synchronized fun watch(exposures: Map<String, Exposure>) {
+        for ((id, exposure) in exposures) {
+            val row = exposure.familiarity ?: continue
+            if (!exposure.previouslySeen && row.level == FamiliarityLevel.LOOKED_UP) recent[id] = row.lemma
+        }
+    }
+
+    @Synchronized fun recentFor(units: Set<String>) = recent.filterValues { it in units }
+
+    private val marks = mutableMapOf<String, Boolean>()
     private val pending = mutableMapOf<String, ReadingPlace>()
-    private val granted = mutableMapOf<ReadingPlace, String>()
+    private val granted = object : LinkedHashMap<ReadingPlace, String>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<ReadingPlace, String>?) = size > 4096
+    }
     var revision by mutableIntStateOf(0)
         private set
 
+    // The persistent mark is spelling-wide. Only this book session knows precisely
+    // which meaning was on screen when the reader made that choice.
+    @Synchronized fun markKnown(unit: String, value: Boolean?) {
+        if (value == null) marks.remove(unit) else marks[unit] = value
+        pending.remove(unit)
+        granted.entries.removeAll { it.value == unit }
+        recent.entries.removeAll { it.value == unit }
+        revision++
+    }
+
+    @Synchronized fun markFor(unit: String): Boolean? = marks[unit]
+
     @Synchronized fun request(unit: String, at: ReadingPlace) {
+        recent.entries.removeAll { it.value == unit }
+        granted[at] = unit
         pending[unit] = at
         revision++
     }
+
+    @Synchronized fun hasPending() = pending.isNotEmpty()
 
     @Synchronized fun restored(unit: String, at: ReadingPlace) = granted[at] == unit
 
@@ -46,12 +90,14 @@ internal class ReadingRequests {
     }
 
     @Synchronized fun grant(unit: String, at: ReadingPlace) {
-        if (pending.remove(unit) != null) granted[at] = unit
+        if (!wants(unit, at)) return
+        pending.remove(unit)
+        granted[at] = unit
     }
 }
 
-internal data class AdaptiveDecision(val hide: Boolean, val hideReading: Boolean, val extra: String? = null)
-internal data class AdaptivePage(val decisions: Map<Int, Map<Int, AdaptiveDecision>> = emptyMap()) {
+internal data class AdaptivePage(val decisions: Map<Int, Map<Int, AdaptiveDecision>> = emptyMap(),
+    val grants: Map<String, ReadingPlace> = emptyMap()) {
     fun at(block: Int, token: RToken) = decisions[block]?.get(token.start)
 }
 
@@ -65,17 +111,30 @@ internal fun adaptiveScopes(chapter: ChapterContent, words: List<WordEncounter>,
     }
 }
 
-internal data class Exposure(val familiarity: WordFamiliarity?, val ordinal: Int)
+
+/** The last four distinct registered places, in session order, without a lookup.
+ * This only resumes the sparse trial schedule. It cannot confer mastery or familiarity.
+ */
+internal fun resumedTrials(recent: Map<String, String>, rows: List<AdaptiveEncounter>): Set<String> {
+    if (recent.size < 4) return emptySet()
+    val byId = rows.associateBy { it.id }
+    val last = recent.entries.filter { it.key in byId }.groupBy { it.value }
+    return last.filterValues { positions ->
+        positions.size >= 4 && positions.takeLast(4).all { byId.getValue(it.key).lookups == 0 }
+    }.keys
+}
 
 /** Snapshot taken before logging this viewport. A previously recorded location never counts twice. */
 internal suspend fun exposureSnapshot(dao: WordHistoryDao?, language: String,
-    words: List<WordEncounter>, scoped: Map<String, String> = emptyMap()): Map<String, Exposure> {
+    words: List<WordEncounter>, scoped: Map<String, String> = emptyMap(),
+    recent: Map<String, String> = emptyMap()): Map<String, Exposure> {
     if (dao == null || words.isEmpty()) return emptyMap()
     return try {
         val history = words.filterNot { it.id in scoped }.map { it.lemma }.distinct().chunked(500)
             .flatMap { dao.adaptiveHistory(language, it) }.associateBy { it.lemma }
-        val scopedHistory = scoped.keys.chunked(500).flatMap { dao.adaptivePlaces(language, it) }
-            .groupBy { scoped.getValue(it.id) }.mapValues { (key, rows) ->
+        val places = (scoped.keys + recent.keys).chunked(500).flatMap { dao.adaptivePlaces(language, it) }
+        val recovered = resumedTrials(recent, places)
+        val scopedHistory = places.filter { it.id in scoped }.groupBy { scoped.getValue(it.id) }.mapValues { (key, rows) ->
                 val days = rows.mapNotNull { it.unassistedDay }
                 WordFamiliarity(key, rows.size.toLong(), rows.count { it.lookups > 0 }.toLong(),
                     days.size.toLong(), days.distinct().size)
@@ -85,8 +144,9 @@ internal suspend fun exposureSnapshot(dao: WordHistoryDao?, language: String,
         words.associate { word ->
             val unit = scoped[word.id] ?: word.lemma
             val row = scopedHistory[unit] ?: history[unit] ?: WordFamiliarity(unit, 0, 0, 0, 0)
-            word.id to if (word.id in seen) Exposure(row.copy(encounters = (row.encounters - 1).coerceAtLeast(0)), 1)
-            else Exposure(row, count.merge(unit, 1, Int::plus)!!)
+            word.id to if (word.id in seen) Exposure(row.copy(
+                encounters = (row.encounters - 1).coerceAtLeast(0)), 1, previouslySeen = true)
+            else Exposure(row, count.merge(unit, 1, Int::plus)!!, resumeTrials = unit in recovered)
         }
     } catch (e: CancellationException) {
         throw e
@@ -95,53 +155,34 @@ internal suspend fun exposureSnapshot(dao: WordHistoryDao?, language: String,
     }
 }
 
-internal fun decideAdaptive(token: RToken, gloss: String?, cards: List<WordCard>, signals: AdaptiveCardSignals,
-    exposure: Exposure?, pinned: Boolean, needsHelp: Boolean, known: Boolean, marked: Boolean,
-    knownReading: Boolean, automatic: String? = null): AdaptiveDecision {
-    // A positional gloss is normally pinned. Only an independently verified card can
-    // relax this for an automatic translation of exactly this word. Compare the raw
-    // text, since the optional AI indicator is presentation, not part of the sense.
-    val masteredCorrection = automatic?.takeIf {
-        signals.meaning == true && token.phraseLemma == null && (gloss == it || gloss == "$it ·") &&
-            it.none { c -> c in ",;/·；，" } &&
-            cards.singleOrNull()?.let { card ->
-                card.language != "zh-CN" || card.reading.isBlank() || card.reading == token.pinyin
-            } == true
-    }
-    val current = masteredCorrection ?: gloss
-    val uncertain = current != null && protectAdaptiveSense(token, cards, current)
-    val help = (pinned && masteredCorrection == null) || needsHelp || uncertain || (!marked && signals.meaning == false)
-    val hide = adaptiveHide(exposure?.familiarity, exposure?.ordinal ?: 1, help,
-        marked || known || signals.meaning == true)
-    // A card for a different pronunciation must never suppress the reading of this token.
-    val reading = token.jaReading ?: token.pinyin
-    val sameReading = cards.singleOrNull()?.reading?.let { it.isNotBlank() && it == reading } == true
-    val hideReading = when {
-        signals.pronunciation == false -> false
-        signals.pronunciation == true && sameReading -> true
-        else -> knownReading && cards.isEmpty()
-    }
-    return AdaptiveDecision(hide, hideReading)
-}
+/** A request is spent only on a real, fully visible hint. Selection and credit are separate. */
+internal fun ReadingPlace.isVisible(end: Int, spans: List<WikiVisibleSpan>) =
+    spans.any { it.block == block && it.start <= start && it.end >= end }
 
 @Composable
 internal fun rememberAdaptivePage(
     source: EncounterSource, chapter: ChapterContent?, engine: LanguageModule?, visible: List<WikiVisibleSpan>,
     ready: ReaderGlosses, cards: Map<String, List<WordCard>>, known: Set<String>, marked: Set<String>,
     knownHere: Set<String>, hints: Map<String, String>, requests: ReadingRequests, includeUnknown: Boolean,
-    names: Set<String>, history: Boolean
+    names: Set<String>, history: Boolean, canGrant: Boolean = true,
+    manualMeanings: Map<String, String> = emptyMap(), grantSpans: List<WikiVisibleSpan> = visible
 ): AdaptivePage {
     if (chapter == null || engine == null) return AdaptivePage()
     val context = LocalContext.current
-    return key(source, chapter, engine, history) {
-        val hashes = remember { HashMap<Int, String>() }
+    return key(source, chapter, engine, history, wordHistoryRevision) {
+        val hashes = remember { java.util.concurrent.ConcurrentHashMap<Int, String>() }
         val snapshot = remember { HashMap<String, Exposure>() }
+        val revision = requests.revision
+        val eligible = if (requests.hasPending()) grantSpans else emptyList()
         val page by produceState(AdaptivePage(), visible, ready, cards, known, marked, knownHere, hints,
-            requests.revision, includeUnknown, names) {
-            if (visible.isEmpty()) return@produceState
-            delay(80)
+            revision, includeUnknown, names, manualMeanings, eligible) {
+            if (visible.isEmpty()) {
+                value = AdaptivePage()
+                return@produceState
+            }
+            if (!requests.hasPending()) delay(80)
             val batch = withContext(Dispatchers.Default) {
-                WordHistory.batch(source, chapter, visible, engine, textHashes = hashes, adaptive = true)
+                WordHistory.batch(source, chapter, encounterRanges(visible), engine, textHashes = hashes, adaptive = true)
             }
             val blocks = batch.fragments.associate { it.id to it.block }
             val keys = withContext(Dispatchers.Default) {
@@ -149,54 +190,107 @@ internal fun rememberAdaptivePage(
             }
             if (history) {
                 val fresh = batch.words.filterNot { it.id in snapshot }
-                if (fresh.isNotEmpty()) snapshot.putAll(exposureSnapshot(LexiconDatabase.get(context).wordHistoryDao(),
-                    engine.info.tag, fresh, requests.places(keys)))
-            }
-            val unknown = (known as? KnownWords)?.unknown.orEmpty()
-            val grants = mutableMapOf<String, ReadingPlace>()
-            val result = withContext(Dispatchers.Default) {
-                val out = mutableMapOf<Int, MutableMap<Int, AdaptiveDecision>>()
-                val signals = mutableMapOf<String, AdaptiveCardSignals>()
-                val matcher = KnownMatcher(known, engine)
-                for (word in batch.words) {
-                    val bi = blocks.getValue(word.fragmentId)
-                    val tokens = (chapter.blocks[bi] as ReaderBlock.Text).tokens
-                    val t = tokens.getOrNull(tokens.binarySearchBy(word.start) { it.start }) ?: continue
-                    val lemma = word.lemma
-                    val unit = keys[word.id] ?: lemma
-                    val at = ReadingPlace(chapter.index, bi, t.start)
-                    val address = "@$bi:${t.start}"
-                    val values = ready.values.orEmpty()
-                    if (values[address] == "" || lemma in names || t.text in names) continue
-                    val cardKey = if (lemma in cards) lemma else t.text
-                    val related = cards[cardKey].orEmpty()
-                    val signal = signals.getOrPut(cardKey) { adaptiveCardSignals(related) }
-                    val requested = unit !in grants && requests.wants(unit, at)
-                    val explicit = t.text in marked || lemma in marked
-                    val need = requested || requests.restored(unit, at) || t.text in unknown || lemma in unknown
-                    val original = glossOf(values, t, bi)
-                    val extra = if (original == null && includeUnknown && !engine.isName(t.text) &&
-                        (unit != lemma || need || related.isNotEmpty() || t.contextMeaning != null || t.phraseLemma != null))
-                        engine.glossShort(t)?.takeIf { it.isNotBlank() } else null
-                    val gloss = original ?: extra
-                    if (requested && gloss != null && ready.values != null) grants[unit] = at
-                    val decision = decideAdaptive(t, gloss, related, signal, snapshot[word.id],
-                        address in values || t.text in hints, need, unit == lemma && matcher.isDirectlyKnown(t),
-                        explicit, t.text in knownHere, ready.adaptiveCorrections[address]?.takeUnless {
-                            t.text in hints || "$bi:${t.start}" in ready.units ||
-                                (t.text != lemma && t.text in cards && lemma in cards) ||
-                                ready.contextualSenses[bi]?.containsKey(t.start) == true
-                        })
-                    out.getOrPut(bi) { mutableMapOf() }[t.start] = decision.copy(extra = extra?.takeUnless { decision.hide })
+                if (fresh.isNotEmpty()) {
+                    val next = withContext(Dispatchers.Default) {
+                        val units = fresh.mapTo(HashSet()) { keys[it.id] ?: it.lemma }
+                        exposureSnapshot(LexiconDatabase.get(context).wordHistoryDao(), engine.info.tag, fresh,
+                            requests.places(keys), requests.recentFor(units))
+                    }
+                    snapshot.putAll(next)
+                    requests.watch(next)
                 }
-                AdaptivePage(out)
             }
-            value = result
-            if (grants.isNotEmpty()) {
-                delay(700)
-                grants.forEach { (unit, at) -> requests.grant(unit, at) }
+            val exposures = batch.words.associate { it.id to snapshot[it.id] }
+            value = withContext(Dispatchers.Default) {
+                adaptivePageForWords(source, chapter, engine, batch.words, blocks, keys, exposures,
+                    ready, cards, known, marked, knownHere, hints, requests, includeUnknown, names,
+                    manualMeanings, eligible)
+            }
+        }
+        // Keep a separate timer for each pending help request. Irrelevant scrolling
+        // cannot reset it. Opening a sheet or losing the line cancels it immediately.
+        if (canGrant && ready.values != null) for ((unit, at) in page.grants) {
+            val tokens = (chapter.blocks.getOrNull(at.block) as? ReaderBlock.Text)?.tokens ?: continue
+            val token = tokens.getOrNull(tokens.binarySearchBy(at.start) { it.start }) ?: continue
+            if (!at.isVisible(token.end, grantSpans) || !requests.wants(unit, at)) continue
+            key(unit, at) {
+                LaunchedEffect(requests, revision) {
+                    delay(WORD_ENCOUNTER_DWELL_MS)
+                    if (requests.revision == revision) requests.grant(unit, at)
+                }
             }
         }
         page
     }
+}
+
+/** Compute off the UI thread, keeping one immutable answer per position for this viewport. */
+internal fun adaptivePageForWords(
+    source: EncounterSource, chapter: ChapterContent, engine: LanguageModule, words: List<WordEncounter>,
+    blocks: Map<String, Int>, keys: Map<String, String>, exposures: Map<String, Exposure?>,
+    ready: ReaderGlosses, cards: Map<String, List<WordCard>>, known: Set<String>, marked: Set<String>,
+    knownHere: Set<String>, hints: Map<String, String>, requests: ReadingRequests, includeUnknown: Boolean,
+    names: Set<String>, manualMeanings: Map<String, String>, eligible: List<WikiVisibleSpan>
+): AdaptivePage {
+    val unknown = (known as? KnownWords)?.unknown.orEmpty()
+    val grants = mutableMapOf<String, ReadingPlace>()
+    val out = mutableMapOf<Int, MutableMap<Int, AdaptiveDecision>>()
+    val signals = java.util.IdentityHashMap<WordCard, AdaptiveCardSignals>()
+    val matcher = KnownMatcher(known, engine)
+    val values = ready.values.orEmpty()
+    for (word in words) {
+        val bi = blocks.getValue(word.fragmentId)
+        val tokens = (chapter.blocks[bi] as ReaderBlock.Text).tokens
+        val t = tokens.getOrNull(tokens.binarySearchBy(word.start) { it.start }) ?: continue
+        val lemma = word.lemma
+        val unit = keys[word.id] ?: lemma
+        val at = ReadingPlace(chapter.index, bi, t.start)
+        val address = "@$bi:${t.start}"
+        if (values[address] == "" || lemma in names || t.text in names) continue
+        val phrase = t.phraseLemma != null || ' ' in lemma
+        // "look" and "look up" may have completely different cards and knowledge.
+        val candidates = (cards[lemma] ?: cards[t.text]?.takeUnless { phrase }).orEmpty()
+        val exposure = exposures[word.id]
+        val requested = unit !in grants && exposure?.previouslySeen != true && requests.wants(unit, at)
+        val mark = requests.markFor(unit)
+        val explicit = lemma in marked || (!phrase && t.text in marked)
+        val unknownHere = mark?.not() ?: ((!phrase && t.text in unknown) || lemma in unknown)
+        val need = requested || requests.restored(unit, at) || unknownHere
+        val original = glossOf(values, t, bi)
+        val manual = if (manualMeanings.isEmpty()) null else {
+            val key = ContextMeanings.keyOf(t, engine)
+            source.bookId?.let { book ->
+                manualMeanings[ContextMeanings.here(book, chapter.index, bi, t.start)]
+                    ?: manualMeanings[ContextMeanings.inBook(book, key)]
+            } ?: manualMeanings[key] ?: manualMeanings[t.text] ?: manualMeanings[lemma]
+        }
+        // A study hint is keyed by surface form. Do not let a card for "обвинение"
+        // overwrite a locally selected "плата". Explicit edits and positional overlays win.
+        val study = hints[t.text]
+        val local = if (study != null && study == original && manual == null && address !in values) {
+            val chosen = t.contextMeaning ?: ContextRules.chosen(t.pinyin)
+            chosen?.takeIf { exactLocalSense(t, it) && senseText(it) != senseText(study) }
+        } else null
+        val extra = local ?: if (original == null && includeUnknown && !engine.isName(t.text) &&
+            (manual != null || unit != lemma || need || candidates.isNotEmpty() || phrase))
+            manual ?: engine.glossShort(t)?.takeIf { it.isNotBlank() } else null
+        val gloss = extra ?: original
+        val related = adaptiveCardsForSense(t, candidates, gloss, engine.info.tag)
+        val signal = related.singleOrNull()?.let { card ->
+            signals.getOrPut(card) { adaptiveCardSignals(related) }
+        } ?: adaptiveCardSignals(related)
+        if (requested && !gloss.isNullOrBlank() && ready.values != null && at.isVisible(t.end, eligible))
+            grants[unit] = at
+        val pinned = manual != null || (study != null && local == null && mark != true)
+        val automatic = ready.adaptiveCorrections[address]?.takeUnless {
+            pinned || "$bi:${t.start}" in ready.units ||
+                (t.text != lemma && t.text in cards && lemma in cards) ||
+                ready.contextualSenses[bi]?.containsKey(t.start) == true
+        }
+        val decision = decideAdaptive(t, gloss, related, signal, exposure,
+            address in values || pinned, need, matcher.isDirectlyKnown(t), explicit,
+            t.text in knownHere && '~' !in unit, automatic, scoped = unit != lemma, markedHere = mark == true)
+        out.getOrPut(bi) { mutableMapOf() }[t.start] = decision.copy(extra = extra)
+    }
+    return AdaptivePage(out, grants)
 }

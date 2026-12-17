@@ -46,10 +46,10 @@ object StudyStages {
     }
 
     /**
-     * The reader opened the card of a word whose hint is already gone: it needed help, so the next
-     * review comes within a day. Progress is kept; null when nothing changes.
+     * Only when requested explicitly, bring the next review within a day.
+     * Merely opening an entry leaves the schedule unchanged.
      */
-    fun peeked(card: WordCard, now: Long): WordCard? =
+    fun earlierReview(card: WordCard, now: Long): WordCard? =
         if (of(card) != StudyStage.RECALL || card.nextReviewAt <= now + DAY_MS) null
         else card.copy(nextReviewAt = now + DAY_MS)
 
@@ -66,7 +66,7 @@ object StudyStages {
         return here.none { h -> own.any { o -> o == h || o.contains(h) || h.contains(o) } }
     }
 
-    /** «Помню» in the text counts as a review only when one is due; never earlier than the schedule. */
+    /** A recognition answer in the text counts as a review only when one is due; never earlier than the schedule. */
     fun canConfirm(card: WordCard, now: Long) = card.nextReviewAt <= now
 
     /** «через 3 дн.», «сегодня» — when the next recognition review is. */

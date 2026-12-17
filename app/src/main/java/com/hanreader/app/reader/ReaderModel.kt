@@ -800,7 +800,6 @@ object ChapterBuilder {
     private val SENTENCE_END get() = Languages.current.sentenceEnd
     private const val MAX_SENTENCE = 140
 
-    /** The sentence around [start, end) in a paragraph, trimmed to a readable length. */
     /**
      * A combination without its own reading (两行, 数一数) whose characters the polyphone rules
      * decide: its syllables joined by spaces, the dictionary's where no rule decides; else null.
@@ -812,12 +811,13 @@ object ChapterBuilder {
         return inside.indices.joinToString(" ") { inside[it] ?: base[it] }
     }
 
-    fun sentence(text: String, start: Int, end: Int): String {
+    /** The active engine can differ from the app language while preparing another book. */
+    fun sentence(text: String, start: Int, end: Int, sentenceEnd: String = SENTENCE_END): String {
         var s = start
         // A full stop after an abbreviation (Sr. Ortega) does not end the sentence.
-        while (s > 0 && !(text[s - 1] in SENTENCE_END && Sentences.ends(text, s - 1))) s--
+        while (s > 0 && !(text[s - 1] in sentenceEnd && Sentences.ends(text, s - 1))) s--
         var e = end
-        while (e < text.length && !(text[e] in SENTENCE_END && Sentences.ends(text, e))) e++
+        while (e < text.length && !(text[e] in sentenceEnd && Sentences.ends(text, e))) e++
         if (e < text.length) e++
         // Keep a closing quote that belongs to the sentence.
         while (e < text.length && text[e] in "”’」』\"")  e++

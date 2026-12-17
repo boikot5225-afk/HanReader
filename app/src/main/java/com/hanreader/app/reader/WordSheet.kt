@@ -25,6 +25,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -143,7 +144,14 @@ internal fun WordSheet(
     /** The word's cards: stage, review, «Помню / Забыл», picture. Gets the card word, the meaning chosen here ("" for none) and the sentence. */
     studyPanel: (@Composable (String, String, String) -> Unit)? = null,
     writingCards: Map<String, List<com.hanreader.app.WordCard>> = emptyMap(),
+    /** The quick view is for ordinary taps. Explicit selection and annotation open the full entry. */
+    compact: Boolean = false,
+    adaptive: Boolean = false,
+    /** A phrase can start before the word the reader tapped. */
+    hereKeyAt: ((Int) -> String)? = null,
 ) {
+    var expanded by remember(selection.block, block.text) { mutableStateOf(false) }
+    val preview = compact && !expanded
     val tokens = block.tokens
     val first = tokens[selection.first]
     val last = tokens[selection.last]
@@ -152,7 +160,25 @@ internal fun WordSheet(
     val zh = engine as? ZhEngine
     // A language with an alphabet (Spanish, English): its readings of the word, the one the context chose first.
     val alpha = engine as? com.hanreader.app.lang.AlphabeticModule
-    val es = remember(engine, tokens, selection) { alpha?.cardAnalyses(tokens, block.text, selection.first, selection.last).orEmpty() }
+    val phrase = remember(engine, block.text, tokens, selection) {
+        if (selection.first == selection.last) alpha?.dictionaryExpression(block, selection.first) else null
+    }
+    var wordOnly by remember(selection, block.text) { mutableStateOf(false) }
+    val grouped = compact && phrase?.grouped == true
+    val analyses = remember(engine, tokens, selection, grouped) {
+        if (grouped) alpha?.wordAlone(block, selection.first).orEmpty()
+        else alpha?.cardAnalyses(tokens, block.text, selection.first, selection.last).orEmpty()
+    }
+    val aiTranslation = aiCheck?.takeIf { !wordOnly && it.state == "accepted" }?.translation?.takeIf { it.isNotBlank() }
+    val entryKey = if (zh != null) word else analyses.firstOrNull()?.entry?.key ?: word.lowercase()
+    val target = dictionaryTarget(block, selection.first..selection.last, entryKey,
+        phrase?.takeIf { preview && !wordOnly }, aiTranslation?.let { aiCheck.start until aiCheck.end },
+        userMeanings, meaningKey, hereKeyAt)
+    val expression = target.expression
+    val es = expression?.analyses ?: analyses
+    val meaningKeys = target.keys
+    val own = target.own
+    val userMeaning = own?.second
     // The word «Знаю» and the conjugation are about (limitarse: limitar).
     val esLemma = remember(engine, es) { alpha?.cardLemma(es) }
     val entry = remember(word) { zh?.lookup(word)?.takeIf { it.hasDefinition } }
@@ -176,25 +202,20 @@ internal fun WordSheet(
         else aiReading ?: entry?.pinyin ?: tokens.subList(selection.first, selection.last + 1).joinToString(" ") { it.pinyin }
     // A single token keeps the meanings of its reading on the page (得 de, 重重 zhòng zhòng).
     val pageReading = if (zh != null && selection.first == selection.last) first.pinyin.takeIf { it.isNotEmpty() } else null
-    val selectedMeaning = first.contextMeaning.takeIf { selection.first == selection.last }
+    val selectedMeaning = first.contextMeaning.takeIf { selection.first == selection.last && !grouped }
     val russian = zh?.russianSenses(word, pageReading, selectedMeaning) ?: es.firstOrNull()?.entry?.let { alpha?.senses(it) }.orEmpty()
-    val otherReadings = remember(word, pageReading) { zh?.otherReadings(word, pageReading).orEmpty() }
+    val otherReadings = remember(word, pageReading, preview) {
+        if (preview) emptyList() else zh?.otherReadings(word, pageReading).orEmpty()
+    }
     // A tapped marker of a Chinese construction in this sentence (把, 虽然 … 但是): what the construction means.
-    val grammar = remember(word, selection) {
-        if (zh == null || selection.first != selection.last) emptyList() else {
+    val grammar = remember(word, selection, preview) {
+        if (preview || zh == null || selection.first != selection.last) emptyList() else {
             val r = Highlights.sentence(block, selection.first, selection.first)
             com.hanreader.app.zh.Grammar.at(tokens.subList(r.first, r.last + 1).map { it.text }, selection.first - r.first)
         }
     }
-    // The reader's own meaning: for this place, this book or every book; the nearest wins.
-    val meaningKeys = remember(word, selection, es) {
-        val key = if (zh != null) word else es.firstOrNull()?.entry?.key ?: word.lowercase()
-        MeaningScope.entries.associateWith { meaningKey(it, key) }
-    }
-    val own = MeaningScope.entries.firstNotNullOfOrNull { sc -> userMeanings[meaningKeys.getValue(sc)]?.let { sc to it } }
-    val userMeaning = own?.second
     // A name without a Russian meaning: the name in Russian letters (罗飞 «Ло Фэй (имя)»), not its characters' meanings.
-    val nameInRussian = remember(word) {
+    val nameInRussian = remember(word, block, selection, bookNames, userNames, russian) {
         if (zh == null || russian.isNotEmpty() || (word !in bookNames && word !in userNames && zh.nameKind(word) == null)) null
         else {
             val syllables = tokens.subList(selection.first, selection.last + 1).flatMap { t -> t.syllables.ifEmpty { t.pinyin.split(' ') } }
@@ -202,28 +223,59 @@ internal fun WordSheet(
         }
     }
     // A language with an alphabet: the reading the sentence chose (with its meaning, «durmiente#шпала»), else the card's first.
-    val alphaReading = first.pinyin.takeIf { '#' in it && (selection.first == selection.last || com.hanreader.app.lang.ContextRules.key(it) == es.firstOrNull()?.entry?.key) } ?: es.firstOrNull()?.entry?.key
-    val aiTranslation = aiCheck?.takeIf { it.state == "accepted" }?.translation
+    val alphaReading = first.pinyin.takeIf { !grouped && '#' in it && (selection.first == selection.last || com.hanreader.app.lang.ContextRules.key(it) == es.firstOrNull()?.entry?.key) } ?: es.firstOrNull()?.entry?.key
     val aiExpression = aiCheck?.takeIf { row -> userMeaning == null && aiTranslation != null &&
         (row.original.any(Char::isWhitespace) || tokens.count {
             it.kind == TokenKind.HAN && it.start >= row.start && it.end <= row.end
         } > 1) }?.let { row -> if (zh != null) engine.searchForm(row.original) else row.original }
-    val aiExpressionReading = if (zh != null && aiExpression != null && aiCheck != null)
+    val aiExpressionReading = if (zh != null && aiExpression != null)
         tokens.filter { it.kind == TokenKind.HAN && it.start >= aiCheck.start && it.end <= aiCheck.end }
-            .map { it.pinyin }.filter { it.isNotBlank() }.joinToString(" ") else ""
+            .map { AiPinyin.apply(it, aiCheck).pinyin }.filter { it.isNotBlank() }.joinToString(" ") else ""
     val saveWord = aiExpression ?: cardWord
-    val translation = userMeaning ?: aiTranslation ?: nameInRussian ?: (if (zh == null) engine.cardTranslation(word, alphaReading) else zh.cardTranslation(word, pageReading, selectedMeaning))
-        ?: chars.joinToString(" + ") { engine.cardTranslation(it.word) ?: it.shortGloss(1) }.ifEmpty { "нет в словаре" }
-    val sentence = remember(word, selection) { ChapterBuilder.sentence(block.text, first.start, last.end) }
-    var status by remember(word) { mutableStateOf<String?>(null) }
+    val chosen = if (zh != null) !selectedMeaning.isNullOrBlank()
+        else !es.firstOrNull()?.entry?.contextMeaning.isNullOrBlank()
+    // A second analysis can disambiguate the same spelling differently. Do not offer
+    // credit for the first one just because its part of speech has only one gloss.
+    val candidates = if (chosen || es.size < 2 || russian.isEmpty()) russian
+        else russian + es.drop(1).flatMap { it.entry.ru }
+    val hint = dictionaryHint(userMeaning, aiTranslation, nameInRussian, candidates, chosen) {
+        (if (zh == null) engine.cardTranslation(expression?.key ?: word, alphaReading) else zh.cardTranslation(word, pageReading, selectedMeaning))
+            ?: chars.joinToString(" + ") { engine.cardTranslation(it.word) ?: it.shortGloss(1) }
+    }
+    val primaryMeaning = hint.text ?: "нет в словаре"
+    val sentence = remember(word, selection, block.text, engine) { ChapterBuilder.sentence(block.text, first.start, last.end, engine.info.sentenceEnd) }
+    var status by remember(sentence, saveWord, primaryMeaning) { mutableStateOf<String?>(null) }
+    var saving by remember(sentence, saveWord, primaryMeaning) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val isSaved = saveWord in saved
+    val sameSense = writingCards[saveWord].orEmpty().any { it.translation == primaryMeaning }
+    fun save() {
+        if (saving || hint.text == null) return
+        saving = true
+        status = null
+        // Pronunciation and grammatical information belong to the card headword.
+        val cardReading = if (aiExpression != null) aiExpressionReading else if (zh == null)
+            es.firstOrNull()?.entry?.let { e ->
+                val pronunciation = japaneseReading?.takeIf { word == saveWord } ?: e.pronunciation
+                listOf(pronunciation, e.posLabel).filter { it.isNotEmpty() }.joinToString(" · ")
+            } ?: japaneseReading?.takeIf { word == saveWord }.orEmpty()
+        else reading
+        onSave(saveWord, cardReading, primaryMeaning, sentence) { result ->
+            scope.launch {
+                saving = false
+                status = result.fold(
+                    onSuccess = { created -> if (created) "Добавлено в карточки" else "Пример добавлен к карточке" },
+                    onFailure = { "Не удалось сохранить карточку. Попробуй ещё раз." }
+                )
+            }
+        }
+    }
 
     val context = LocalContext.current
     LaunchedEffect(Unit) { ReadingChecks.record(context, ReadingChecks.Event.OPEN) }
     var correcting by remember(selection, word) { mutableStateOf(false) }
     var correctingHere by remember(selection, word) { mutableStateOf(false) }
-    var details by remember(selection, word) { mutableStateOf(false) }
+    var details by remember(selection.block, block.text) { mutableStateOf(false) }
     val growLeft = SelectionBounds.neighbour(tokens, selection.first, -1)
     val growRight = SelectionBounds.neighbour(tokens, selection.last, 1)
     val shrinkLeft = SelectionBounds.shrink(tokens, selection.first..selection.last, true)
@@ -232,15 +284,7 @@ internal fun WordSheet(
         ReadingChecks.record(context, ReadingChecks.Event.BOUNDARY)
         onChange(selection.copy(first=range.first,last=range.last))
     }
-    val phrase = remember(engine, block.text, tokens, selection) {
-        if (selection.first != selection.last) null
-        else alpha?.let { e -> e.phraseAt(tokens,block.text,selection.first)?.let { r ->
-            val key = e.phraseKey(tokens,block.text,r.first,r.last) ?: block.text.substring(tokens[r.first].start,tokens[r.last].end)
-            val meaning = e.cardAnalyses(tokens,block.text,r.first,r.last).firstOrNull()?.entry?.let { e.senses(it).firstOrNull() }
-            Triple(r,key,meaning ?: e.cardTranslation(key))
-        } }
-    }
-    val titleEnd = phrase?.first?.takeIf { it.first == selection.first && first.phraseLemma == cardWord }
+    val titleEnd = phrase?.range?.takeIf { it.first == selection.first && first.phraseLemma == cardWord }
         ?.let { tokens[it.last].end } ?: last.end
     val shownWord = block.shown.substring(first.start, titleEnd)
     val sourceWord = block.text.substring(first.start, titleEnd)
@@ -250,11 +294,11 @@ internal fun WordSheet(
         shownWord.any(com.hanreader.app.ja.JaScript::isJapanese)
     if (writing && japaneseWriting) {
         val writingChars = com.hanreader.app.writing.rememberJapaneseWritingChars(shownWord)
-        val writingExample = remember(shownWord, selection, translation, japaneseReading) {
+        val writingExample = remember(shownWord, selection, primaryMeaning, japaneseReading) {
             com.hanreader.app.WordCard(
                 language = com.hanreader.app.lang.Languages.JAPANESE.tag, word = shownWord,
-                reading = japaneseReading.orEmpty(), translation = translation,
-                example = ChapterBuilder.sentence(block.shown, first.start, titleEnd), exampleTranslation = "",
+                reading = japaneseReading.orEmpty(), translation = primaryMeaning,
+                example = ChapterBuilder.sentence(block.shown, first.start, titleEnd, engine.info.sentenceEnd), exampleTranslation = "",
             )
         }
         val savedCards = remember(writingCards) { writingCards.values.flatten() }
@@ -275,20 +319,23 @@ internal fun WordSheet(
                 com.hanreader.app.writing.WritingChar(char.toString(), pronunciation, zh.charGloss(dictionaryChar, pronunciation))
             }
         }
-        val writingExample = remember(shownWord, selection, translation) {
+        val writingExample = remember(shownWord, selection, primaryMeaning) {
             com.hanreader.app.WordCard(
                 language = com.hanreader.app.lang.Languages.CHINESE.tag, word = shownWord,
-                reading = writingChars.mapNotNull { it.pinyin }.joinToString(" "), translation = translation,
-                example = ChapterBuilder.sentence(block.shown, first.start, titleEnd), exampleTranslation = "",
+                reading = writingChars.mapNotNull { it.pinyin }.joinToString(" "), translation = primaryMeaning,
+                example = ChapterBuilder.sentence(block.shown, first.start, titleEnd, engine.info.sentenceEnd), exampleTranslation = "",
             )
         }
         val savedCards = remember(writingCards) { writingCards.values.flatten() }
         com.hanreader.app.writing.WritingSheet(shownWord, writingChars, example = writingExample, savedCards = savedCards) { writing = false }
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    val scroll = key(preview) { rememberScrollState() }
+    ModalBottomSheet(onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = compact || expanded)) {
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 28.dp).verticalScroll(rememberScrollState()),
+            Modifier.fillMaxWidth().padding(horizontal = if (preview) 18.dp else 24.dp)
+                .padding(bottom = if (preview) 16.dp else 28.dp).verticalScroll(scroll),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             // Wraps: a long combination must not squeeze the reading into a column.
@@ -302,6 +349,60 @@ internal fun WordSheet(
             val canMark = if (alpha != null) word.any(wordChar) && word.all {
                 wordChar(it) || it in "'’- " || Character.getType(it) == Character.NON_SPACING_MARK.toInt()
             } else word.length <= 8 && word.all(wordChar)
+            if (preview) {
+                // Never attach an expression's meaning to an isolated word or mark that word known.
+                val aiSpan = aiCheck?.takeIf { aiExpression != null && it.start >= 0 && it.end <= block.shown.length &&
+                    it.start <= first.start && it.end >= last.end }
+                val title = when {
+                    aiSpan != null -> block.shown.substring(aiSpan.start, aiSpan.end)
+                    aiExpression != null -> aiExpression
+                    expression != null -> block.shown.substring(tokens[expression.range.first].start,
+                        tokens[expression.range.last].end)
+                    else -> shownWord
+                }
+                val subtitle = if (aiExpression != null) aiExpressionReading else if (zh != null) reading else
+                    listOfNotNull(cardWord.takeUnless { it.equals(title, ignoreCase = true) },
+                        japaneseReading ?: es.firstOrNull()?.entry?.pronunciation,
+                        es.firstOrNull()?.entry?.posLabel)
+                        .filter { it.isNotBlank() }.distinct().joinToString(" · ")
+                CompactDictionary(
+                    title = title, subtitle = subtitle, hint = hint, personalScope = own?.first,
+                    otherSense = knownNow && markedContextSense,
+                    isPhrase = aiExpression != null || expression != null,
+                    known = knownNow,
+                    onKnown = if (canMark && saveWord == cardWord) ({ value -> onKnown(cardWord, value) }) else null,
+                    saveLabel = when {
+                        sameSense -> "Добавить пример"
+                        isSaved -> "Сохранить значение"
+                        else -> "Изучать"
+                    },
+                    saving = saving, feedback = status,
+                    onSave = { save() },
+                    onSpeak = { speaker.speak(title, STUDY_LANGUAGE) },
+                    onDetails = {
+                        expanded = true
+                        details = true
+                        if (expression != null) onChange(selection.copy(first = expression.range.first, last = expression.range.last))
+                    },
+                    onDismiss = onDismiss,
+                    extraAction = {
+                        if (wordOnly || expression != null || aiExpression != null) {
+                            TextButton(onClick = { wordOnly = !wordOnly }, contentPadding = PaddingValues(0.dp)) {
+                                Text(if (wordOnly) "Вернуться к выражению" else "Только слово «${first.display}»")
+                            }
+                        } else if (phrase != null) {
+                            val (range, label, meaning) = phrase
+                            TextButton(onClick = { expanded = true; changeBounds(range) }, contentPadding = PaddingValues(0.dp)) {
+                                Text(listOfNotNull(label, meaning).joinToString(" — "))
+                            }
+                        }
+                    }
+                )
+                if (aiChecking && userMeaning == null) Text("DeepSeek проверяет это слово…",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                speaker.message.takeIf { it.isNotEmpty() }?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                return@Column
+            }
             val knownReason = when {
                 mark?.source == ReaderViewModel.UNKNOWN -> "отмечено «Не знаю»"
                 mark?.source == "manual" -> "отмечено «Знаю»"
@@ -328,16 +429,16 @@ internal fun WordSheet(
                     Text(if (zh == null) japaneseReading ?: es.firstOrNull()?.entry?.pronunciation.orEmpty() else reading, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.alignByBaseline())
                 }
-                if (canMark) KnownToggle(known = knownNow, onKnown = { onKnown(cardWord, it) })
+                if (canMark && saveWord == cardWord) KnownToggle(known = knownNow, onKnown = { onKnown(cardWord, it) })
             }
             // A set expression: said before its meaning, since it is not read word by word.
             idiomKind(entry?.gloss)?.let {
                 Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
             }
-            val primaryMeaning = userMeaning ?: aiTranslation ?: nameInRussian ?: russian.firstOrNull() ?: translation
-            MeaningSummary(primaryMeaning, russian,
-                aiTranslation != null || selectedMeaning != null || es.firstOrNull()?.entry?.contextMeaning != null,
-                own?.first, userMeaning != null || aiTranslation != null || nameInRussian != null || russian.isNotEmpty())
+            if (aiExpression != null && aiExpression != shownWord) {
+                Text(aiExpression, style = MaterialTheme.typography.titleMedium, fontFamily = WordFont)
+            }
+            MeaningSummary(primaryMeaning, russian, hint.contextual, own?.first, hint.russian)
             if (zh != null && shownWord.any { it.isHan() } || japaneseWriting) {
                 TextButton(onClick = { writing = true }) {
                     Icon(LexiconIcons.Pen, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -354,8 +455,8 @@ internal fun WordSheet(
                     "Без подсказки и словаря: ${wordFamiliarity.unassisted} · Обращений: ${wordFamiliarity.lookups}",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            // Only a meaning chosen for this place (own or DeepSeek's) can differ from the card's; the dictionary's cannot.
-            studyPanel?.invoke(saveWord, (userMeaning ?: aiTranslation).orEmpty(), sentence)
+            // Even the dictionary may choose a different meaning for a new occurrence.
+            studyPanel?.invoke(saveWord, hint.studyMeaning, sentence)
             DoubtRow(word, cardWord, primaryMeaning, sentence, doubtSource) { correctingHere = true; correcting = true }
             key(selection) { OwnMeaning(word, own, editing = correcting, startHere = correctingHere, onEditingChange = { open -> if (open) correctingHere = false; correcting = open }, suggestions = remember(word, russian, es) {
                 (russian + es.drop(1).flatMap { it.entry.ru.take(2) }).distinct().take(8)
@@ -384,27 +485,14 @@ internal fun WordSheet(
                 }
             }
             Surface(
-                onClick = {
-                    // Spanish: the card's second line is the part of speech and gender («сущ., ж. р.»).
-                    onSave(saveWord, if (aiExpression != null) aiExpressionReading else if (zh == null) es.firstOrNull()?.entry?.let { e ->
-                        val pronunciation = japaneseReading?.takeIf { word == saveWord } ?: e.pronunciation
-                        listOf(pronunciation, e.posLabel).filter { it.isNotEmpty() }.joinToString(" · ")
-                    } ?: japaneseReading?.takeIf { word == saveWord }.orEmpty() else reading, primaryMeaning, sentence) { r ->
-                        scope.launch {
-                            status = r.fold(
-                                onSuccess = { created -> if (created) "Добавлено в карточки" else "Уже в карточках: добавлен новый пример" },
-                                onFailure = { "Не удалось сохранить: ${it.message}" }
-                            )
-                        }
-                    }
-                },
+                onClick = { save() }, enabled = hint.text != null && !saving,
                 shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.inverseSurface,
                 contentColor = MaterialTheme.colorScheme.inverseOnSurface,
                 modifier = Modifier.fillMaxWidth().height(56.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    Text(if (writingCards[saveWord].orEmpty().any { it.translation == primaryMeaning }) "Добавить пример к карточке"
+                    Text(if (saving) "Сохраняю…" else if (sameSense) "Добавить пример к карточке"
                         else if (isSaved) "Сохранить отдельное значение" else if (aiExpression != null) "Сохранить выражение в карточки" else "Сохранить в карточки", style = MaterialTheme.typography.titleMedium)
                 }
             }
@@ -419,7 +507,7 @@ internal fun WordSheet(
                     }
                 }
             }
-            WordHistoryPanel(engine.info.tag, if (selection.first == selection.last) engine.lemma(word) else word.lowercase())
+            WordHistoryPanel(engine.info.tag, historySelectionLemma(block, selection.first, selection.last, engine, adaptive && !wordOnly))
             if (aiAvailable) {
                 val status = aiWordStatus(aiCheck, aiEnabled, aiChecking, aiMessage, aiAutomatic, aiLimitReached, userMeaning != null)
                 WordSheetSection("DeepSeek", subtitle = status) {

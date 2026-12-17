@@ -42,4 +42,33 @@ class AdaptiveHintsTest {
         assertFalse(adaptiveHide(familiar, 0, false, false))
         assertTrue(adaptiveHide(null, 1, needsHelp = false, mastered = true))
     }
+
+    @Test fun recoveryAllowsOnlyOccasionalTrialsRegardlessOfPreviousFamiliarity() {
+        val often = familiar.copy(lookups = 8)
+        assertEquals(listOf(4, 8), (1..8).filter {
+            adaptiveHide(often, it, needsHelp = false, mastered = false, resumeTrials = true)
+        })
+        assertFalse(adaptiveHide(often, 4, needsHelp = true, mastered = false, resumeTrials = true))
+    }
+
+    @Test fun trialOfALocalMeaningNeedsRegisteredEvidenceAndAgreement() {
+        val fee = RToken("charge", "charge/noun", com.hanreader.app.zh.TokenKind.HAN, 0, 6, true,
+            contextMeaning = "плата")
+        fun hidden(count: Long, ordinal: Int = 1, scoped: Boolean = true, gloss: String = "плата",
+                   pinned: Boolean = false, previous: Boolean = false, help: Boolean = false) =
+            decideAdaptive(fee, gloss, emptyList(), AdaptiveCardSignals(), Exposure(
+                WordFamiliarity("charge/noun#плата", count, 0, 0, 0), ordinal, previouslySeen = previous),
+                pinned = pinned, needsHelp = help, known = true, marked = true, knownReading = false,
+                scoped = scoped).hide
+        assertFalse(hidden(0))
+        assertFalse(hidden(2, ordinal = 2))
+        assertTrue(hidden(3))
+        assertFalse(hidden(4))
+        assertFalse(hidden(3, previous = true))
+        assertFalse(hidden(3, scoped = false))
+        assertFalse(hidden(3, gloss = "обвинение"))
+        assertFalse(hidden(3, gloss = "плата; обвинение"))
+        assertFalse(hidden(3, pinned = true))
+        assertFalse(hidden(3, help = true))
+    }
 }

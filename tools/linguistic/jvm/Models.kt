@@ -9,7 +9,3 @@ object AppearanceStore {
     val value = this
     val esVariant = EsVariant.ANY
 }
-data class WordCard(
-    val translation: String, val language: String, val word: String, val reading: String,
-    val example: String, val exampleTranslation: String, val intervalDays: Int
-)

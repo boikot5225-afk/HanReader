@@ -69,4 +69,21 @@ class ReadingProfilePreferencesTest {
         assertNull(current.profile)
         assertEquals(GlossMode.UNKNOWN, current.gloss)
     }
+
+    @Test fun compactDictionaryIsIndependentForEachProfile() {
+        val prefs = AppearancePreferences(app)
+        val personal = Appearance()
+        prefs.write(personal)
+        val adaptive = prefs.withProfile(personal, ReadingProfile.ADAPTIVE)
+        assertEquals(true, adaptive.compactDictionary)
+        assertEquals(true, prefs.withProfile(personal, ReadingProfile.FREE).compactDictionary)
+        val intensive = prefs.withProfile(personal, ReadingProfile.INTENSIVE)
+        assertEquals(false, intensive.compactDictionary)
+        prefs.write(adaptive.copy(compactDictionary = false))
+        prefs.write(intensive.copy(compactDictionary = true))
+        val reopened = AppearancePreferences(app)
+        assertEquals(true, reopened.read().compactDictionary)
+        assertEquals(false, reopened.withProfile(intensive, ReadingProfile.ADAPTIVE).compactDictionary)
+        assertEquals(true, reopened.withProfile(adaptive, null).compactDictionary)
+    }
 }

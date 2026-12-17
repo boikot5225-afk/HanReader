@@ -286,4 +286,121 @@ class WordHistoryTest {
         assertEquals(30, lemmas)
         assertEquals(30, db.wordHistoryDao().allWords().size)
     }
+
+    @Test fun exposureEvidenceDistinguishesPlacesDaysAndRepeatTaps() = runBlocking {
+        val dao = db.wordHistoryDao()
+        val rows = batch("Hablo y hablamos. Hablo y hablamos.")
+        val four = rows.words.filter { it.lemma == "hablar" }
+        assertEquals(4, four.size)
+        val evidence = dao.evidence(engine.info.tag, "hablar")
+        assertEquals(WordHistoryEvidence(0, 0, 0, 0, 0, 0), evidence.first())
+        dao.record(rows.copy(words = four.take(2).map { it.copy(firstWithoutHint = 100) }))
+        dao.record(rows.copy(words = listOf(four[2].copy(firstWithoutHint = 172_800_000))))
+        dao.record(rows.copy(words = four.takeLast(1)))
+        assertEquals(WordHistoryEvidence(4, 0, 1, 0, 3, 2), evidence.first())
+        repeat(3) { dao.record(rows.copy(words = listOf(four[2])), lookup = true) }
+        assertEquals(WordHistoryEvidence(4, 3, 1, 1, 2, 1), evidence.first())
+        dao.record(batch("Hablo.", EncounterSource("wiki:es:42", "Artículo")), lookup = true)
+        assertEquals(WordHistoryEvidence(5, 4, 2, 2, 2, 1), evidence.first())
+        assertEquals(WordHistoryEvidence(0, 0, 0, 0, 0, 0), dao.evidence("en-US", "hablar").first())
+    }
+
+    @Test fun absentHintsDoNotCountAsRecallTrials() {
+        val text = "Hablo y hablamos."
+        val token = (chapter(text).blocks.first() as ReaderBlock.Text).tokens.first { it.text == "Hablo" }
+        assertFalse(HistoryHints(null).isUnassisted(0, 0, token))
+        assertFalse(HistoryHints(emptyMap(), hidden = { _, _ -> true }).isUnassisted(0, 0, token))
+        assertFalse(HistoryHints(mapOf("@0:0" to ""), hidden = { _, _ -> true }).isUnassisted(0, 0, token))
+        assertTrue(HistoryHints(mapOf("Hablo" to "говорю"), hidden = { _, _ -> true }).isUnassisted(0, 0, token))
+        val extra = HistoryHints(emptyMap(), hiddenExtra = { _, _ -> true })
+        assertTrue(extra.isUnassisted(0, 0, token))
+        assertFalse(HistoryHints(null, hiddenExtra = { _, _ -> true }).isUnassisted(0, 0, token))
+        val dependent = token.copy(pinyin = com.hanreader.app.lang.IN_PHRASE)
+        assertFalse(extra.isUnassisted(0, 0, dependent))
+        assertFalse(HistoryHints(mapOf("Hablo" to "говорю"), hidden = { _, _ -> true }).isUnassisted(0, 0, dependent))
+    }
+
+    @Test fun strictExposureAreaPreservesOriginalAutomaticRequestArea() {
+        val viewport = EncounterViewport()
+        viewport.viewport = Rect(0f, 0f, 300f, 200f)
+        viewport.bounds["edge"] = 1 to Rect(299f, 0f, 599f, 200f)
+        viewport.lines["edge"] = listOf(ReaderLineRange(0, 14, 0f, 20f))
+        viewport.bounds["partial"] = 0 to Rect(0f, -9f, 300f, 200f)
+        viewport.lines["partial"] = listOf(ReaderLineRange(0, 6, 0f, 20f), ReaderLineRange(7, 14, 20f, 40f))
+        assertEquals(listOf(WikiVisibleSpan(0, 0, 14), WikiVisibleSpan(1, 0, 14)), viewport.visible())
+        assertEquals(viewport.visible(), viewport.visible(article = true))
+        assertEquals(listOf(WikiVisibleSpan(0, 7, 14)), viewport.stableVisible())
+    }
+
+    @Test fun phraseAndParticleOpeningsShareOnePositionButNotTheObject() = runBlocking {
+        val en = EnEngineTest.engine
+        val text = "She took the map and spread it out flat."
+        val ch = ChapterBuilder.build(TxtBook(text.toByteArray(), "Test"), 0, en)
+        val block = ch.blocks.first() as ReaderBlock.Text
+        val first = block.tokens.indexOfFirst { it.text == "spread" }
+        val last = block.tokens.indexOfFirst { it.text == "out" }
+        val pronoun = block.tokens.indexOfFirst { it.text == "it" }
+        fun span(a: Int, b: Int = a) = WikiVisibleSpan(0, block.tokens[a].start, block.tokens[b].end)
+        assertEquals(span(first), historyLookupSpan(block, span(last), true))
+        assertEquals(span(first), historyLookupSpan(block, span(first, last), true))
+        assertEquals(span(pronoun), historyLookupSpan(block, span(pronoun), true))
+        assertEquals(span(first, pronoun), historyLookupSpan(block, span(first, pronoun), true))
+        assertEquals(span(last), historyLookupSpan(block, span(last), false))
+        assertEquals(first, historyHeadIndex(block.tokens, last))
+        assertEquals(pronoun, historyHeadIndex(block.tokens, pronoun))
+        assertEquals("spread out", historySelectionLemma(block, first, last, en, adaptive = true))
+        assertEquals("spread it out", historySelectionLemma(block, first, last, en, adaptive = false))
+        val passive = WordHistory.batch(source, ch, listOf(WikiVisibleSpan(0, 0, text.length)), en,
+            adaptive = true, withoutHint = { _, _ -> true })
+        val head = passive.words.single { it.lemma == "spread out" }
+        fun select(a: Int, b: Int) = WordHistory.batch(source, ch, listOf(WikiVisibleSpan(0, block.tokens[a].start,
+            block.tokens[b].end)), en, selection = true, adaptive = true)
+        assertEquals(head.id, select(first, last).words.single().id)
+        assertEquals(head.id, select(last, last).words.single().id)
+        assertNotEquals(head.id, select(pronoun, pronoun).words.single().id)
+        val dao = db.wordHistoryDao()
+        dao.record(passive)
+        dao.record(select(first, last), true)
+        dao.record(select(last, last), true)
+        assertEquals(WordHistoryEvidence(1, 2, 1, 1, 0, 0), dao.evidence(en.info.tag, "spread out").first())
+    }
+
+    @Test fun adaptiveColoursDoNotTransferAHistoryAcrossAmbiguousSpellings() {
+        val original = chapter("Ella vino con vino.")
+        val paragraph = original.blocks.first() as ReaderBlock.Text
+        val first = paragraph.tokens.first { it.text == "vino" }
+        val last = paragraph.tokens.last { it.text == "vino" }
+        val ch = original.copy(blocks = listOf(paragraph.copy(tokens = paragraph.tokens.map {
+            when (it) {
+                first -> it.copy(pinyin = "venir", contextMeaning = null, phraseLemma = null)
+                last -> it.copy(pinyin = "vino", contextMeaning = null, phraseLemma = null)
+                else -> it
+            }
+        })))
+        fun colors(start: Int, end: Int, adaptive: Boolean = true) =
+            visibleHistoryLemmas(ch, engine, listOf(WikiVisibleSpan(0, start, end)), setOf("vino"), adaptive)
+        assertEquals("venir", colors(first.start, first.end)["vino"])
+        assertEquals("vino", colors(last.start, last.end)["vino"])
+        assertTrue(colors(first.start, last.end).isEmpty())
+        assertEquals(engine.lemma("vino"), colors(first.start, last.end, false)["vino"])
+    }
+
+    @Test fun visibilityNearTheEndOfALongBlockUsesOnlyNearbyLines() {
+        val area = EncounterViewport()
+        area.viewport = Rect(0f, 0f, 300f, 200f)
+        area.bounds["long"] = 3 to Rect(0f, -1_999_800f, 300f, 200f)
+        var reads = 0
+        area.lines["long"] = object : AbstractList<ReaderLineRange>() {
+            override val size = 100_000
+            override fun get(index: Int): ReaderLineRange {
+                reads++
+                return ReaderLineRange(index * 5, index * 5 + 4, index * 20f, index * 20f + 20f)
+            }
+        }
+        val expected = listOf(WikiVisibleSpan(3, 499_950, 499_999))
+        assertEquals(expected, area.stableVisible())
+        assertEquals(expected, area.visible())
+        assertEquals(expected, area.visible(article = true))
+        assertTrue("Only binary search and visible lines should be read ($reads)", reads < 100)
+    }
 }

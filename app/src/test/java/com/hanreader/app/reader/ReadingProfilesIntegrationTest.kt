@@ -35,6 +35,24 @@ import org.robolectric.annotation.GraphicsMode
 class ReadingProfilesIntegrationTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
+    @Test fun reviewActionUsesTheExistingFooterAndKeepsThePageNumberInPlace() {
+        val offered = androidx.compose.runtime.mutableStateOf(false)
+        var opened = 0
+        compose.setContent {
+            LexiconTheme {
+                RunningFooter("≈ 1 мин", "3 / 3", if (offered.value) ({ opened++ }) else null)
+            }
+        }
+        val page = compose.onNodeWithText("3 / 3")
+        val before = page.fetchSemanticsNode().boundsInRoot
+        compose.onNodeWithText("≈ 1 мин").assertExists()
+        compose.onNodeWithText("Итог главы →").assertDoesNotExist()
+        compose.runOnIdle { offered.value = true }
+        compose.onNodeWithText("Итог главы →").performClick()
+        assertEquals(before, page.fetchSemanticsNode().boundsInRoot)
+        compose.runOnIdle { assertEquals(1, opened) }
+    }
+
     @Test fun bottomMenuCanSelectAndRestoreSettingsWithoutTurningPages() {
         AppearanceStore.load(ApplicationProvider.getApplicationContext<Application>())
         val original = AppearanceStore.appearance.value

@@ -64,7 +64,9 @@ class WordHistoryUiTest {
         compose.waitForIdle()
         compose.mainClock.advanceTimeBy(1000)
         compose.runOnIdle { assertEquals(0, stats().encounters); active.value = true }
-        compose.mainClock.advanceTimeBy(1000)
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.runOnIdle { assertEquals(0, stats().encounters) }
+        compose.mainClock.advanceTimeBy(WORD_ENCOUNTER_DWELL_MS)
         await { stats().encounters == 2 }
         compose.runOnIdle { visible.value = emptyList() }
         compose.mainClock.advanceTimeBy(1000)
@@ -103,12 +105,26 @@ class WordHistoryUiTest {
         assertEquals(WordHistoryStats(1, 2, 1), stats())
     }
 
+    @Test fun expandingAnAdaptiveIdiomFromItsLastWordIsOneOpening() {
+        val sentence = "Las elecciones trajeron cola, y el cártel había adoptado otra forma."
+        val article = ChapterBuilder.build(TxtBook(sentence.toByteArray(), "Test"), 0, engine)
+        val selected = mutableStateOf(WikiVisibleSpan(0, sentence.indexOf("cola"), sentence.indexOf(',')))
+        fun idiom() = runBlocking { db.wordHistoryDao().stats(engine.info.tag, "traer cola").first() }
+        compose.setContent { RecordWordLookup(source, article, engine, selected.value, db.wordHistoryDao(), adaptive = true) }
+        await { idiom().lookups == 1 }
+        compose.runOnIdle { selected.value = selected.value.copy(start = sentence.indexOf("trajeron")) }
+        compose.waitForIdle()
+        assertEquals(WordHistoryStats(1, 1, 1), idiom())
+    }
+
     @Test fun historyPanelDisplaysSourceAndClearsOnlyAfterConfirmation() {
         runBlocking { db.wordHistoryDao().record(WordHistory.batch(source, chapter,
             listOf(WikiVisibleSpan(0, 0, text.length)), engine)) }
         compose.setContent { MaterialTheme { Column { WordHistoryPanel(engine.info.tag, "hablar", db.wordHistoryDao()) } } }
         compose.onNodeWithText("История слова").performClick()
-        await { compose.onAllNodesWithText("Встреч: 2 · обращений к словарю: 0 · источников: 1").fetchSemanticsNodes().isNotEmpty() }
+        await { compose.onAllNodesWithText("Мест в тексте — 2 · источников — 1").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Без перевода и словаря — 0 · разных дней — 0").assertExists()
+        compose.onNodeWithText("Со словарём — 0 · открытий — 0").assertExists()
         await { compose.onAllNodesWithText("Книга", substring = true).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Удалить историю этого слова").performClick()
         assertEquals(2, stats().encounters)
@@ -118,5 +134,66 @@ class WordHistoryUiTest {
         compose.onNodeWithText("Удалить").performClick()
         await { stats().encounters == 0 }
         assertEquals(1, runBlocking { db.wordHistoryDao().stats(engine.info.tag, "y").first() }.encounters)
+    }
+
+    @Test fun toggleOrChapterRebuildDoesNotManufactureALookup() {
+        val selected = mutableStateOf(true)
+        val current = mutableStateOf(chapter)
+        val prefs = app.getSharedPreferences("word-history", 0)
+        prefs.edit().putBoolean("enabled", false).commit()
+        compose.setContent {
+            Text(if (selected.value) "Статья" else "Книга")
+            if (selected.value) RecordWordLookup(source, current.value, engine, WikiVisibleSpan(0, 0, 5), db.wordHistoryDao())
+        }
+        compose.waitForIdle()
+        compose.runOnIdle { prefs.edit().putBoolean("enabled", true).commit() }
+        compose.waitForIdle()
+        compose.runOnIdle { current.value = chapter.copy(parseMs = 99) }
+        compose.waitForIdle()
+        assertEquals(0, stats().lookups)
+        compose.runOnIdle { selected.value = false }
+        compose.onNodeWithText("Книга").assertExists()
+        compose.runOnIdle { selected.value = true }
+        compose.onNodeWithText("Статья").assertExists()
+        await { stats().lookups == 1 }
+        compose.runOnIdle { current.value = chapter }
+        compose.waitForIdle()
+        assertEquals(1, stats().lookups)
+    }
+
+    @Test fun restoredTranslationWaitsForAStableUncoveredOccurrence() {
+        val requests = ReadingRequests()
+        val words = (chapter.blocks[0] as ReaderBlock.Text).tokens.filter { it.kind == com.hanreader.app.zh.TokenKind.HAN }
+        val unit = adaptiveKey(words.first(), engine)
+        val seen = ReadingPlace(0, 0, words.first().start)
+        val next = ReadingPlace(0, 0, words.last().start)
+        val entire = listOf(WikiVisibleSpan(0, 0, text.length))
+        val active = mutableStateOf(false)
+        val stable = mutableStateOf(entire)
+        val glosses = ReaderGlosses(words.associate { it.glossKey to "говорить" })
+        val known = setOf("hablar")
+        requests.request(unit, seen)
+        var latest = AdaptivePage()
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            val result = rememberAdaptivePage(source, chapter, engine, entire, glosses,
+                emptyMap(), known, known, known, emptyMap(), requests, true, emptySet(),
+                history = false, canGrant = active.value, grantSpans = stable.value)
+            SideEffect { latest = result }
+        }
+        await { latest.grants[unit] == next }
+        compose.mainClock.advanceTimeBy(WORD_ENCOUNTER_DWELL_MS * 2)
+        assertTrue(requests.hasPending())
+        compose.runOnIdle { active.value = true }
+        compose.mainClock.advanceTimeBy(500)
+        compose.runOnIdle { stable.value = emptyList() }
+        compose.mainClock.advanceTimeBy(WORD_ENCOUNTER_DWELL_MS * 2)
+        assertTrue(requests.hasPending())
+        compose.runOnIdle { stable.value = entire }
+        await { latest.grants[unit] == next }
+        compose.mainClock.advanceTimeBy(WORD_ENCOUNTER_DWELL_MS + 100)
+        await { !requests.hasPending() }
+        assertTrue(requests.restored(unit, seen))
+        assertTrue(requests.restored(unit, next))
     }
 }

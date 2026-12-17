@@ -2,6 +2,7 @@ package com.hanreader.app.reader
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.scrollBy
@@ -99,10 +100,19 @@ private fun RunningHeader(text: String, bookmarked: Boolean = false, indicator: 
 }
 
 @Composable
-private fun RunningFooter(left: String, right: String) {
+internal fun RunningFooter(left: String, right: String, onSummary: (() -> Unit)? = null) {
     val spec = LocalThemeSpec.current
     Row(Modifier.fillMaxWidth().height(FOOTER_H), verticalAlignment = Alignment.CenterVertically) {
-        Text(left, Modifier.weight(1f), color = spec.muted, fontFamily = spec.display, fontSize = 12.sp, maxLines = 1)
+        Box(Modifier.weight(1f)) {
+            if (onSummary == null) {
+                Text(left, color = spec.muted, fontFamily = spec.display, fontSize = 12.sp, maxLines = 1)
+            } else {
+                // Keep the same footer height. Never float the exercise over the last lines of prose.
+                Text("Итог главы →", Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onSummary),
+                    color = spec.accent, fontFamily = spec.display, fontSize = 15.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
         Text(right, color = spec.muted, fontFamily = spec.display, fontSize = 12.sp)
     }
 }
@@ -139,6 +149,7 @@ internal fun PagedChapter(
     hideRunningHeader: Boolean = false,
     onManualNavigation: (() -> Unit)? = null,
     registerSpeechScroll: ((suspend (Int, Int) -> Unit)?) -> Unit = {},
+    onSummary: (() -> Unit)? = null,
     registerNextSpeechPageStart: (((Spoken) -> Int?)?) -> Unit = {}
 ) {
     val density = LocalDensity.current
@@ -354,7 +365,8 @@ internal fun PagedChapter(
                     val left = list.subList(shown, list.size).sumOf { it.chars }
                     RunningFooter(
                         left = if (left > 0) "≈ ${minutesLeft(left, speed)} мин до конца раздела" else "",
-                        right = "${shown + 1} / ${list.size}"
+                        right = "${shown + 1} / ${list.size}",
+                        onSummary = onSummary.takeIf { pageIndex == list.lastIndex }
                     )
                 }
             }

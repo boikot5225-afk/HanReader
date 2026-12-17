@@ -71,4 +71,40 @@ class AdaptiveUnitsTest {
         assertTrue(protectAdaptiveSense(base, listOf(learned("плата; обвинение")), "плата"))
         assertFalse(protectAdaptiveSense(accusation, listOf(learned("Обвинение")), "обвинение"))
     }
+
+    @Test fun aParticleTapRequestsTheExpressionButTheObjectRemainsIndependent() {
+        val engine = EnEngineTest.engine
+        val text = "She looked it up."
+        val tokens = engine.chapter(listOf(text), TextOptions())(text).tokens
+        fun key(word: String) = adaptiveRequestKey(tokens, tokens.indexOfFirst { it.text == word }, engine)
+        assertTrue(key("looked")!!.startsWith("look up"))
+        assertEquals(key("looked"), key("up"))
+        assertFalse(key("up") == key("it"))
+        assertEquals(null, key(" "))
+        assertEquals(null, adaptiveRequestKey(tokens, -1, engine))
+    }
+
+    @Test fun japaneseEndingsDoNotSplitALemmaButAlternateReadingsDo() {
+        val engine = object : com.hanreader.app.lang.LanguageModule by EnEngineTest.engine {
+            override fun reading(word: String) = if (word == "生") "なま" else "たべる"
+        }
+        val ate = token("食べた", "食べる").copy(jaReading = "たべた")
+        val raw = token("生", "生").copy(jaReading = "なま")
+        assertEquals("食べる", adaptiveKey(ate, engine, "食べる"))
+        assertEquals("生", adaptiveKey(raw, engine, "生"))
+        assertEquals("生~せい", adaptiveKey(raw.copy(jaReading = "せい"), engine, "生"))
+        assertEquals("食べる~たべた", adaptiveKey(ate.copy(authorRuby = true), engine, "食べる"))
+    }
+
+    @Test fun alternateReadingsDoNotShareHelpRequests() {
+        val engine = ZhEngine(com.hanreader.app.zh.ZhSegmenterTest.dict, 0L,
+            russianChars = mapOf("行" to listOf("xíng" to "идти", "háng" to "ряд")))
+        val a = token("行", "xíng")
+        val b = token("行", "háng")
+        assertEquals("行", adaptiveUnit(a, engine))
+        assertEquals("行", adaptiveUnit(b, engine))
+        assertFalse(adaptiveKey(a, engine) == adaptiveKey(b, engine))
+        assertFalse(adaptiveKey(a, engine) == "行")
+        assertFalse(adaptiveKey(b, engine) == "行")
+    }
 }

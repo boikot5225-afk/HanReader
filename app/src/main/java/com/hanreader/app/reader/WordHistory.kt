@@ -2,6 +2,8 @@ package com.hanreader.app.reader
 
 import androidx.room.*
 import com.hanreader.app.BookEntity
+import com.hanreader.app.lang.ContextRules
+import com.hanreader.app.lang.IN_PHRASE
 import com.hanreader.app.lang.LanguageModule
 import com.hanreader.app.zh.TokenKind
 import kotlinx.coroutines.flow.Flow
@@ -25,8 +27,11 @@ data class WordEncounter(@PrimaryKey val id: String, val fragmentId: String, val
 data class AdaptiveEncounter(val id: String, val lookups: Int, val unassistedDay: String?)
 
 data class WordHistoryStats(val encounters: Int, val lookups: Int, val sources: Int)
+data class WordHistoryEvidence(val encounters: Int, val lookups: Int, val sources: Int, val lookupPlaces: Int,
+    val unassisted: Int, val unassistedDays: Int)
 data class WordHistoryContext(val original: String, val start: Int, val end: Int, val firstSeen: Long,
-    val lookups: Int, val title: String, val chapterTitle: String, val textStart: Int, val text: String)
+    val lookups: Int, val title: String, val chapterTitle: String, val textStart: Int, val text: String,
+    val firstWithoutHint: Long? = null)
 
 @Dao
 abstract class WordHistoryDao {
@@ -92,7 +97,17 @@ abstract class WordHistoryDao {
     }
     @Query("SELECT COUNT(*) AS encounters, COALESCE(SUM(w.lookups), 0) AS lookups, COUNT(DISTINCT f.sourceKey) AS sources FROM word_encounters w JOIN reading_fragments f ON f.id = w.fragmentId WHERE w.language = :language AND w.lemma = :lemma")
     abstract fun stats(language: String, lemma: String): Flow<WordHistoryStats>
-    @Query("SELECT w.original, w.start, w.end, w.firstSeen, w.lookups, f.title, f.chapterTitle, f.textStart, f.text FROM word_encounters w JOIN reading_fragments f ON f.id = w.fragmentId WHERE w.language = :language AND w.lemma = :lemma ORDER BY w.firstSeen DESC, w.id LIMIT 30")
+    // Keep lookup frequency (taps) separate from the number of distinct assisted positions.
+    @Query("""
+        SELECT COUNT(*) AS encounters, COALESCE(SUM(w.lookups), 0) AS lookups, COUNT(DISTINCT f.sourceKey) AS sources,
+            COUNT(CASE WHEN w.lookups > 0 THEN 1 END) AS lookupPlaces,
+            COUNT(CASE WHEN w.lookups = 0 THEN w.firstWithoutHint END) AS unassisted,
+            COUNT(DISTINCT CASE WHEN w.lookups = 0 THEN date(w.firstWithoutHint / 1000, 'unixepoch', 'localtime') END) AS unassistedDays
+        FROM word_encounters w JOIN reading_fragments f ON f.id = w.fragmentId
+        WHERE w.language = :language AND w.lemma = :lemma
+    """)
+    abstract fun evidence(language: String, lemma: String): Flow<WordHistoryEvidence>
+    @Query("SELECT w.original, w.start, w.end, w.firstSeen, w.lookups, w.firstWithoutHint, f.title, f.chapterTitle, f.textStart, f.text FROM word_encounters w JOIN reading_fragments f ON f.id = w.fragmentId WHERE w.language = :language AND w.lemma = :lemma ORDER BY w.firstSeen DESC, w.id LIMIT 30")
     abstract fun contexts(language: String, lemma: String): Flow<List<WordHistoryContext>>
     @Query("DELETE FROM word_encounters WHERE language = :language AND lemma = :lemma") abstract suspend fun deleteWord(language: String, lemma: String)
     @Query("DELETE FROM reading_fragments WHERE id NOT IN (SELECT fragmentId FROM word_encounters)") abstract suspend fun pruneFragments()
@@ -101,6 +116,49 @@ abstract class WordHistoryDao {
 
 data class EncounterSource(val key: String, val title: String, val bookId: Long? = null)
 data class EncounterBatch(val fragments: List<ReadingFragment>, val words: List<WordEncounter>)
+
+private fun RToken.isHistoryPhraseHead() = kind == TokenKind.HAN && pinyin != IN_PHRASE &&
+    (phraseLemma != null || ' ' in ContextRules.key(pinyin))
+
+/** The intervening object of a separated verb remains a separate, tappable word. */
+internal fun historyHeadIndex(tokens: List<RToken>, first: Int, last: Int = first): Int {
+    val member = tokens.getOrNull(first) ?: return first
+    if (first != last || member.pinyin != IN_PHRASE) return first
+    for (index in first - 1 downTo 0) {
+        val candidate = tokens[index]
+        if (member.end - candidate.start > 180) break
+        if (candidate.isHistoryPhraseHead() && phraseLastIndex(tokens, index) >= first) return index
+    }
+    return first
+}
+
+/** Expanding a tapped particle to its full phrase is still the same dictionary opening.
+ * Resolve the effect key without calling a dictionary or scanning the chapter. */
+internal fun historyLookupSpan(block: ReaderBlock.Text?, span: WikiVisibleSpan, adaptive: Boolean): WikiVisibleSpan {
+    if (!adaptive || block == null || span.end - span.start !in 1..180) return span
+    val tokens = block.tokens
+    val first = tokens.binarySearchBy(span.start) { it.start }
+    if (first < 0) return span
+    val token = tokens[first]
+    val index = when {
+        token.end == span.end -> historyHeadIndex(tokens, first)
+        token.isHistoryPhraseHead() && tokens[phraseLastIndex(tokens, first)].end == span.end -> first
+        else -> return span
+    }
+    val head = tokens[index]
+    return WikiVisibleSpan(span.block, head.start, head.end)
+}
+
+/** A lookup and the history panel must resolve to the same lemma as an adaptive page. */
+internal fun historySelectionLemma(block: ReaderBlock.Text, first: Int, last: Int, engine: LanguageModule,
+    adaptive: Boolean): String {
+    val tokens = block.tokens
+    if (adaptive && (first == last || tokens[first].isHistoryPhraseHead() && phraseLastIndex(tokens, first) == last)) {
+        return adaptiveUnit(tokens[historyHeadIndex(tokens, first, last)], engine)
+    }
+    val text = block.text.substring(tokens[first].start, tokens[last].end)
+    return if (first == last) engine.lemma(text) else text.lowercase()
+}
 
 internal object WordHistory {
     private fun hash(text: String): String = MessageDigest.getInstance("SHA-256").digest(text.toByteArray())
@@ -140,7 +198,7 @@ internal object WordHistory {
             val textHash = textHashes?.getOrPut(span.block) { hash(block.text) } ?: hash(block.text)
             val fragmentKeys = HashMap<Int, String>()
             fun add(original: String, lemma: String, start: Int, end: Int, firstWithoutHint: Long? = null) {
-                if (lemma.isBlank() || lemma.length > 180 || end <= start) return
+                if (lemma.isBlank() || lemma.length > 180 || original.isBlank() || original.length > 180 || end <= start) return
                 val chunk = start / 8000 * 8000
                 val id = fragmentKeys.getOrPut(chunk) { hash("v1\u0000${source.key}\u0000${engine.info.tag}\u0000${chapter.index}\u0000${span.block}\u0000$textHash\u0000$chunk") }
                 fragments.getOrPut(id) { ReadingFragment(id, source.key, source.bookId, source.title,
@@ -151,20 +209,23 @@ internal object WordHistory {
                     firstWithoutHint = firstWithoutHint)
             }
             if (selection) {
-                val tokens = candidates.map { block.tokens[it] }
-                if (tokens.isEmpty() || tokens.size > 6 || tokens.first().start != span.start || tokens.last().end != span.end) continue
-                val original = block.text.substring(span.start, span.end)
-                if (original.length > 180) continue
-                val lemma = when {
-                    adaptive && tokens.size == 1 -> adaptiveUnit(tokens.first(), engine)
-                    tokens.size == 1 -> engine.lemma(original)
-                    else -> original.lowercase()
-                }
-                add(original, lemma, span.start, span.end)
+                val first = candidates.first()
+                val last = candidates.last()
+                val tokens = block.tokens
+                if (tokens[first].start != span.start || tokens[last].end != span.end) continue
+                val phrase = adaptive && tokens[first].isHistoryPhraseHead() && phraseLastIndex(tokens, first) == last
+                if (candidates.size > 6 && !phrase) continue
+                val lemma = historySelectionLemma(block, first, last, engine, adaptive)
+                if (adaptive && (first == last || phrase)) {
+                    // Adaptive exposures use the head's source range. Reuse its existing ID
+                    // so opening the whole expression excludes that same place from recall.
+                    val head = tokens[historyHeadIndex(tokens, first, last)]
+                    add(head.text, lemma, head.start, head.end)
+                } else add(block.text.substring(span.start, span.end), lemma, span.start, span.end)
             } else for (tokenIndex in candidates) {
                 val token = block.tokens[tokenIndex]
                 val firstWithoutHint = now.takeIf { withoutHint(span.block, tokenIndex) }
-                if (adaptive && token.pinyin == com.hanreader.app.lang.IN_PHRASE) continue
+                if (adaptive && token.pinyin == IN_PHRASE) continue
                 val lemma = if (adaptive) adaptiveUnit(token, engine) else engine.lemma(token.text)
                 add(token.text, lemma, token.start, token.end, firstWithoutHint)
             }

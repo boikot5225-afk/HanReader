@@ -12,14 +12,16 @@ import kotlinx.coroutines.runBlocking
 
 fun main(args: Array<String>) = runBlocking {
     val context = Context(File(args[0]), File(args[1]))
-    for ((language, source, target) in args.drop(2).chunked(3)) {
+    val reading = args.getOrNull(2) == "--reading"
+    for ((language, source, target) in args.drop(if (reading) 3 else 2).chunked(3)) {
         val engine = when (language) {
             "en" -> EnEngine.warmUp(context).await()
             "es" -> EsEngine.warmUp(context).await()
             "zh" -> ZhEngine.warmUp(context).await()
             else -> error("Unsupported language: $language")
         }
-        audit(engine, File(source), File(target))
+        if (reading) auditReading(engine, File(source), File(target))
+        else audit(engine, File(source), File(target))
     }
 }
 

@@ -10,3 +10,4 @@ python3 regression.py prepare "$work/input"
 bash jvm/run.sh "$work/input" "$work/output"
 python3 regression.py check "$work/output"
 python3 jvm/harness.py review
+python3 jvm/harness.py adaptive

@@ -84,7 +84,8 @@ import kotlinx.coroutines.launch
  * Selected tokens [first..last] of paragraph [block]. [phrase]: selected by long press and drag
  * (or «всё предложение»): the phrase sheet opens once [done], when the finger is lifted.
  */
-internal data class Selection(val block: Int, val first: Int, val last: Int, val phrase: Boolean = false, val done: Boolean = true)
+internal data class Selection(val block: Int, val first: Int, val last: Int, val phrase: Boolean = false, val done: Boolean = true,
+    val directTap: Boolean = false, val recallOpportunity: Boolean = false, val openedAt: Long = 0L)
 
 internal data class ReaderGlosses(
     val values: Map<String, String>?,
@@ -171,7 +172,8 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     val adaptive = appearance.profile == ReadingProfile.ADAPTIVE
     val free = appearance.profile == ReadingProfile.FREE
     val classicFade = !adaptive && appearance.glossFade
-    val requests = remember(book.entity.id, language, adaptive) { ReadingRequests() }
+    val trackHistory = historyEnabled()
+    val requests = remember(book.entity.id, language, adaptive, trackHistory, wordHistoryRevision) { ReadingRequests() }
     var showAppearance by remember { mutableStateOf(false) }
     var showToc by remember { mutableStateOf(false) }
     var showKnowledge by remember(book.entity.id) { mutableStateOf(false) }
@@ -516,6 +518,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     val encounterSource = remember(book.entity.id, book.entity.title) { EncounterSource("book:${book.entity.id}", book.entity.title, book.entity.id) }
     val encounterViewport = remember(chapter) { EncounterViewport() }
     val encounterSpans by remember(encounterViewport) { derivedStateOf { encounterViewport.visible() } }
+    val historySpans by remember(encounterViewport) { derivedStateOf { encounterViewport.stableVisible() } }
     val mediaAiSpans = remember(timeline, playback.playing, playback.sentence, chapter, mediaBlocks) {
         if (!playback.playing || timeline == null) emptyList() else {
             val first = playback.sentence.coerceIn(0, timeline.sentences.size)
@@ -527,16 +530,20 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     }
     val aiSpans = remember(encounterSpans, mediaAiSpans) { readerAiSpans(encounterSpans, mediaAiSpans) }
     val familiarity = rememberWordFamiliarity(appearance.markUnknown && appearance.colorUnknownByHistory,
-        chapter, engine, encounterSpans, unknownSet)
+        chapter, engine, encounterSpans, unknownSet, adaptive = adaptive)
     // Freeze each decision while the viewport stays still. Reserve ruby space even when hiding it.
+    val canObserveReading = !sheetOpen && !chrome && bookNote == null && noteText == null &&
+        aiLifecycle.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
     val adaptivePage = if (adaptive) rememberAdaptivePage(encounterSource, chapter, engine, encounterSpans,
         ready, cardsByWord, known, marked, knownHere, hintFor, requests,
-        appearance.gloss == GlossMode.UNKNOWN, names, appearance.glossFade && historyEnabled()) else null
+        appearance.gloss == GlossMode.UNKNOWN, names, appearance.glossFade && trackHistory,
+        canGrant = canObserveReading && appearance.gloss != GlossMode.OFF, manualMeanings = userMeanings,
+        grantSpans = historySpans) else null
     val presentedGlosses = remember(readyGlosses, adaptivePage) {
         if (readyGlosses == null || adaptivePage == null) readyGlosses else {
             val extra = buildMap<String, String> {
                 adaptivePage.decisions.forEach { (bi, tokens) ->
-                    tokens.forEach { (start, d) -> d.extra?.let { put("@$bi:$start", it) } }
+                    tokens.forEach { (start, d) -> if (!d.hide) d.extra?.let { put("@$bi:$start", it) } }
                 }
             }
             if (extra.isEmpty()) readyGlosses else readyGlosses + extra
@@ -545,14 +552,17 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     val hideKnownGloss: (Int, RToken) -> Boolean = remember(adaptivePage, hideOrdinary) {
         { bi, t -> adaptivePage?.at(bi, t)?.hide ?: hideOrdinary(bi, t) }
     }
-    val historyHints = when {
-        appearance.gloss == GlossMode.OFF -> if (appearance.profile == null) HistoryHints(null) else null
-        presentedGlosses == null || (classicFade && glossTokens == null) -> null
-        else -> HistoryHints(presentedGlosses, glossTokens.takeIf { classicFade }, hideKnownGloss, requireGloss = adaptive)
+    // Extra glosses withheld by the adaptive policy never occupy space in RubyText.
+    val hiddenExtra: (Int, RToken) -> Boolean = remember(adaptivePage) {
+        { bi, token -> adaptivePage?.at(bi, token)?.let { it.hide && !it.extra.isNullOrBlank() } == true }
     }
-    TrackWordEncounters(encounterSource, chapter, engine, encounterSpans,
-        !sheetOpen && !chrome && bookNote == null && noteText == null &&
-            aiLifecycle.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED), hints = historyHints, adaptive = adaptive)
+    val historyHints = when {
+        appearance.gloss == GlossMode.OFF -> null
+        presentedGlosses == null || (classicFade && glossTokens == null) -> null
+        else -> HistoryHints(presentedGlosses, glossTokens.takeIf { classicFade }, hideKnownGloss, hiddenExtra)
+    }
+    TrackWordEncounters(encounterSource, chapter, engine, historySpans,
+        canObserveReading, hints = historyHints, adaptive = adaptive)
     var automaticAiJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val currentAiSpans by androidx.compose.runtime.rememberUpdatedState(aiSpans)
     val pendingProposals = remember(validAiRows) { validAiRows.filter { it.state == "proposed" }.groupBy { it.block } }
@@ -648,8 +658,8 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
 
     val highlightsHere = remember(highlights, chapter?.index) { highlights.filter { it.chapterIndex == chapter?.index }.groupBy { it.blockIndex } }
     // Words tapped in this chapter: they come first in its review.
-    val tappedHere = remember(chapter?.index) { androidx.compose.runtime.mutableStateListOf<String>() }
-    val tappedSnapshot = tappedHere.toSet()
+    val tappedHere = remember(book.entity.id, chapter?.index) { androidx.compose.runtime.mutableStateMapOf<String, Pair<Int, Int>>() }
+    val tappedSnapshot = tappedHere.keys.toSet()
     val summaryCandidates = readerWork(emptyList<ChapterSummary.Candidate>(), chapter, glossFor, known, saved, studying, names, appearance.chapterSummary, engine, matcher) {
         val eng = engine
         if (chapter == null || eng == null || !appearance.chapterSummary) emptyList()
@@ -693,8 +703,12 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
                 chrome = false; highlight = null
                 // A word highlighted in the whole book with a note: the note first (who this is).
                 val note = if (t in dashed) Highlights.bookWideAt(bookWide, block, block.tokens[t].start, block.tokens[t].end)?.takeIf { it.note.isNotBlank() } else null
-                if (note != null) bookNote = Triple(note, i, t) else selection = Selection(i, t, t)
-                engine?.let { e -> ChapterSummary.keyOf(block.tokens[t], e)?.let { k -> if (k !in tappedHere) tappedHere += k } }
+                if (note != null) bookNote = Triple(note, i, t) else {
+                    val token = block.tokens[t]
+                    val recall = token.phraseLemma == null && token.pinyin != com.hanreader.app.lang.IN_PHRASE &&
+                        (appearance.gloss == GlossMode.OFF || historyHints?.isUnassisted(i, t, token) == true)
+                    selection = Selection(i, t, t, directTap = true, recallOpportunity = recall, openedAt = System.currentTimeMillis())
+                }
             },
             onRange = { a, b, done ->
                 chrome = false; highlight = null
@@ -817,6 +831,8 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
                 bars = textBars,
                 speed = speed,
                 keysEnabled = appearance.volumeKeys && !sheetOpen,
+                onSummary = if (summaryItems.isNotEmpty() && !chrome && !readAloud.active && !sheetOpen)
+                    ({ summaryOpen = summaryItems }) else null,
                 onTapCenter = { chrome = !chrome },
                 onAnyTap = { if (chrome) { chrome = false; true } else false },
                 onProgress = { progress = it },
@@ -953,18 +969,13 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
         LaunchedEffect(chapter?.index, hard) {
             if (hard) { delay(9_000); chapter?.let { hardShown = hardShown + it.index } }
         }
-        if (hard && !chrome && back == null && !readAloud.active && cov != null) {
+        if (hard && !chrome && back == null && !readAloud.active && !sheetOpen) {
             HardChapterPill(
                 percent = cov.percent,
                 onPrepare = { chapter?.let { hardShown = hardShown + it.index }; showPrepare = true },
                 onDismiss = { chapter?.let { hardShown = hardShown + it.index } },
                 modifier = Modifier.align(Alignment.BottomCenter).padding(bars).padding(bottom = 36.dp, start = 16.dp, end = 16.dp)
             )
-        }
-        // The last page of a chapter in page mode: its review.
-        if (summaryItems.isNotEmpty() && progress.pages && progress.count > 0 && progress.position >= progress.count - 1 &&
-            !chrome && back == null && !readAloud.active && appearance.mode == ReadingMode.PAGES) {
-            ChapterSummaryPlaque(summaryItems, Modifier.align(Alignment.BottomCenter).padding(bars).padding(bottom = 36.dp)) { summaryOpen = summaryItems }
         }
         if (readAloud.active && !chrome) {
             ReadAloudBar(
@@ -993,7 +1004,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
         }
         ChapterSummarySheet(
             chapter = summaryChapter, items = sumItems, engine = sumEngine, percent = coverage?.takeIf { it.total > 0 }?.percent,
-            meanings = summaryMeanings,
+            meanings = summaryMeanings, tappedAt = tappedHere.toMap(),
             onKnown = vm::setKnown,
             onSave = { item, group, translation, sentence ->
                 val token = (summaryChapter.blocks[item.block] as? ReaderBlock.Text)?.tokens?.getOrNull(item.token)
@@ -1231,20 +1242,39 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
         val usage by ai.repository.usage.collectAsState()
         RecordWordLookup(encounterSource, chapter, eng,
             WikiVisibleSpan(sel.block, start, end), adaptive = adaptive)
-        if (adaptive) LaunchedEffect(requests, chapter.index, sel.block, start, end) {
-            val unit = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                adaptiveKey(block.tokens[sel.first], eng)
-            }
-            requests.request(unit, ReadingPlace(chapter.index, sel.block, start))
+        val target = block.tokens.getOrNull(historyHeadIndex(block.tokens, sel.first))
+        val unit = remember(target, eng, adaptive) {
+            if (adaptive && target != null) adaptiveRequestKey(block.tokens, sel.first, eng) else null
+        }
+        if (sel.first == sel.last && target != null) LaunchedEffect(chapter.index, sel.block, start, end) {
+            if (unit != null) requests.request(unit, ReadingPlace(chapter.index, sel.block, target.start))
+            val key = ChapterSummary.keyOf(target, eng)
+            if (!key.isNullOrBlank()) tappedHere[key] = sel.block to target.start
+        }
+        // A detached word inside a phrasal verb has its own mark. Never apply it to the phrase.
+        fun markHere(word: String, value: Boolean?) {
+            if (unit != null && target != null && word == adaptiveUnit(target, eng)) requests.markKnown(unit, value)
         }
         WordSheet(
+            hereKeyAt = { offset -> ContextMeanings.here(book.entity.id, chapter.index, sel.block, offset) },
+            compact = appearance.compactDictionary && sel.directTap && sel.first == sel.last,
+            adaptive = adaptive,
             onWikipedia = openWikipedia,
             entityPanel = entityControls,
             selection = sel,
             wordFamiliarity = if (sel.first == sel.last) familiarity[block.tokens[sel.first].text] else null,
             markedContextSense = sel.first == sel.last && contextualSenses[sel.block]?.containsKey(start) == true,
             studyPanel = { cardWord, here, sentence ->
-                cardsByWord[cardWord]?.let { StudyWordPanel(it, here, sentence, vm::gradeInText, vm::peekedInText) }
+                cardsByWord[cardWord]?.let { entries ->
+                    val token = block.tokens[sel.first]
+                    val related = adaptiveCardsForSense(token, entries, here, eng.info.tag)
+                    val match = related.singleOrNull()?.takeIf { compatibleReading(token, it) }
+                    // The tap records visibility for one lexical unit only. A wider dictionary
+                    // or AI expression cannot inherit an independent answer from the tapped word.
+                    val independent = sel.recallOpportunity && cardWord.none(Char::isWhitespace) &&
+                        cardWord == adaptiveUnit(token, eng)
+                    StudyWordPanel(entries, here, sentence, match, independent, sel.openedAt, vm::reviewInText)
+                }
             },
             writingCards = cardsByWord,
             block = block,
@@ -1254,8 +1284,8 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
             isKnown = matcher::isKnown,
             markOf = vm::knownMark,
             speaker = speaker,
-            onKnown = vm::setKnown,
-            onClearKnown = vm::clearKnown,
+            onKnown = { word, value -> markHere(word, value); vm.setKnown(word, value) },
+            onClearKnown = { word -> markHere(word, null); vm.clearKnown(word) },
             highlight = entityMatch?.entry ?: Highlights.at(highlights, chapter.index, sel.block, block.tokens[sel.first].start, block.tokens[sel.last].end),
             onHighlight = { color, existing, whole ->
                 val start = block.tokens[sel.first].start
@@ -1305,7 +1335,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
             onUserMeaning = vm::setUserMeaning,
             userSplits = userSplits,
             onSplit = { w, split -> vm.setSplit(w, split); selection = null },
-            onChange = { selection = it },
+            onChange = { selection = it.copy(directTap = false, recallOpportunity = false) },
             onDismiss = { selection = null },
             onReadFromHere = {
                 val tl = timeline

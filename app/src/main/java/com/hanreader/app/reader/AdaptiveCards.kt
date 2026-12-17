@@ -12,6 +12,29 @@ import java.time.ZoneId
 /** true allows fading, false keeps help, null leaves the channel to the reading policy. */
 internal data class AdaptiveCardSignals(val meaning: Boolean? = null, val pronunciation: Boolean? = null)
 
+/**
+ * Only strong, local evidence can narrow multiple cards to one. Returning the
+ * ambiguous set keeps both channels open. Card labels never resolve themselves.
+ */
+internal fun adaptiveCardsForSense(token: RToken, cards: List<WordCard>, gloss: String?,
+                                  language: String): List<WordCard> {
+    val candidates = if (cards.all { it.language == language }) cards else cards.filter { it.language == language }
+    if (candidates.size < 2 || gloss.isNullOrBlank()) return candidates
+    val local = exactLocalSense(token, gloss)
+    val reading = when (language) {
+        "zh-CN" -> token.pinyin
+        "ja-JP" -> token.jaReading
+        else -> null
+    }
+    // When no local meaning was chosen, one distinct matching reading can identify
+    // the card. A missing or shared reading is not evidence for a particular sense.
+    if (!local && (reading.isNullOrBlank() || candidates.any { it.reading.isBlank() } ||
+            candidates.count { it.reading == reading } != 1)) return candidates
+    val match = candidates.singleOrNull { senseText(it.translation) == senseText(gloss) &&
+        compatibleReading(token, it) } ?: return candidates
+    return listOf(match)
+}
+
 /** Call with cards for the current language and sense. Never pool different cards' answers. */
 internal fun adaptiveCardSignals(cards: List<WordCard>): AdaptiveCardSignals {
     if (cards.isEmpty()) return AdaptiveCardSignals()
@@ -24,18 +47,21 @@ internal fun adaptiveCardSignals(cards: List<WordCard>): AdaptiveCardSignals {
 }
 
 private fun List<CardAnswer>.signal(matches: (CardAnswer) -> Boolean): Boolean? {
-    val recent = asSequence().filter(matches).take(2).toList()
-    val latest = recent.firstOrNull() ?: return null
-    if (latest.known) return true
-    if (!latest.correct || latest.hints > 0 || latest.grade == RecallGrade.HELPED || latest.grade == RecallGrade.AGAIN) {
-        return false
-    }
-    if (recent.size < 2 || !recent.all { it.independentAnswer() }) return null
     val zone = ZoneId.systemDefault()
-    return true.takeIf {
-        Instant.ofEpochMilli(latest.time).atZone(zone).toLocalDate() !=
-            Instant.ofEpochMilli(recent.last().time).atZone(zone).toLocalDate()
+    var latestDate: java.time.LocalDate? = null
+    for (answer in this) {
+        if (!matches(answer)) continue
+        if (answer.known) return true
+        if (!answer.correct || answer.hints > 0 || answer.grade == RecallGrade.HELPED ||
+            answer.grade == RecallGrade.AGAIN) return false
+        if (!answer.independentAnswer()) return null
+        val date = Instant.ofEpochMilli(answer.time).atZone(zone).toLocalDate()
+        // A third success today cannot erase yesterday's success. Conversely,
+        // same-day repeats after a miss do not suffice to hide the gloss again.
+        if (latestDate != null && date.isBefore(latestDate)) return true
+        if (latestDate == null) latestDate = date
     }
+    return null
 }
 
 private fun CardAnswer.independentAnswer(): Boolean {

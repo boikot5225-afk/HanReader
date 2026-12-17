@@ -8,9 +8,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -25,6 +27,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.key
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -33,6 +38,8 @@ import androidx.compose.ui.unit.dp
 import com.hanreader.app.WordFont
 import com.hanreader.app.lang.LanguageModule
 import com.hanreader.app.zh.TokenKind
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * A word or phrase of the chapter worth a second look at its end: [key] is what «Знаю» and the
@@ -46,7 +53,7 @@ data class SummaryItem(
     val phrase: Boolean,
     /** Times it stood in the chapter. */
     val count: Int,
-    /** It stood more often than hints are drawn (Appearance.GLOSS_REPEATS): read without a hint at the end. */
+    /** More occurrences than GLOSS_REPEATS. This cannot establish whether the reader saw a hint. */
     val faded: Boolean,
     /** The reader tapped it in this chapter. */
     val tapped: Boolean,
@@ -59,7 +66,7 @@ data class SummaryItem(
 /**
  * The end-of-chapter review. The reader mostly reads the hints over the words and seldom taps them,
  * so the words come from the hints: the words of the chapter that had one (not known yet), most
- * frequent first, those whose hint faded (seen several times, last without help) and those tapped
+ * frequent first, repeated and tapped words
  * ahead; the phrases that had one are listed apart. Known words, names and words already in the
  * cards are left out.
  */
@@ -139,10 +146,11 @@ object ChapterSummary {
 
     internal fun items(candidates: List<Candidate>, tapped: Set<String>): List<SummaryItem> {
         val eligible = candidates.asSequence().filter { it.hinted || it.item.key in tapped }.map { it.item }
-        // Tapped first, then those whose hint faded, then by how often they stood in the chapter.
-        fun score(item: SummaryItem) = (if (item.key in tapped) 1000 else 0) + (if (item.faded) 100 else 0) + item.count
-        val phrases = eligible.filter { it.phrase }.sortedByDescending(::score).take(PHRASES).toList()
-        val words = eligible.filter { !it.phrase }.sortedByDescending(::score).take(WORDS + PHRASES - phrases.size)
+        // Tapped first, then those above the frequency threshold, then by count.
+        val order = compareByDescending<SummaryItem> { it.key in tapped }
+            .thenByDescending { it.faded }.thenByDescending { it.count }
+        val phrases = eligible.filter { it.phrase }.sortedWith(order).take(PHRASES).toList()
+        val words = eligible.filter { !it.phrase }.sortedWith(order).take(WORDS + PHRASES - phrases.size)
         return (words + phrases).map { if (it.key in tapped) it.copy(tapped = true) else it }.toList()
     }
 
@@ -176,8 +184,8 @@ private fun plural(n: Int, one: String, few: String, many: String): String {
 
 /**
  * The review: each word first without its translation (remember it, then look), then the meaning
- * here and the sentence of the chapter, and «Знаю» / «Не знаю» / «В карточки». «Знаю» takes the hint
- * off the word in the whole book.
+ * here and the sentence of the chapter, and «Знаю» / «Не знаю» / «В карточки». Manual marks apply
+ * across books in this language.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -191,12 +199,28 @@ internal fun ChapterSummarySheet(
     /** The item, and the meaning it is saved with: translation, reading and sentence of this chapter. */
     onSave: (SummaryItem, MeaningGroup?, String, String) -> Unit,
     onDismiss: () -> Unit,
-    meanings: ChapterMeanings? = null
+    meanings: ChapterMeanings? = null,
+    tappedAt: Map<String, Pair<Int, Int>> = emptyMap()
 ) {
-    val startPercent = remember { percent }
-    val decided = remember { mutableStateMapOf<String, String>() }
+    val startPercent = remember(chapter.index, items) { percent }
+    val decided = remember(chapter.index, items) { mutableStateMapOf<String, SummaryDecision>() }
+    val listState = rememberLazyListState()
+    var session by remember(chapter.index, items) { mutableStateOf<ChapterRecall?>(null) }
+    // Resolve each entry once for the list and the practice, off the main thread. An updated
+    // translation can refresh the list without changing a question already on screen.
+    val words by key(chapter, items, meanings, tappedAt) {
+        produceState<List<ReviewWord>?>(null) {
+            value = withContext(Dispatchers.Default) { reviewWords(chapter, items, meanings, tappedAt) }
+        }
+    }
     ModalBottomSheet(onDismissRequest = onDismiss) {
-        LazyColumn(Modifier.fillMaxWidth().padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        val current = session
+        if (current != null) {
+            ChapterRecallPanel(current, onChange = { session = it }, onBook = onDismiss)
+            return@ModalBottomSheet
+        }
+        LazyColumn(Modifier.fillMaxWidth().padding(horizontal = 24.dp), state = listState,
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item {
                 Text("Итог главы", style = MaterialTheme.typography.titleLarge)
                 Text(chapter.title, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -207,15 +231,34 @@ internal fun ChapterSummarySheet(
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary
                     )
                 }
+                // Read the asynchronous results in this item. A header that captures the
+                // initial empty queue can otherwise outlive the loading state of the rows.
+                val start = ChapterRecall.start(words.orEmpty(), decided)
+                if (start != null) {
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(onClick = { session = start }) { Text("Вспомнить в контексте") }
+                    Text("Без оценок и изменений в карточках.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else if (words == null) {
+                    Text("Подбираем примеры…", style = MaterialTheme.typography.bodySmall)
+                }
+                Spacer(Modifier.height(8.dp))
                 Text(
-                    "Сначала вспомни значение, потом открой. «Знаю» убирает подсказку над словом во всей книге.",
+                    "Отметки «Знаю» и «Не знаю» действуют во всех книгах на этом языке.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            items(items, key = { it.key }) { item ->
-                SummaryRow(chapter, item, engine, decided[item.key], meanings,
-                    onKnown = { known -> onKnown(item.key, known); decided[item.key] = if (known) "Знаю" else "Не знаю" },
-                    onSave = { group, translation, sentence -> onSave(item, group, translation, sentence); decided[item.key] = "В карточках" })
+            items(words.orEmpty(), key = { it.item.key }) { word ->
+                val item = word.item
+                SummaryRow(chapter, item, engine, decided[item.key]?.label, word.groups,
+                    onKnown = { known ->
+                        onKnown(item.key, known)
+                        decided[item.key] = if (known) SummaryDecision.KNOWN else SummaryDecision.NEEDS_HELP
+                    },
+                    onSave = { group, translation, sentence ->
+                        onSave(item, group, translation, sentence)
+                        decided[item.key] = SummaryDecision.SAVED
+                    })
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }
             item { Spacer(Modifier.height(28.dp)) }
@@ -223,31 +266,32 @@ internal fun ChapterSummarySheet(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SummaryRow(
     chapter: ChapterContent,
     item: SummaryItem,
     engine: LanguageModule,
     decision: String?,
-    meanings: ChapterMeanings?,
+    groups: List<MeaningGroup>,
     onKnown: (Boolean) -> Unit,
     onSave: (MeaningGroup?, String, String) -> Unit
 ) {
-    var open by remember(item.key) { mutableStateOf(false) }
+    var open by rememberSaveable(item.key) { mutableStateOf(false) }
     val block = chapter.blocks[item.block] as ReaderBlock.Text
     val t = block.tokens[item.token]
     // The meanings it had in this chapter, the one for the card first; without them, the first place's.
-    val groups = remember(item, meanings) { meanings?.groups(item.places.ifEmpty { listOf(Place(item.block, item.token, t.end)) }).orEmpty() }
     val top = groups.firstOrNull()?.takeIf { it.meaning.isNotBlank() }
     val pinyin = if (engine is ZhEngine) top?.reading?.takeIf { it.isNotBlank() } ?: t.pinyin.ifBlank { engine.reading(item.key).orEmpty() }
         else if (t.ruby != null) t.jaReading ?: engine.reading(item.key).orEmpty() else ""
-    val dictionary = remember(item.key, t, engine) {
+    val translation = top?.meaning ?: remember(item.key, t, engine) {
         (if (engine is ZhEngine) engine.cardTranslation(t.text, (t.glossReading ?: t.pinyin).takeIf { it.isNotEmpty() }, t.contextMeaning)
             else if (item.phrase) engine.glossShort(t.text, item.key) else engine.cardTranslation(t.text, t.pinyin.takeIf { it.isNotEmpty() })
             ?: engine.glossShort(t.text, t.pinyin.takeIf { it.isNotEmpty() })).orEmpty()
     }
-    val translation = top?.meaning ?: dictionary
-    val first = remember(item.key) { ChapterBuilder.sentence(block.text, t.start, t.start + item.shown.length) }
+    val first = remember(item, block.text, engine) {
+        ChapterBuilder.sentence(block.text, t.start, t.start + item.shown.length, engine.info.sentenceEnd)
+    }
     val sentence = top?.sentence ?: first
     Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -259,7 +303,6 @@ private fun SummaryRow(
             }
             val note = listOfNotNull(
                 "${item.count}×",
-                if (item.faded) "без подсказки" else null,
                 if (item.tapped) "смотрел" else null
             ).joinToString(" · ")
             Text(note, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -274,12 +317,11 @@ private fun SummaryRow(
         if (decision != null) {
             Text("✓ $decision", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
         } else {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { onKnown(true) }) { Text("Знаю") }
                 OutlinedButton(onClick = { onKnown(false) }) { Text("Не знаю") }
                 TextButton(onClick = { onSave(top, translation, sentence) }) { Text("В карточки") }
             }
-            Spacer(Modifier.width(0.dp))
         }
     }
 }

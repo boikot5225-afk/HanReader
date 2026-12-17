@@ -65,19 +65,11 @@ internal fun WikipediaReader(initialDocument: WikiDocument, source: WikipediaSou
     val contextAi = aiOverride ?: remember(context) { ContextAi.get(context) }
     val aiConfig by contextAi.settings.config.collectAsState()
     var aiSettings by remember { mutableStateOf(false) }
-    var viewport by remember { mutableStateOf(Rect.Zero) }
-    val paragraphBounds = remember(document.key) { mutableStateMapOf<String, Pair<Int, Rect>>() }
-    val lineRanges = remember(document.key) { mutableStateMapOf<String, List<ReaderLineRange>>() }
-    val historyVisible by remember(paragraphBounds, lineRanges) { derivedStateOf {
-        paragraphBounds.entries.mapNotNull { (key, source) ->
-            val (block, rect) = source
-            if (!rect.overlaps(viewport)) null else {
-                val lines = lineRanges[key].orEmpty().filter { rect.top + it.bottom > viewport.top && rect.top + it.top < viewport.bottom }
-                if (lines.isEmpty()) null else WikiVisibleSpan(block, lines.minOf { it.start }, lines.maxOf { it.end })
-            }
-        }.groupBy { it.block }.map { (block, spans) -> WikiVisibleSpan(block, spans.minOf { it.start }, spans.maxOf { it.end }) }.sortedBy { it.block }
-    } }
-    val visible = historyVisible.take(3)
+    val encounterViewport = remember(document.key) { EncounterViewport() }
+    val paragraphBounds = encounterViewport.bounds
+    val lineRanges = encounterViewport.lines
+    val historyVisible by remember(encounterViewport) { derivedStateOf { encounterViewport.stableVisible() } }
+    val visible by remember(encounterViewport) { derivedStateOf { encounterViewport.visible(article = true).take(3) } }
 
     val dictionary = engine?.takeIf { it.info.tag.substringBefore('-') == document.article.language }
     val globalMeanings = remember(meanings, dictionary) { if (dictionary == null) emptyMap() else meanings.filterKeys { !ContextMeanings.isScoped(it) } }
@@ -243,7 +235,7 @@ internal fun WikipediaReader(initialDocument: WikiDocument, source: WikipediaSou
                 if (ready == null) Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = androidx.compose.ui.Alignment.Center) {
                     if (preparationFailed) TextButton(onClick = { retry++ }) { Text("Повторить подготовку статьи") } else CircularProgressIndicator()
                 }
-                else if (appearance.mode == ReadingMode.PAGES) Box(Modifier.weight(1f).fillMaxWidth().testTag("wiki-pages").onGloballyPositioned { viewport = it.boundsInWindow() }) {
+                else if (appearance.mode == ReadingMode.PAGES) Box(Modifier.weight(1f).fillMaxWidth().testTag("wiki-pages").onGloballyPositioned { encounterViewport.viewport = it.boundsInWindow() }) {
                     PagedChapter(null, ready.book(position.first, position.second), displayChapter ?: ready.chapter, metrics, colors, appearance,
                         showPinyin, hidePinyinFor, false, glosses, banner = {}, paragraph = paragraph, bars = PaddingValues(0.dp), speed = 600f,
                         keysEnabled = appearance.volumeKeys && !settings && !aiSettings && !pinyinSettings && selected == null,
@@ -253,7 +245,7 @@ internal fun WikipediaReader(initialDocument: WikiDocument, source: WikipediaSou
                         imageAspect = { path -> document.images[path.toInt()].let { it.height.toFloat() / it.width + .3f } },
                         imageContent = { path -> WikipediaImage(document, document.images[path.toInt()], source, paged = true) })
                 }
-                else LazyColumn(state = list, modifier = Modifier.weight(1f).fillMaxWidth().testTag("wiki-article-list").onGloballyPositioned { viewport = it.boundsInWindow() }, contentPadding = PaddingValues(horizontal = appearance.margin.dp, vertical = 12.dp),
+                else LazyColumn(state = list, modifier = Modifier.weight(1f).fillMaxWidth().testTag("wiki-article-list").onGloballyPositioned { encounterViewport.viewport = it.boundsInWindow() }, contentPadding = PaddingValues(horizontal = appearance.margin.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(appearance.paragraphSpacing.dp)) {
                     item(key = "source") {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

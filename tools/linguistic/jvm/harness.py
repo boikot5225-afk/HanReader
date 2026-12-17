@@ -3,6 +3,7 @@ import argparse
 from hashlib import sha256
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -15,9 +16,11 @@ CACHE = Path(os.getenv("AMAUTA_JVM_CACHE", Path.home() / ".cache/amauta-jvm")).e
 LOCK = HERE / "dependencies.sha256"
 LANGS = {"en": "en", "es": "es", "zh": "zh", "mega": "en", "long": "zh", "death": "zh"}
 SOURCES = {
+    "": "CardHistory CardLearning ReviewSchedule RussianText",
     "ai": "TranslationReview",
     "lang": "Alphabetic ContextRules SentenceBoundary",
-    "reader": "AdaptiveUnits",
+    "reader": ("AdaptiveUnits AdaptiveHints AdaptiveCards EncounterPolicy DictionaryHint "
+               "ChapterRecall ChapterMeanings ContextMeanings PhraseBounds ReadingReview StudyStages"),
     "en": "EnDictionary EnEngine EnForms EnSenseEvidence EnglishContext NarrativeContext",
     "es": "EsEngine EsGrammar EsHyphenator SortedTsv",
     "zh": "Palladius Polyphones ZhDictionary ZhNumbers ZhRules ZhScript ZhSegmenter",
@@ -51,14 +54,65 @@ def slice_sources(work):
     lang = (SRC / "lang/LanguageModule.kt").read_text(encoding="utf-8")
     model = (SRC / "reader/ReaderModel.kt").read_text(encoding="utf-8")
     vocab = (SRC / "reader/BookVocabulary.kt").read_text(encoding="utf-8")
+    familiarity = (SRC / "reader/WordFamiliarity.kt").read_text(encoding="utf-8")
+    practice = (SRC / "WordPractice.kt").read_text(encoding="utf-8")
+    storage = (SRC / "Storage.kt").read_text(encoding="utf-8")
+    ai = (SRC / "ai/AiStorage.kt").read_text(encoding="utf-8")
+    history = (SRC / "reader/WordHistory.kt").read_text(encoding="utf-8")
+    summary = (SRC / "reader/ChapterSummary.kt").read_text(encoding="utf-8")
+    ruby = (SRC / "reader/RubyText.kt").read_text(encoding="utf-8")
+    sheet = (SRC / "reader/WordSheet.kt").read_text(encoding="utf-8")
+    wiki = (SRC / "reader/WikipediaAi.kt").read_text(encoding="utf-8")
+    components = (SRC / "Components.kt").read_text(encoding="utf-8")
+
+    def declaration(source, start, end="\n\n"):
+        index = source.index(start)
+        return source[index:source.index(end, index)] + "\n"
+
+    def without_room(content):
+        return re.sub(r"@(?:PrimaryKey|ColumnInfo)(?:\([^)]*\))?\s*", "", content)
+
     files = {
-        "LanguageModule.kt": lang[:lang.index("    val JAPANESE = LanguageInfo(")] + "}\n",
-        "ReaderModel.kt": (
-            model[:model.index("    override fun isReadingQuery(")]
-            + model[model.index("    override fun analyze(bookId:"):model.index("/** A footnote mark")]
-            + "object ChapterBuilder {\n"
-            + model[model.index("    internal fun insideReading("):model.index("    fun sentence(")]
+        "WordCard.kt": (
+            "package com.hanreader.app\n"
+            + without_room(declaration(storage, "data class WordCard("))
+            + declaration(components, "fun WordCard.isLearned()", "\n")
+        ),
+        "AiCheck.kt": (
+            "package com.hanreader.app.ai\n"
+            + without_room(declaration(ai, "data class AiCheck(", "@Dao"))
+        ),
+        "ReaderHistory.kt": (
+            "package com.hanreader.app.reader\n"
+            + "import com.hanreader.app.lang.*\nimport com.hanreader.app.zh.TokenKind\n"
+            + "import java.security.MessageDigest\n"
+            + declaration(wiki, "internal data class WikiVisibleSpan(")
+            + declaration(summary, "data class SummaryItem(")
+            + declaration(summary, "object ChapterSummary {", "\n}\n") + "\n}\n"
+            + declaration(ruby, "internal fun glossOf(")
+            + declaration(sheet, "internal fun idiomKind(")
+            + without_room(declaration(history, "data class ReadingFragment("))
+            + without_room(declaration(history, "data class WordEncounter("))
+            + declaration(history, "data class EncounterSource(", "internal class WordHistorySession")
+        ),
+        "WordPractice.kt": (
+            "package com.hanreader.app\n"
+            + practice[practice.index("import org.json.JSONArray"):practice.index("    fun hasContext(")]
             + "}\n"
+        ),
+        "WordFamiliarity.kt": (
+            "package com.hanreader.app.reader\n"
+            + familiarity[familiarity.index("enum class FamiliarityLevel"):familiarity.index("@Composable")]
+        ),
+        "LanguageModule.kt": lang[:lang.index("    val JAPANESE = LanguageInfo(")] + "    var current = ENGLISH\n}\n",
+        "ReaderModel.kt": (
+            model[:model.index("    override fun isReadingQuery(")].replace(
+                "import android.content.Context", "import android.content.Context\n"
+                "import com.hanreader.app.lang.SentenceBoundary as Sentences"
+            )
+            + model[model.index("    override fun analyze(bookId:"):model.index("object ChapterBuilder {")]
+            + "object ChapterBuilder {\n"
+            + declaration(model, "    private val SENTENCE_END", "/** How much of a chapter")
             + model[model.index("object KnownExpansion {"):model.index("/**\n * Decides whether a token")]
         ),
         "BookVocabulary.kt": (
@@ -121,13 +175,20 @@ def main():
     commands = parser.add_subparsers(dest="action", required=True)
     commands.add_parser("compile")
     commands.add_parser("review")
-    run = commands.add_parser("run")
-    run.add_argument("corpus", type=Path)
-    run.add_argument("output", type=Path)
-    run.add_argument("keys", nargs="*", metavar="[LANG:]KEY")
+    commands.add_parser("adaptive")
+    for action in ("run", "reading"):
+        run = commands.add_parser(action)
+        run.add_argument("corpus", type=Path)
+        run.add_argument("output", type=Path)
+        run.add_argument("keys", nargs="*", metavar="[LANG:]KEY")
     args = parser.parse_args()
     if args.action == "review":
         subprocess.run(["java", "-cp", compile_engine(), "com.hanreader.app.ai.ReviewCasesKt"], check=True)
+        return
+    if args.action == "adaptive":
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run(["java", "-Xmx3g", "-cp", compile_engine(), "com.hanreader.app.reader.AdaptiveCasesKt",
+                            MAIN / "assets", Path(tmp) / "data"], check=True)
         return
     if args.action == "compile":
         print(compile_engine())
@@ -139,11 +200,14 @@ def main():
         work = Path(tmp)
         command = ["java", "-Xmx3g", "-cp", cp, "com.hanreader.app.reader.RunKt",
                    MAIN / "assets", work / "data"]
+        suffix = ".reading.tsv" if args.action == "reading" else ".tsv"
+        if args.action == "reading":
+            command.append("--reading")
         for name, (lang, source) in jobs.items():
-            command.extend([lang, source, work / (name + ".tsv")])
+            command.extend([lang, source, work / (name + suffix)])
         subprocess.run(command, check=True)
         for name in jobs:
-            (work / (name + ".tsv")).replace(args.output / (name + ".tsv"))
+            (work / (name + suffix)).replace(args.output / (name + suffix))
 
 
 if __name__ == "__main__":

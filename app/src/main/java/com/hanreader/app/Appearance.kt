@@ -271,7 +271,9 @@ data class Appearance(
     /** Spanish: the variant whose regional senses come first (Spain, Latin America) or none. */
     val esVariant: com.hanreader.app.es.EsVariant = com.hanreader.app.es.EsVariant.ANY,
     val profile: ReadingProfile? = null,
-    val pinyinMode: PinyinMode = PinyinMode.ALL
+    val pinyinMode: PinyinMode = PinyinMode.ALL,
+    /** Only a direct tap in the book. Range selections and notes keep the full sheet. */
+    val compactDictionary: Boolean = profile != ReadingProfile.INTENSIVE
 ) {
     fun hanFontFor(spec: ThemeSpec): HanFont =
         if (com.hanreader.app.lang.Languages.current.readingTitle != null) hanFont?.takeIf { !it.latin } ?: spec.defaultHanFont
@@ -356,7 +358,7 @@ internal class AppearancePreferences(context: Context) {
             ReadingProfile.FREE -> Appearance(pinyinMode = PinyinMode.OFF, markContextSenses = false,
                 glossFade = false, chapterSummary = false)
             ReadingProfile.ADAPTIVE -> Appearance(gloss = GlossMode.UNKNOWN, pinyinMode = PinyinMode.UNKNOWN)
-            ReadingProfile.INTENSIVE -> Appearance(gloss = GlossMode.UNKNOWN, glossFade = false)
+            ReadingProfile.INTENSIVE -> Appearance(gloss = GlossMode.UNKNOWN, glossFade = false, compactDictionary = false)
         }
         val prefix = profile?.let { "${it.name}." }.orEmpty()
         return common.copy(
@@ -370,7 +372,8 @@ internal class AppearancePreferences(context: Context) {
             gloss = GlossMode.entries.firstOrNull { it.name == p.getString(prefix + "gloss", null) } ?: d.gloss,
             tones = ToneColors.entries.firstOrNull { it.name == p.getString(prefix + "tones", null) } ?: d.tones,
             glossFade = p.getBoolean(prefix + "glossFade", d.glossFade),
-            chapterSummary = p.getBoolean(prefix + "chapterSummary", d.chapterSummary)
+            chapterSummary = p.getBoolean(prefix + "chapterSummary", d.chapterSummary),
+            compactDictionary = p.getBoolean(prefix + "compactDictionary", d.compactDictionary)
         )
     }
 
@@ -403,6 +406,7 @@ internal class AppearancePreferences(context: Context) {
             putString(prefix + "tones", next.tones.name)
             putBoolean(prefix + "glossFade", next.glossFade)
             putBoolean(prefix + "chapterSummary", next.chapterSummary)
+            putBoolean(prefix + "compactDictionary", next.compactDictionary)
             putString("esVariant", next.esVariant.name)
             apply()
         }

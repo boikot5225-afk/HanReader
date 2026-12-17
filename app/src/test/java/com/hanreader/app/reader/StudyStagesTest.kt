@@ -27,12 +27,12 @@ class StudyStagesTest {
         assertEquals(StudyStage.LEARNED, StudyStages.of(fresh.copy(intervalDays = 30, successfulReviews = 5, introducedAt = 1)))
     }
 
-    @Test fun lookingUpAWordWithoutItsHintBringsTheReviewWithinADay() {
+    @Test fun requestingAnEarlierReviewKeepsRecognitionProgress() {
         val recall = card().copy(successfulReviews = 3, intervalDays = 7, introducedAt = 1, nextReviewAt = 7 * day)
-        assertEquals(day, StudyStages.peeked(recall, 0)!!.nextReviewAt)
-        assertEquals(3, StudyStages.peeked(recall, 0)!!.successfulReviews)
-        assertNull(StudyStages.peeked(card(), 0))
-        assertNull(StudyStages.peeked(recall.copy(nextReviewAt = day / 2), 0))
+        assertEquals(day, StudyStages.earlierReview(recall, 0)!!.nextReviewAt)
+        assertEquals(3, StudyStages.earlierReview(recall, 0)!!.successfulReviews)
+        assertNull(StudyStages.earlierReview(card(), 0))
+        assertNull(StudyStages.earlierReview(recall.copy(nextReviewAt = day / 2), 0))
         assertFalse(StudyStages.canConfirm(recall, 0))
     }
 

@@ -192,26 +192,22 @@ class ReaderViewModel @JvmOverloads constructor(app: Application,
         .map { StudyStages.hints(it) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
-    /** «Помню / Забыл» from the text: a recognition review of [card]. */
-    fun gradeInText(card: WordCard, remembered: Boolean) {
-        viewModelScope.launch {
-            db.withTransaction {
-                val now = System.currentTimeMillis()
-                val fresh = cards.getById(card.id) ?: return@withTransaction
-                if (remembered && !StudyStages.canConfirm(fresh, now)) return@withTransaction
-                cards.update(com.hanreader.app.CardHistory.rate(fresh, remembered, now, com.hanreader.app.ReviewMode.RECOGNITION))
-                db.statsDao().addReview(com.hanreader.app.lang.LanguageDays.key(ReadingStats.today()))
-            }
+    /** Opening a dictionary entry is an encounter, not a spaced review. */
+    internal fun reviewInText(card: WordCard, answer: ReadingAnswer, recallOpportunity: Boolean, done: (String) -> Unit) {
+        if (card.language != com.hanreader.app.lang.Languages.current.tag || card.language != lang) {
+            done("Язык чтения изменился. Открой слово ещё раз.")
+            return
         }
-    }
-
-    /** The reader looked up a word whose hint is gone: its review comes within a day. */
-    fun peekedInText(card: WordCard) {
+        val day = com.hanreader.app.lang.LanguageDays.key(ReadingStats.today())
         viewModelScope.launch {
-            db.withTransaction {
-                val fresh = cards.getById(card.id) ?: return@withTransaction
-                StudyStages.peeked(fresh, System.currentTimeMillis())?.let { cards.update(it) }
+            val message = try {
+                db.saveReadingReview(card, answer, recallOpportunity, day)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: android.database.SQLException) {
+                "Не удалось сохранить ответ. Открой слово ещё раз."
             }
+            done(message)
         }
     }
 

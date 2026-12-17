@@ -84,9 +84,9 @@ class ChapterMeanings(
             val key = m.meaning.trim().lowercase() to reading
             val g = acc[key]
             acc[key] = when {
-                g == null -> MeaningGroup(m.meaning.trim(), reading, m.source, 1, p.block, t.start, p.end, ChapterBuilder.sentence(b.text, t.start, p.end))
+                g == null -> MeaningGroup(m.meaning.trim(), reading, m.source, 1, p.block, t.start, p.end, ChapterBuilder.sentence(b.text, t.start, p.end, engine.info.sentenceEnd))
                 m.source.ordinal < g.source.ordinal ->
-                    g.copy(source = m.source, count = g.count + 1, block = p.block, start = t.start, end = p.end, sentence = ChapterBuilder.sentence(b.text, t.start, p.end))
+                    g.copy(source = m.source, count = g.count + 1, block = p.block, start = t.start, end = p.end, sentence = ChapterBuilder.sentence(b.text, t.start, p.end, engine.info.sentenceEnd))
                 else -> g.copy(count = g.count + 1)
             }
         }

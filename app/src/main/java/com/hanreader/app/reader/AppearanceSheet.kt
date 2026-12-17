@@ -131,7 +131,8 @@ internal fun ReadingProfilePicker(a: Appearance) {
             ReadingProfile.ADAPTIVE -> when {
                 a.gloss == GlossMode.OFF -> "Включи перевод над словами ниже, чтобы настроить подсказки по истории чтения."
                 !a.glossFade -> "Подсказки не скрываются по истории чтения."
-                else -> "При повторных встречах перевод иногда скрывается. Нажми на слово, чтобы его увидеть. Отметка «Знаю» остаётся за тобой."
+                !historyEnabled() -> "История встреч отключена. Подсказки учитывают карточки и твои отметки."
+                else -> "Иногда перевод скрывается, чтобы ты мог его вспомнить. Нажми на слово, и подсказка вернётся при следующей встрече с этим значением."
             }
             ReadingProfile.INTENSIVE -> "Читай с подробными подсказками. Для разбора нажми на слово."
         }
@@ -193,7 +194,12 @@ fun AppearanceSheet(onDismiss: () -> Unit, levelText: String? = null, showChapte
                 )
             }
 
-            if (showChapterTools) ReadingProfilePicker(a)
+            if (showChapterTools) {
+                ReadingProfilePicker(a)
+                SwitchRow("Краткий словарь по нажатию", a.compactDictionary) { on ->
+                    AppearanceStore.update { it.copy(compactDictionary = on) }
+                }
+            }
             Section("Перемещение по тексту")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ReadingMode.entries.forEach { m ->
@@ -257,7 +263,6 @@ fun AppearanceSheet(onDismiss: () -> Unit, levelText: String? = null, showChapte
                         "Учитывать историю встреч и обращений к словарю"
                     else "Убирать перевод после ${Appearance.GLOSS_REPEATS} встреч (от места, где начал читать)"
                     SwitchRow(fadeLabel, a.glossFade) { on -> AppearanceStore.update { it.copy(glossFade = on) } }
-                    SwitchRow("Итог главы: слова и выражения, которые стоит проверить", a.chapterSummary) { on -> AppearanceStore.update { it.copy(chapterSummary = on) } }
                 }
                 Text(
                     "Короткая подсказка может не подходить по смыслу. Нажми на слово, чтобы свериться со словарём.",
@@ -265,6 +270,11 @@ fun AppearanceSheet(onDismiss: () -> Unit, levelText: String? = null, showChapte
                 )
             }
 
+            if (showChapterTools) {
+                SwitchRow("Итог главы и повторение в контексте", a.chapterSummary) { on ->
+                    AppearanceStore.update { it.copy(chapterSummary = on) }
+                }
+            }
             if (language == Languages.SPANISH) {
                 Text("Вариант испанского", style = MaterialTheme.typography.bodyLarge)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
