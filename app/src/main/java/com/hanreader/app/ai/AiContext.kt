@@ -5,6 +5,7 @@ import com.hanreader.app.ja.JaScript
 import com.hanreader.app.ja.JaText
 import com.hanreader.app.lang.LanguageModule
 import com.hanreader.app.lang.IN_PHRASE
+import com.hanreader.app.lang.SentenceBoundary
 import com.hanreader.app.reader.*
 import com.hanreader.app.zh.TokenKind
 import com.hanreader.app.zh.isHan
@@ -38,6 +39,16 @@ data class AiFragment(val book: Long, val chapter: Int, val block: Int, val reso
         return AiContext.hash(JSONArray(parts).toString())
     }
     internal fun reviewKey(term: AiTerm, model: String) = AiContext.hash("proposal-review-v1:${key(term, model)}")
+    /** Only text already in this paragraph. Trim the outer window inward at UTF-16 pair boundaries. */
+    private fun focus(term: AiTerm): String {
+        var left = maxOf(0, term.start - 45)
+        var right = minOf(text.length, term.end + 45)
+        if (left > 0 && text[left].isLowSurrogate()) left++
+        if (right < text.length && text[right].isLowSurrogate()) right--
+        return text.substring(left, term.start) + "⟦" + text.substring(term.start, term.end) + "⟧" +
+            text.substring(term.end, right)
+    }
+
     /**
      * The request for this paragraph. Only what the model needs: the lemma when it differs from the
      * word, the sentence only when the word repeats in the paragraph (the paragraph is already sent).
@@ -57,7 +68,7 @@ data class AiFragment(val book: Long, val chapter: Int, val block: Int, val reso
         }
         .put("offsets", "UTF-16 code units, end exclusive, in paragraph")
         .put("terms", JSONArray().apply { terms.forEach { t -> put(JSONObject()
-            .put("term_id", prefix + t.id).put("original", t.original)
+            .put("term_id", prefix + t.id).put("original", t.original).put("focus", focus(t))
             .put("current_translation", t.base).put("start", t.start).put("end", t.end).apply {
                 if (!t.lemma.equals(t.original, ignoreCase = true)) put("lemma", t.lemma)
                 if (text.indexOf(t.original) != text.lastIndexOf(t.original)) put("sentence", t.sentence)
@@ -371,11 +382,16 @@ object AiContext {
         responseRequire(flag != true || suggested != null || pinyin != null,
             AiResponseProblem.VALUE)
         val reviewing = t.id in fragment.review
+        val source = fragment.text.substring(start, end)
+        val expanded = start < t.start || end > t.end
         val state = when {
             translation == null && pinyin == null -> "checked"
             // A definition offered without the flag, an answer moved off its construction, or doubt: the reader decides.
             translation != null && flag == false -> "proposed"
             spanLost -> "proposed"
+            // A short verb gloss can otherwise erase a separate object from the reader's hints.
+            expanded && translation != null &&
+                needsSpanReview(fragment.language, source, translation, unit) -> "proposed"
             reviewing && (confidence != "high" || r.optJSONObject("span") == null || translation != null && flag != true) -> "proposed"
             confidence == "high" -> "accepted"
             // A whole name the dictionary splits is shown at once; only a guess stays a proposal.
@@ -385,8 +401,34 @@ object AiContext {
         val key = if (reviewing) fragment.reviewKey(t, model) else fragment.key(t, model)
         if (unit != null) units[key] = unit
         return AiCheck(key, fragment.book.takeIf { fragment.articleKey == null }, fragment.chapter, fragment.block,
-            fragment.contextHash, t.start, t.end, start, end, fragment.text.substring(start, end), t.base,
-            translation, explanation, confidence, state, articleKey = fragment.articleKey, pinyin = pinyin)
+            fragment.contextHash, t.start, t.end, start, end, source, t.base,
+            translation, explanation, if (spanLost) "low" else confidence, state, articleKey = fragment.articleKey, pinyin = pinyin)
+    }
+
+    // Whole dictionary phrases already requested as one term are not expansions.
+    // Even a plausible idiom stays available for confirmation with its exact source range.
+    private val EN_DETERMINER = Regex("""\p{L}\s+(?:a|an|the|my|your|his|her|its|our|their)\s+\p{L}""", RegexOption.IGNORE_CASE)
+    private val ES_DETERMINER = Regex("""\p{L}\s+(?:el|la|los|las|al|del|un|una|unos|unas|mis?|tus?|sus?|nuestr[oa]s?|vuestr[oa]s?)\s+\p{L}""", RegexOption.IGNORE_CASE)
+
+    private val INTERNAL_NAME = Regex("""\s\p{Lu}\p{Ll}+""")
+
+    private fun needsSpanReview(language: String, source: String, translation: String, unit: String?): Boolean {
+        val gloss = translation.substringBefore('(').trim()
+        if (language == "zh-CN") {
+            // A truncated given name must not become an automatic whole-book substitution.
+            if (unit == "name" && source.length >= 3 && source.all { it.isHan() } &&
+                gloss.none { it.isWhitespace() || it == '-' }) return true
+            // An enumeration suffix alone cannot translate the preceding list of names.
+            if (source.length > 2 && source.endsWith("等人") &&
+                gloss.lowercase().trimEnd('.') in setOf("и др", "и другие", "и прочие")) return true
+            return source.any { it in "“”「」『』" } && gloss.none { it.isWhitespace() }
+        }
+        if (gloss.any { it.isWhitespace() }) return false
+        return when (language) {
+            "en-US" -> EN_DETERMINER.containsMatchIn(source) || INTERNAL_NAME.containsMatchIn(source)
+            "es-ES" -> ES_DETERMINER.containsMatchIn(source) || INTERNAL_NAME.containsMatchIn(source)
+            else -> false
+        }
     }
 
     private val EDGE = Regex("^[\\s\\p{P}\\p{S}]+|[\\s\\p{P}\\p{S}]+$")
@@ -394,13 +436,12 @@ object AiContext {
     private const val FULL = "，。！？：；（）“‘"
 
     /**
-     * Where the model's quote is: its exact text, or the same text with spaces, edge punctuation or
-     * the width of punctuation changed, widened to whole words. It must cover the word and be the
-     * only such place (or the one the model's offsets name). Null: it can't be placed.
+     * Recover offsets only from an exact whole-token quote containing this entire occurrence.
+     * Never round a partial quote to a nearby boundary: that can silently include a different word.
      */
     private fun sourceRange(span: JSONObject, term: AiTerm, fragment: AiFragment): IntRange? {
         val raw = (span.opt("text") as? String)?.replace(EDGE, "") ?: return null
-        if (raw.isEmpty() || raw.length > 180) return null
+        if (raw.isBlank() || raw.length > 180) return null
         val variants = linkedSetOf(raw,
             raw.map { c -> HALF.indexOf(c).let { if (it >= 0) FULL[it] else c } }.joinToString(""),
             raw.map { c -> FULL.indexOf(c).let { if (it >= 0) HALF[it] else c } }.joinToString(""))
@@ -409,7 +450,6 @@ object AiContext {
         if (fragment.language == "zh-CN" && raw.all { it.isHan() || it.isWhitespace() }) {
             variants += raw.filterNot(Char::isWhitespace)
         }
-        val bounds = fragment.boundaries.sorted()
         val candidates = LinkedHashSet<IntRange>()
         for (needle in variants) {
             var from = 0
@@ -417,9 +457,12 @@ object AiContext {
                 val at = fragment.text.indexOf(needle, from)
                 if (at < 0 || at > term.start) break
                 from = at + 1 // Include overlapping occurrences; never silently choose one.
-                val s = bounds.lastOrNull { it <= at } ?: continue
-                val e = bounds.firstOrNull { it >= at + needle.length } ?: continue
-                if (s <= term.start && e >= term.end && e - s <= needle.length + 12) candidates += s until e
+                val end = at + needle.length
+                if (end < term.end || at !in fragment.boundaries || end !in fragment.boundaries) continue
+                if ((at until end).any { i ->
+                        fragment.text[i] in ".!?…。！？;；\n\r" && SentenceBoundary.ends(fragment.text, i)
+                    }) continue
+                candidates += at until end
             }
         }
         if (candidates.size == 1) return candidates.single()

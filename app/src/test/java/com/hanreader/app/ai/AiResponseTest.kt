@@ -183,16 +183,17 @@ class AiResponseTest {
     @Test fun aQuoteThatDoesNotMatchTheWordsExactlyIsRepairedOrLeftOnTheWord() {
         val f = fragment("Él dijo: Mataamigos, otra vez.")
         fun span(text: String) = parse(f, result(f).put("span", JSONObject().put("text", text))).single()
-        // Edge punctuation, punctuation width and a cut word are repaired to whole words.
-        for (text in listOf("Mataamigos，", " Mataamigos.", "Mataamigo")) {
+        // Edge punctuation may differ, but the complete word must be present.
+        for (text in listOf("Mataamigos，", " Mataamigos.")) {
             val row = span(text)
             assertEquals(text, "Mataamigos", row.original); assertEquals("accepted", row.state)
         }
         // A quote that isn't in the text, or doesn't contain the word: the answer stays on the word, for review.
-        for (text in listOf("Mataperros", "otra vez", "")) {
+        for (text in listOf("Mataamigo", "Mataperros", "otra vez", "")) {
             val row = span(text)
             assertEquals("Mataamigos", row.original); assertEquals("Убийца друзей", row.translation)
-            assertEquals("proposed", row.state)
+            assertEquals(text, "proposed", row.state)
+            assertEquals(text, "low", row.confidence)
         }
         // String offsets, a missing flag or confidence do not cost the answer.
         val loose = result(f).put("span", JSONObject().put("text", "Mataamigos").put("start", "0"))
