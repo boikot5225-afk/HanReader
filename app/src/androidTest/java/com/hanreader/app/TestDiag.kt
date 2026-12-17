@@ -47,16 +47,20 @@ internal fun ComposeTestRule.openImportedBook(title: String) {
 }
 
 /** The pager also composes neighbours, including a chapter transition page with a duplicate footer. */
+private fun ComposeTestRule.visibleNode(matcher: androidx.compose.ui.test.SemanticsMatcher): Boolean {
+    val nodes = onAllNodes(matcher).fetchSemanticsNodes()
+    // Reading bounds may trigger a Compose layout pass and must run on the UI thread.
+    return runOnUiThread { nodes.any { !it.boundsInRoot.isEmpty } }
+}
+
 private fun ComposeTestRule.visibleText(text: String, substring: Boolean = false): Boolean =
-    onAllNodes(hasText(text, substring = substring)).fetchSemanticsNodes().any {
-        !it.boundsInRoot.isEmpty
-    }
+    visibleNode(hasText(text, substring = substring))
 
 internal fun ComposeTestRule.turnFirstPage(firstChapter: String, nextChapter: String) {
     // The first layout can still be replaced while the language engine analyses the chapter.
     val coverage = hasContentDescription("Подготовиться к разделу", substring = true)
     fun ready(title: String) = visibleText(title) && visibleText("1 / ", substring = true) &&
-        onAllNodes(coverage).fetchSemanticsNodes().any { !it.boundsInRoot.isEmpty }
+        visibleNode(coverage)
     waitOrExplain("first page of $firstChapter", 60_000) { ready(firstChapter) }
     val crossesChapter = visibleText("1 / 1")
     // Stay clear of the system Back gesture at the screen edge.

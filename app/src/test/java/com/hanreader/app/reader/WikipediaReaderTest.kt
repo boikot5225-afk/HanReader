@@ -75,6 +75,8 @@ class WikipediaReaderTest {
         compose.onNodeWithTag("wiki-article-list").performScrollToIndex(1)
         compose.onNodeWithTag("wiki-block-0").performTouchInput { click(Offset(width * .22f, height * .15f)) }
         compose.onNodeWithText("pista", substring = false).assertExists()
+        // The selected word appears before the translation produced on Dispatchers.Default.
+        await { compose.onAllNodesWithText("улика", substring = false).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("улика", substring = false).assertExists()
         compose.onNodeWithText("А+").performClick()
         compose.onNodeWithText("Весь абзац").performClick()
