@@ -21,9 +21,17 @@ import wave
 
 STATE = Path(os.environ.get("AMAUTA_STATE_DIR", "/var/lib/amauta-gateway"))
 AI_LIMIT = int(os.environ.get("AMAUTA_AI_DAILY", "1000"))
-DEVICE_LIMIT = int(os.environ.get("AMAUTA_DEVICE_DAILY", "250"))
-TOKEN_LIMIT = int(os.environ.get("AMAUTA_DEVICE_TOKENS_DAILY", "500000"))
-VOICE_LIMIT_MS = int(os.environ.get("AMAUTA_DEVICE_VOICE_MINUTES_DAILY", "60")) * 60000
+
+
+def device_limit(name, multiplier=1):
+    # Unset during personal testing. An explicit zero still blocks the service.
+    raw = os.environ.get(name)
+    return None if raw is None else int(raw) * multiplier
+
+
+DEVICE_LIMIT = device_limit("AMAUTA_DEVICE_DAILY")
+TOKEN_LIMIT = device_limit("AMAUTA_DEVICE_TOKENS_DAILY")
+VOICE_LIMIT_MS = device_limit("AMAUTA_DEVICE_VOICE_MINUTES_DAILY", 60000)
 VOICE_BYTES = 5_000_000
 VOICE_MAX_MS = (VOICE_BYTES - 44 + 47) // 48  # mono PCM16, 24 kHz
 MODELS = ("deepseek-flash", "deepseek-v4-flash", "deepseek-v4-pro")
@@ -138,13 +146,17 @@ def reserve(header, service, token_budget):
                        COALESCE(SUM(CASE WHEN device=? THEN tokens+held_tokens END),0)
                 FROM usage WHERE day=? AND service IN (?,?,?)
             """, (device, device, today, *MODELS)).fetchone()
-            if total >= AI_LIMIT or own >= DEVICE_LIMIT or used + token_budget > TOKEN_LIMIT:
+            if (total >= AI_LIMIT
+                    or (DEVICE_LIMIT is not None and own >= DEVICE_LIMIT)
+                    or (TOKEN_LIMIT is not None and used + token_budget > TOKEN_LIMIT)):
                 raise Rejected(429)
             voice_ms = 0
         else:
             row = db.execute("SELECT voice_ms FROM usage WHERE day=? AND device=? AND service=?",
                              (today, device, service)).fetchone()
-            voice_ms = min(VOICE_MAX_MS, VOICE_LIMIT_MS - (row[0] if row else 0))
+            voice_ms = VOICE_MAX_MS
+            if VOICE_LIMIT_MS is not None:
+                voice_ms = min(voice_ms, VOICE_LIMIT_MS - (row[0] if row else 0))
             if voice_ms <= 0:
                 raise Rejected(429)
         db.execute("""

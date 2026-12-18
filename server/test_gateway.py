@@ -97,6 +97,26 @@ class DeviceGateway(unittest.TestCase):
         with g.database() as db:
             self.assertEqual(db.execute("SELECT SUM(tokens) FROM usage WHERE service!='kokoro'").fetchone()[0],10)
 
+    @patch("gateway.upstream", return_value=(b"{}", 500001))
+    def test_personal_testing_preserves_global_cap_and_metering(self, up):
+        token = self.connect()
+        with patch.dict(g.os.environ, {}, clear=True):
+            self.assertIsNone(g.device_limit("AMAUTA_DEVICE_DAILY"))
+        with patch.multiple(g, DEVICE_LIMIT=None, TOKEN_LIMIT=None, VOICE_LIMIT_MS=None):
+            self.post(g.CHAT, self.chat, token)
+            self.post(g.CHAT, self.chat, token)
+            self.post(g.CHAT, self.chat, token, 429)
+            up.return_value = (b"wav", 1000)
+            self.post(g.SPEECH, self.speech, token)
+            with g.database(write=True) as db:
+                db.execute("UPDATE usage SET voice_ms=3600000 WHERE service='kokoro'")
+            self.post(g.SPEECH, self.speech, token)
+            with g.database() as db:
+                self.assertEqual(db.execute("SELECT SUM(tokens), SUM(voice_ms) FROM usage").fetchone(),
+                                 (1000002, 3601000))
+            with patch.object(g, "VOICE_LIMIT_MS", 0):
+                self.post(g.SPEECH, self.speech, token, 429)
+
     @patch("gateway.upstream", return_value=(b"{}", 321))
     def test_quota_shared_across_models_but_not_devices(self, up):
         a, b = self.connect(), self.connect()
