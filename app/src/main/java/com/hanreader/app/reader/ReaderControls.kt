@@ -422,7 +422,7 @@ internal fun ReadAloudBar(r: ReadAloud, onSeek: () -> Unit, modifier: Modifier =
                 Spacer(Modifier.width(6.dp))
                 val left = sleepMinutesLeft(r)
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(if (r.practicePause) "Пауза" else speechRateLabel(r.rate))
+                    Text(if (r.practicePause) "Пауза" else "${r.voiceStatus} · ${speechRateLabel(r.rate)}", style = MaterialTheme.typography.labelSmall, maxLines = 1)
                     Text(
                         "${(r.position + 1).coerceAtMost(r.total)}/${r.total}" + when {
                             left != null -> " · сон $left′"

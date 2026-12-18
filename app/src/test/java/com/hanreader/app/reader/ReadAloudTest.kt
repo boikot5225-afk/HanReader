@@ -41,6 +41,53 @@ class ReadAloudTest {
         TxtBook("第一章\n那天晚上一直在下雨。“你来了？”他问。\n门开了！老板笑了笑……".toByteArray(), "x"), 0, engine
     )
 
+    @Test fun kokoroErrorsNeverEchoNetworkData() {
+        assertFalse(Kokoro.httpError(401).retry)
+        assertTrue(Kokoro.httpError(503).retry)
+        assertTrue(Kokoro.failure(java.net.SocketTimeoutException()).retry)
+        assertFalse(Kokoro.failure(java.io.IOException("secret")).reason.contains("secret"))
+    }
+
+    @Test
+    @Config(shadows = [ManualTtsShadow::class])
+    fun legacyKokoroPausesWithoutSpeakingAndroidAndAutoRetriesNextLine() {
+        val lang = Languages.ENGLISH
+        val key = Kokoro.key(lang)
+        val prefs = app.getSharedPreferences("kokoro", 0)
+        prefs.edit().putString(key, "af_alloy").commit()
+        assertEquals(Kokoro.Mode.STRICT, Kokoro.choice(app, lang).mode)
+        assertEquals(Kokoro.Mode.ANDROID, Kokoro.choice(app, Languages.CHINESE).mode)
+        ShadowTextToSpeech.addLanguageAvailability(Locale.US)
+        val reader = ReadAloud(app, language = lang)
+        val tts = shadowOf(ShadowTextToSpeech.getLastTextToSpeechInstance())
+        try {
+            tts.onInitListener.onInit(TextToSpeech.SUCCESS)
+            shadowOf(Looper.getMainLooper()).idle()
+            val mixed = ChapterBuilder.build(TxtBook("你好。\nHello there.".toByteArray(), "x"), 0, engine)
+            reader.startSentence(mixed, 0, 0)
+            assertTrue(reader.active)
+            assertFalse(reader.playing)
+            assertTrue(reader.message.contains("языка"))
+            reader.resume()
+            assertFalse(reader.playing)
+            assertEquals(0, reader.position)
+            assertNull(tts.lastSpokenText)
+            prefs.edit().putString("mode.$key", "AUTO").commit()
+            reader.voiceChanged()
+            reader.resume()
+            assertTrue(reader.message.contains("Android"))
+            assertEquals("Android", reader.voiceStatus)
+            reader.next()
+            assertTrue(reader.utteranceId.startsWith("net-"))
+            assertEquals("", reader.message)
+            Kokoro.configure(app, lang, Kokoro.Choice(Kokoro.Mode.ANDROID, "af_alloy"))
+            assertEquals(Kokoro.Mode.ANDROID, Kokoro.choice(app, lang).mode)
+        } finally {
+            reader.close()
+            prefs.edit().clear().commit()
+        }
+    }
+
     @Test
     fun switchingLanguagesRestoresEachPlayersSettings() {
         ReadAloud(app, trackAudio = false, language = Languages.SPANISH).let { spanish ->

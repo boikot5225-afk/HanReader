@@ -124,8 +124,18 @@ class ReadAloud internal constructor(
     private var canTrackAudio = trackAudio
     private var recordingFailed = false
     private val voiceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private fun selectedVoice() = if (trackAudio) Kokoro.voice(app, language) else null
-    private var remote = selectedVoice()
+    private fun selectedVoice() = if (trackAudio) Kokoro.choice(app, language) else null
+    private var selection = selectedVoice()
+    private val remote get() = selection?.takeUnless { it.mode == Kokoro.Mode.ANDROID }?.voice
+    private var fallback = false
+    internal var voiceStatus by mutableStateOf("")
+        private set
+    private fun resetFallback() {
+        fallback = false
+        voiceStatus = remote?.substringAfter('_')?.replaceFirstChar { it.uppercase() } ?: "Android"
+        message = ""
+    }
+
     private fun supportsKokoro(text: String) = Kokoro.supports(language, text)
 
     internal fun voiceChanged() {
@@ -135,7 +145,15 @@ class ReadAloud internal constructor(
         discardClips()
         generation++
         tts?.stop()
-        remote = selectedVoice()
+        selection = selectedVoice()
+        resetFallback()
+        if (active && remote != null && sentences.any { it.text.length > 180 }) {
+            val at = sentences.getOrNull(index)
+            sentences = sentences.flatMap(Kokoro::parts)
+            total = sentences.size
+            index = if (at == null) total else Sentences.startAt(sentences, at.block, offset ?: at.start)
+            current = sentences.getOrNull(index)
+        }
         recordingFailed = false
         canTrackAudio = trackAudio
         if (playing) speakCurrent()
@@ -291,7 +309,8 @@ class ReadAloud internal constructor(
 
     private fun begin(chapter: ChapterContent, block: Int, char: Int, fromWord: Boolean) {
         clearPractice()
-        if (!active) remote = selectedVoice()
+        if (!active) selection = selectedVoice()
+        resetFallback()
         if (chapterBlocks !== chapter.blocks) discardClips()
         canTrackAudio = trackAudio && !recordingFailed
         chapterBlocks = chapter.blocks
@@ -371,6 +390,7 @@ class ReadAloud internal constructor(
         val next = index + by
         if (next !in sentences.indices) return
         clearPractice()
+        resetFallback()
         index = next
         offset = null
         if (playing) speakCurrent() else {
@@ -448,6 +468,7 @@ class ReadAloud internal constructor(
     internal fun replaySentence() {
         if (!active || index !in sentences.indices) return
         log("предложение с начала")
+        resetFallback()
         clearPractice()
         offset = null
         message = ""
@@ -495,6 +516,7 @@ class ReadAloud internal constructor(
             completedPasses = 0
             recoveryChunkLimit = null
         }
+        resetFallback()
         index = next
         offset = null
         speakCurrent()
@@ -631,7 +653,11 @@ class ReadAloud internal constructor(
         log("озвучить $index/$total ${TtsLog.snippet(s.text)}" + (if (retrying) " повтор" else "") +
             (if (!ready) " — движок не готов" else "") + (if (reconnectOnResume) " — сначала переподключение" else ""))
         publish()
-        val useRemote = canTrackAudio && remote != null && supportsKokoro(s.text)
+        val useRemote = remote != null && !fallback
+        if (useRemote && !supportsKokoro(s.text)) {
+            kokoroFailure("текст не подходит для выбранного языка или слишком длинный")
+            return
+        }
         if (!useRemote) {
             if (reconnectOnResume) reconnectEngine()
             val engine = tts ?: return
@@ -646,7 +672,7 @@ class ReadAloud internal constructor(
             if (!setVoice(engine)) return
         }
         val maxInput = TextToSpeech.getMaxSpeechInputLength()
-        if (canTrackAudio && (useRemote || sentences[index].text.length <= maxInput)) {
+        if (useRemote || (!fallback && canTrackAudio && sentences[index].text.length <= maxInput)) {
             val clip = clips.values.firstOrNull { it.index == index && it.speech == s }
                 ?: run {
                     // Jumped elsewhere: recordings still queued for other sentences only delay this one.
@@ -660,17 +686,18 @@ class ReadAloud internal constructor(
                 currentClip = clip
                 if (clip.ready) playClip(clip)
                 else {
+                    if (useRemote) voiceStatus = "Загрузка…"
                     log("жду запись ${clip.id} (заказана ${SystemClock.uptimeMillis() - clip.requestedAt} мс назад)")
                     main.postAtTime({
                         if (playing && currentClip === clip && audioPlayer == null)
-                            if (clip.download != null) remoteFailed(clip) else trackedAudioFailed(clip.id, why = "запись не готова за ${RECORDING_TIMEOUT_MS / 1000} с")
+                            if (clip.download != null) remoteFailed(clip, "истекло время ожидания") else trackedAudioFailed(clip.id, why = "запись не готова за ${RECORDING_TIMEOUT_MS / 1000} с")
                     }, audioCallbacks, clip.requestedAt + (if (clip.download != null) 95000L else RECORDING_TIMEOUT_MS))
                 }
                 return
             }
+            if (useRemote) return kokoroFailure("не удалось создать файл озвучки")
             log("запись не удалась — прямая речь")
             canTrackAudio = false
-            if (useRemote) { speakCurrent(); return }
         }
         val engine = tts ?: return
         currentClip = null
@@ -756,16 +783,30 @@ class ReadAloud internal constructor(
         return true
     }
 
-    private fun remoteFailed(clip: Clip) {
+    private fun remoteFailed(clip: Clip, reason: String) {
         if (clips[clip.id] !== clip) return
-        val restart = currentClip === clip
+        val foreground = currentClip === clip
         forget(clip)
-        remote = null
-        if (restart) currentClip = null
-        // The fallback engine may never have been configured during remote playback.
-        message = "Kokoro недоступен. Переключаемся на Android."
+        if (!foreground) return
+        currentClip = null
+        if (playing) kokoroFailure(reason)
+    }
+
+    private fun kokoroFailure(reason: String) {
+        if (audible != null) offset = restartOffset()
+        releasePlayer()
+        discardClips()
+        if (selection?.mode != Kokoro.Mode.AUTO) {
+            pause()
+            voiceStatus = "Kokoro"
+            message = "Kokoro · $reason. ▶ — повторить, ⏭ — пропустить."
+            return
+        }
+        fallback = true
+        voiceStatus = "Android"
+        message = "Kokoro · $reason. До конца фразы звучит Android."
         if (!ready) reconnectOnResume = true
-        if (restart && playing) speakCurrent()
+        speakCurrent()
     }
 
     private fun remoteClip(at: Int, speech: Spoken, voice: String): Clip? {
@@ -775,14 +816,21 @@ class ReadAloud internal constructor(
         clip.download = voiceScope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    val audio = Kokoro.audio(app, voice, speech.text) { isActive }
+                    val audio = try {
+                        Kokoro.audio(app, voice, speech.text) { isActive }
+                    } catch (e: Exception) {
+                        if (e is CancellationException || !Kokoro.failure(e).retry) throw e
+                        kotlinx.coroutines.delay(650)
+                        Kokoro.audio(app, voice, speech.text) { isActive }
+                    }
                     try {
                         ensureActive()
-                        file.writeBytes(audio)
+                        try { file.writeBytes(audio) }
+                        catch (_: java.io.IOException) { throw Kokoro.Failure("не удалось сохранить звук на телефоне") }
                     } finally { if (!isActive) file.delete() }
                 }
             } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { remoteFailed(clip); return@launch }
+            catch (e: Exception) { remoteFailed(clip, Kokoro.failure(e).reason); return@launch }
             if (clips[clip.id] !== clip) return@launch
             clip.ready = true
             clip.sampleRate = 24000
@@ -797,7 +845,7 @@ class ReadAloud internal constructor(
         if (speech.text.length > TextToSpeech.getMaxSpeechInputLength()) return null
         remote?.let { voice ->
             if (supportsKokoro(speech.text)) return remoteClip(at, speech, voice)
-            if (at != index) return null
+            return null
         }
         val engine = tts ?: return null
         engine.setSpeechRate(rate)
@@ -875,12 +923,15 @@ class ReadAloud internal constructor(
 
     private fun trackedAudioFailed(id: String?, keepDirect: Boolean = true, why: String) {
         if (!playing || !isCurrent(id)) return
+        if (currentClip?.download != null) {
+            kokoroFailure(if (why == "в записи тишина") why else "ошибка воспроизведения записи")
+            return
+        }
         val waitingForRecording = clips.values.any { !it.ready }
         log("сбой записи $id: $why → прямая речь${if (keepDirect) " до конца сеанса" else " (только это предложение)"}" +
             (if (waitingForRecording) ", движок будет переподключён" else ""))
         logSpeechFailure(id, why, currentClip)
         if (keepDirect) recordingFailed = true
-        if (currentClip?.download != null) remote = null
         canTrackAudio = false
         releasePlayer()
         discardClips()
@@ -924,8 +975,8 @@ class ReadAloud internal constructor(
                     }
                     val timeline = SpeechTimeline.create(speech, tokensFor(speech), clip.sampleRate,
                         if (clip.usableMarkers) clip.markers else emptyList(), it.duration,
-                        pauses = (analysis as? WavAnalysis.Sound)?.pauses, estimateWords = estimatesSpeechWords)
-                    if (!estimatesSpeechWords && timeline.estimated && nextSpeechPageStart?.invoke(speech) != null) {
+                        pauses = (analysis as? WavAnalysis.Sound)?.pauses, estimateWords = estimatesSpeechWords || clip.download != null)
+                    if (clip.download == null && !estimatesSpeechWords && timeline.estimated && nextSpeechPageStart?.invoke(speech) != null) {
                         // Without word timings, use the page-sized direct requests to follow long sentences.
                         trackedAudioFailed(clip.id, keepDirect = false, why = "нет меток слов для длинного предложения")
                         return@setOnPreparedListener
@@ -933,6 +984,7 @@ class ReadAloud internal constructor(
                     estimatedTracking = timeline.estimated
                     applySpeed(it, clip)
                     it.start()
+                    if (clip.download != null) resetFallback()
                     audioTimeline = timeline
                     followPlayer(it, clip, timeline)
                 } catch (e: IllegalStateException) {

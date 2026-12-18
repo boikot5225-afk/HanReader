@@ -59,12 +59,43 @@ internal object Kokoro {
 
     private fun settings(context: Context) = context.getSharedPreferences("kokoro", Context.MODE_PRIVATE)
     internal fun key(language: LanguageInfo) = if (language == Languages.CHINESE) "voice" else "voice.${language.tag}"
-    fun voice(context: Context, language: LanguageInfo): String? = settings(context).getString(key(language), null)
-        ?.takeIf { it in voicesFor(language) && AmautaDevice.paired(context) }
+    enum class Mode(val label: String) { ANDROID("Android"), STRICT("Kokoro"), AUTO("Авто") }
+    data class Choice(val mode: Mode, val voice: String?)
 
-    fun configure(context: Context, language: LanguageInfo, voice: String?) {
-        require(voice == null || voice in voicesFor(language) && AmautaDevice.paired(context))
-        settings(context).edit().putString(key(language), voice).apply()
+    fun choice(context: Context, language: LanguageInfo): Choice {
+        val prefs = settings(context)
+        val key = key(language)
+        val voice = prefs.getString(key, null)?.takeIf { it in voicesFor(language) }
+        // Existing installations only saved a voice. Never opt them into fallback.
+        val mode = when {
+            voice == null -> Mode.ANDROID
+            else -> Mode.entries.find { it.name == prefs.getString("mode.$key", null) } ?: Mode.STRICT
+        }
+        return Choice(mode, voice)
+    }
+
+    fun configure(context: Context, language: LanguageInfo, choice: Choice) {
+        require(choice.mode == Mode.ANDROID || choice.voice in voicesFor(language) && AmautaDevice.paired(context))
+        val key = key(language)
+        settings(context).edit().putString(key, choice.voice).putString("mode.$key", choice.mode.name).apply()
+    }
+
+    class Failure(val reason: String, val retry: Boolean = false) : Exception(reason)
+
+    fun httpError(code: Int) = when (code) {
+        401, 403 -> Failure("доступ отклонён ($code). Подключи устройство заново")
+        400, 413, 422 -> Failure("сервер отклонил голос или текст ($code)")
+        429, 503 -> Failure("сервер занят ($code)", true)
+        else -> Failure("ошибка сервера HTTP $code", code in 500..599)
+    }
+
+    fun failure(e: Exception) = when (e) {
+        is Failure -> e
+        is java.net.SocketTimeoutException -> Failure("истекло время ожидания", true)
+        is java.net.UnknownHostException -> Failure("адрес сервера недоступен. Проверь сеть", true)
+        is javax.net.ssl.SSLException -> Failure("ошибка защищённого соединения")
+        is java.io.IOException -> Failure("соединение с сервером прервано", true)
+        else -> Failure("не удалось получить аудио")
     }
 
     // The gateway has a single speech slot. Preview, seek and prefetch share it.
@@ -91,7 +122,7 @@ internal object Kokoro {
             }
             file.delete()
         }
-        val token = requireNotNull(AmautaDevice.token(context))
+        val token = AmautaDevice.token(context) ?: throw Failure("подключи устройство к серверу Amauta")
         check(live())
         val connection = URL(AmautaDevice.BASE + "/speech").openConnection() as HttpURLConnection
         val bytes = try {
@@ -107,7 +138,9 @@ internal object Kokoro {
             connection.setFixedLengthStreamingMode(payload.size)
             check(live())
             connection.outputStream.use { it.write(payload) }
-            check(connection.responseCode == 200 && connection.contentType?.startsWith("audio/wav") == true)
+            val code = connection.responseCode
+            if (code != 200) throw httpError(code)
+            if (connection.contentType?.startsWith("audio/wav") != true) throw Failure("сервер не вернул WAV")
             val out = java.io.ByteArrayOutputStream()
             connection.inputStream.use { input ->
                 val buf = ByteArray(16384)
@@ -119,7 +152,7 @@ internal object Kokoro {
                 }
             }
             out.toByteArray().also {
-                check(validAudio(it))
+                if (!validAudio(it)) throw Failure("повреждённая аудиозапись")
             }
         } finally { connection.disconnect() }
         if (live()) runCatching {
