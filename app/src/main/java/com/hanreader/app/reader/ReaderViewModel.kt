@@ -87,9 +87,18 @@ class ReaderViewModel @JvmOverloads constructor(app: Application,
     /** The tag of the language being read: marks, names and meanings are kept per language. */
     private val lang = com.hanreader.app.lang.Languages.current.tag
     private val prefs = app.getSharedPreferences("reader_settings", android.content.Context.MODE_PRIVATE)
-    private val engineDeferred = com.hanreader.app.lang.LanguageEngines.warmUp(app)
-    /** The dictionary alone: chapters, analysis and search need nothing more and start at once. */
-    private val engineCore = com.hanreader.app.lang.LanguageEngines.core(app)
+    @Volatile private var engineLoad = com.hanreader.app.lang.LanguageEngines.load(app)
+    private val engineDeferred get() = dictionary().full
+    private val engineCore get() = dictionary().core
+
+    /** Reacquire only on a new request. A failed load never starts an automatic retry loop. */
+    @Synchronized private fun dictionary(): com.hanreader.app.lang.EngineLoad {
+        if (engineLoad.failed) {
+            engineLoad = com.hanreader.app.lang.LanguageEngines.load(getApplication())
+            observeDictionary(engineLoad)
+        }
+        return engineLoad
+    }
     private val booksDir = File(app.filesDir, "books").apply { mkdirs() }
     val contextAi by lazy { aiOverride ?: com.hanreader.app.ai.ContextAi.get(app) }
 
@@ -345,15 +354,21 @@ class ReaderViewModel @JvmOverloads constructor(app: Application,
     private val _message = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = _message.asStateFlow()
 
-    init {
-        // First the dictionary (milliseconds), then the full engine with Russian, HSK and names.
+    private fun observeDictionary(attempt: com.hanreader.app.lang.EngineLoad) {
         viewModelScope.launch {
-            runCatching { engineCore.await() }.getOrNull()?.let { if (_engine.value == null) _engine.value = it }
-            val full = runCatching { engineDeferred.await() }.getOrNull()
-            _engine.value = full ?: _engine.value
-            // Do not pay to check the Chinese core's temporary English fallbacks before Russian loads.
-            _aiReady.value = full != null
+            val core = runCatching { attempt.core.await() }.getOrNull() ?: return@launch
+            if (engineLoad !== attempt) return@launch
+            _engine.value = core
+            // Never send the Chinese core's temporary English fallbacks for paid checks.
+            val full = runCatching { attempt.full.await() }.getOrNull() ?: return@launch
+            if (engineLoad !== attempt) return@launch
+            _engine.value = full
+            _aiReady.value = true
         }
+    }
+
+    init {
+        observeDictionary(engineLoad)
         // HSK lists were corrected after the level was chosen: mark the same level again with the new data.
         val mark = _levelMark.value
         if (chinese && mark.level > 0 && prefs.getInt("hskData", 1) < HSK_DATA_VERSION) setLevel(mark.system, mark.level) {}
@@ -851,11 +866,16 @@ class ReaderViewModel @JvmOverloads constructor(app: Application,
             failure is kotlinx.coroutines.CancellationException -> "загрузка отменена"
             else -> "ошибка ${failure.javaClass.simpleName}"
         } + " за ${android.os.SystemClock.uptimeMillis() - loadStarted} мс")
-        if (failure is kotlinx.coroutines.CancellationException && failure !is kotlinx.coroutines.TimeoutCancellationException) throw failure
+        // A cancelled shared dictionary load should offer retry; a cancelled reader job must stop.
+        if (failure is kotlinx.coroutines.CancellationException) kotlinx.coroutines.currentCoroutineContext().ensureActive()
         if (generation != loadGeneration) return
         val now = _open.value?.takeIf { it.epub === current.epub } ?: return
         if (failure != null) {
-            loadingFailure(generation, if (failure is kotlinx.coroutines.TimeoutCancellationException) ReaderLoadFailure.TIMEOUT else ReaderLoadFailure.CHAPTER)
+            loadingFailure(generation, when {
+                failure is kotlinx.coroutines.TimeoutCancellationException -> ReaderLoadFailure.TIMEOUT
+                _loadingState.value?.stage == ReaderLoadStage.DICTIONARY -> ReaderLoadFailure.DICTIONARY
+                else -> ReaderLoadFailure.CHAPTER
+            })
             return
         }
         val content = result.getOrThrow()
@@ -1242,7 +1262,12 @@ class ReaderViewModel @JvmOverloads constructor(app: Application,
         val epub = _open.value?.epub ?: return
         _search.value = SearchState(q, emptyList(), running = true)
         searchJob = viewModelScope.launch {
-            val engine = engineCore.await()
+            val engine = runCatching { engineCore.await() }.getOrElse {
+                coroutineContext.ensureActive()
+                _search.value = SearchState(q)
+                _message.value = ReaderLoadFailure.DICTIONARY.label
+                return@launch
+            }
             val found = ArrayList<SearchHit>()
             withContext(Dispatchers.Default) {
                 BookSearch.search(epub, q, engine, onProgress = { done, total ->

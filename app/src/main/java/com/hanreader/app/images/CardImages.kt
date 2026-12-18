@@ -43,7 +43,7 @@ class CardImageStore(val dir: File) {
         private val _revision = MutableStateFlow(0)
         /** Changes whenever any picture changes, so shown pictures reload. */
         val revision = _revision.asStateFlow()
-        private fun bump() { _revision.value++ }
+        internal fun bump() { _revision.value++ }
         fun get(context: Context) = CardImageStore(File(context.applicationContext.filesDir, "card-images"))
         const val SIDE = 640
 

@@ -149,6 +149,7 @@ internal fun WordSheet(
     adaptive: Boolean = false,
     /** A phrase can start before the word the reader tapped. */
     hereKeyAt: ((Int) -> String)? = null,
+    recordLookup: (@Composable (LookupCard) -> Unit)? = null,
 ) {
     var expanded by remember(selection.block, block.text) { mutableStateOf(false) }
     val preview = compact && !expanded
@@ -223,7 +224,7 @@ internal fun WordSheet(
         }
     }
     // A language with an alphabet: the reading the sentence chose (with its meaning, «durmiente#шпала»), else the card's first.
-    val alphaReading = first.pinyin.takeIf { !grouped && '#' in it && (selection.first == selection.last || com.hanreader.app.lang.ContextRules.key(it) == es.firstOrNull()?.entry?.key) } ?: es.firstOrNull()?.entry?.key
+    val alphaReading = japaneseReading ?: first.pinyin.takeIf { !grouped && '#' in it && (selection.first == selection.last || com.hanreader.app.lang.ContextRules.key(it) == es.firstOrNull()?.entry?.key) } ?: es.firstOrNull()?.entry?.key
     val aiExpression = aiCheck?.takeIf { row -> userMeaning == null && aiTranslation != null &&
         (row.original.any(Char::isWhitespace) || tokens.count {
             it.kind == TokenKind.HAN && it.start >= row.start && it.end <= row.end
@@ -249,17 +250,18 @@ internal fun WordSheet(
     val scope = rememberCoroutineScope()
     val isSaved = saveWord in saved
     val sameSense = writingCards[saveWord].orEmpty().any { it.translation == primaryMeaning }
+    // Pronunciation and grammatical information belong to the card headword.
+    val cardReading = if (aiExpression != null) aiExpressionReading else if (zh == null)
+        es.firstOrNull()?.entry?.let { e ->
+            val pronunciation = japaneseReading?.takeIf { word == saveWord } ?: e.pronunciation
+            listOf(pronunciation, e.posLabel).filter { it.isNotEmpty() }.joinToString(" · ")
+        } ?: japaneseReading?.takeIf { word == saveWord }.orEmpty()
+    else reading
+    recordLookup?.invoke(LookupCard(saveWord, cardReading, hint.text.orEmpty()))
     fun save() {
         if (saving || hint.text == null) return
         saving = true
         status = null
-        // Pronunciation and grammatical information belong to the card headword.
-        val cardReading = if (aiExpression != null) aiExpressionReading else if (zh == null)
-            es.firstOrNull()?.entry?.let { e ->
-                val pronunciation = japaneseReading?.takeIf { word == saveWord } ?: e.pronunciation
-                listOf(pronunciation, e.posLabel).filter { it.isNotEmpty() }.joinToString(" · ")
-            } ?: japaneseReading?.takeIf { word == saveWord }.orEmpty()
-        else reading
         onSave(saveWord, cardReading, primaryMeaning, sentence) { result ->
             scope.launch {
                 saving = false

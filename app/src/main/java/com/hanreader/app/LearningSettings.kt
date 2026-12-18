@@ -38,12 +38,12 @@ class LearningSettingsStore(context: Context) {
         )
     }
 
-    fun save(settings: LearningSettings) {
-        prefs.edit()
+    fun save(settings: LearningSettings, synchronous: Boolean = false) {
+        val editor = prefs.edit()
             .putInt("daily_" + settings.language, settings.dailyNewWords)
             .putString("speech_" + settings.language, settings.autoSpeech.name)
             .putBoolean("mixed_" + settings.language, settings.mixedPractice)
             .putFloat("rate_" + settings.language, settings.speechRate)
-            .apply()
+        if (synchronous) check(editor.commit()) else editor.apply()
     }
 }

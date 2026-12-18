@@ -60,4 +60,36 @@ class BackupArchiveTest {
             "card-images/9.jpg" to jpeg, "card-images/../x.jpg" to jpeg))
         assertTrue(odd.cardImages.isEmpty())
     }
+
+    @Test
+    fun bothFormatsBoundMetadataAndRejectMissingBooks() {
+        val backup = Backup(2, emptyList(), emptyList(), emptyList())
+        val json = BackupFormat.encode(backup).toByteArray()
+        val limits = BackupArchive.Limits(json = json.size.toLong() - 1)
+        for (bytes in listOf(json, zip("backup.json" to json))) {
+            assertThrows(BackupFormatException::class.java) { BackupArchive.read(bytes.inputStream(), tmp, limits) }
+        }
+        val library = LibraryBackup(listOf(BookEntity(1, "test", "", "book.txt", 1)), emptyList(), emptyList(), emptyList())
+        val missing = BackupFormat.encode(backup.copy(library = library)).toByteArray()
+        for (bytes in listOf(missing, zip("backup.json" to missing))) {
+            assertThrows(BackupFormatException::class.java) { read(bytes) }
+        }
+    }
+
+    @Test
+    fun expandedFilesEntryCountAndSumAreBoundedAndFailuresRemoveTemporaryData() {
+        val library = LibraryBackup(listOf(BookEntity(1, "test", "", "a.txt", 1)), emptyList(), emptyList(), emptyList())
+        val card = WordCard(id = 7, language = "zh", word = "人", reading = "", translation = "человек", example = "", exampleTranslation = "")
+        val json = BackupFormat.encode(Backup(2, listOf(card), emptyList(), emptyList(), library = library)).toByteArray()
+        val data = ByteArray(120000)
+        val bytes = zip("books/a.txt" to data, "backup.json" to json, "card-images/7.jpg" to data)
+        val exact = BackupArchive.Limits(3, json.size.toLong(), 120000, 120000, 240000L + json.size)
+        assertEquals(120000L, BackupArchive.read(bytes.inputStream(), tmp, exact).cardImages.getValue(7).length())
+        for (limit in listOf(exact.copy(entries = 2), exact.copy(total = exact.total - 1),
+            exact.copy(book = 119999), exact.copy(image = 119999))) {
+            assertThrows(BackupFormatException::class.java) { BackupArchive.read(bytes.inputStream(), tmp, limit) }
+            assertTrue(!tmp.exists())
+        }
+        assertThrows(BackupFormatException::class.java) { read(bytes.copyOf(bytes.size - 1)) }
+    }
 }

@@ -75,6 +75,63 @@ def sync_reader_data(out, source):
     return summary
 
 
+def assign_ranks(by_key, forms, frequencies):
+    """A lower-cased corpus cannot distinguish names, aliases or ambiguous links."""
+    for key, articles in by_key.items():
+        # Don't promote a capitalized homograph (Will) on the strength of "will".
+        has_lower = any(e["w"] == key and not e["c"] for e in articles)
+        for article in articles:
+            allowed = not article["c"] and article["p"] != "name" and (
+                not has_lower or article["w"] == key or (article["w"] == "I" and article["p"] == "pron"))
+            article["f"] = frequencies.get(key, 0) if allowed else 0
+    for surface, links in forms:
+        rank = frequencies.get(surface)
+        if not rank or any(not e["c"] for e in by_key.get(surface, ())):
+            continue
+        targets = {(link["l"], link["p"]) for link in links
+                   if not link["c"] and INFLECTION_TAGS.intersection(link["t"])
+                   and " " not in link["l"] and len(surface) >= 3}
+        if len(targets) != 1:
+            continue
+        lemma, pos = targets.pop()
+        for article in by_key.get(lemma, ()):
+            if article["p"] == pos and pos != "name" and not article["c"] and article["w"] == lemma:
+                article["f"] = min(article["f"] or rank, rank)
+
+
+def write_ranks(out, by_key):
+    ranks = {}
+    for entries in by_key.values():
+        for entry in entries:
+            if entry["c"] or entry["p"] == "name" or not 0 < entry["f"] <= 16000:
+                continue
+            word = entry["w"]
+            ranks[word] = min(ranks.get(word, entry["f"]), entry["f"])
+    with (out / "ranks.tsv").open("w", encoding="utf-8", newline="\n") as stream:
+        for word in sorted(ranks, key=lambda value: value.encode("utf-8")):
+            stream.write(f"{word}\t{ranks[word]}\n")
+
+
+def refresh_ranks(out, source, rows):
+    """Refresh the small level index without rewriting mapped dictionary articles."""
+    manifest = out / "manifest.json"
+    summary = json.loads(manifest.read_text(encoding="utf-8"))
+    if hashlib.sha256(source.read_bytes()).hexdigest() != summary["sources"]["en_50k.txt"]["sha256"]:
+        raise ValueError("Frequency file differs from the dictionary source")
+    def records_from(name):
+        with (out / name).open(encoding="utf-8") as stream:
+            for line in stream:
+                key, value = line.split("\t", 1)
+                yield key, json.loads(value)
+    by_key = {key: [{k: entry[k] for k in ("w", "p", "c")} for entry in articles]
+              for key, articles in records_from("dict.tsv")}
+    assign_ranks(by_key, records_from("forms.tsv"), {word: rank for rank, word, _ in reversed(rows)})
+    write_ranks(out, by_key)
+    data = (out / "ranks.tsv").read_bytes()
+    summary["files"]["ranks.tsv"] = {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+    manifest.write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
 class Builder:
     def __init__(self, frequency_rows):
         self.ranks = {word: rank for rank, word, _ in reversed(frequency_rows)}
@@ -173,11 +230,7 @@ class Builder:
         by_form = defaultdict(list)
         for surface, lemma, pos, tags, exact in sorted(retained):
             by_form[surface].append({"l": lemma, "p": pos, "t": list(tags), "c": exact})
-            rank = self.ranks.get(surface)
-            if rank:
-                for e in by_key.get(lemma, []):
-                    if e["p"] == pos:
-                        e["f"] = min(e["f"] or rank, rank)
+        assign_ranks(by_key, by_form.items(), self.ranks)
         # Russian definitions first; then English-to-Russian translations; names
         # after common words. POS alternatives remain separate, never merged.
         for entries in by_key.values():
@@ -190,16 +243,7 @@ class Builder:
         write("dict.tsv", by_key)
         write("forms.tsv", by_form)
         # Opening a book must not parse every JSON article to discover word levels.
-        ranks = {}
-        for entries in by_key.values():
-            for entry in entries:
-                if entry["c"] or entry["p"] == "name" or not 0 < entry["f"] <= 16000:
-                    continue
-                word = entry["w"]
-                ranks[word] = min(ranks.get(word, entry["f"]), entry["f"])
-        with (out / "ranks.tsv").open("w", encoding="utf-8", newline="\n") as stream:
-            for word in sorted(ranks, key=lambda value: value.encode("utf-8")):
-                stream.write(f"{word}\t{ranks[word]}\n")
+        write_ranks(out, by_key)
         def digest(path):
             sha = hashlib.sha256()
             with path.open("rb") as stream:
@@ -222,11 +266,15 @@ def main():
     parser.add_argument("--out", type=Path, default=Path("app/src/main/assets/en"))
     parser.add_argument("--reader-data", type=Path, default=Path(__file__).resolve().parents[1] / "data/en")
     parser.add_argument("--sync-reader-data", action="store_true", help="Only sync manual/context data into an existing dictionary")
+    parser.add_argument("--refresh-ranks", action="store_true", help="Recalculate levels using existing TSVs and en_50k.txt")
     args = parser.parse_args()
     if args.sync_reader_data:
         print(json.dumps(sync_reader_data(args.out,args.reader_data),ensure_ascii=False,indent=2))
         return
     rows, _ = frequencies(args.sources / "en_50k.txt")
+    if args.refresh_ranks:
+        refresh_ranks(args.out, args.sources / "en_50k.txt", rows)
+        return
     summary = Builder(rows).build(args.sources, args.out)
     notice = Path(__file__).resolve().parents[1] / "data/en/NOTICE.txt"
     (args.out / "NOTICE.txt").write_bytes(notice.read_bytes())

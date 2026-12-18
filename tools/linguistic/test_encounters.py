@@ -39,6 +39,26 @@ class EncounterTests(unittest.TestCase):
             VALUES (?, ?, ?, 'charge', 'charge', ?, ?, ?, 0, ?)""",
             (key, str(book), language, offset, offset + 6, FIRST, unassisted))
 
+    def lookup(self, key, increment=1, word=None, reading=None, meaning=None):
+        self.db.execute(QUERIES["updateLookup"], dict(id=key, increment=increment,
+                                                      word=word, reading=reading, meaning=meaning))
+
+    def test_daily_review_uses_the_same_occurrence_for_a_corrected_phrase(self):
+        self.db.execute("CREATE TABLE book_words(bookId INTEGER, word TEXT, ignored INTEGER)")
+        self.position("a")
+        self.position("b", offset=7)
+        self.lookup("a", 1, "charge up", "verb", "зарядить")
+        self.lookup("b", 1, "charge up", "verb", "зарядить")
+        self.lookup("a", 0, "charge up", "verb", "подзарядить")
+        params = dict(language="en-US", since=0, midnight=FIRST, tomorrow=FIRST + DAY)
+        row = self.db.execute(QUERIES["recentWords"], params).fetchone()
+        self.assertEqual((row["lemma"], row["assistedPlaces"]), ("charge up", 2))
+        query = QUERIES["recentExample"]
+        example = self.db.execute(query, dict(params, lemma="charge up")).fetchone()
+        self.assertEqual((example["lookupReading"], example["lookupMeaning"], example["lookups"]),
+                         ("verb", "подзарядить", 1))
+        self.assertIsNone(self.db.execute(query, dict(params, lemma="charge")).fetchone())
+
     def counts(self, method="adaptiveHistory"):
         row = self.db.execute(QUERIES[method], dict(language="en-US", lemmas="charge")).fetchone()
         return tuple(row[field] for field in ("encounters", "lookups", "unassisted", "unassistedDays"))
@@ -48,7 +68,7 @@ class EncounterTests(unittest.TestCase):
         self.position("a", unassisted=FIRST + 2 * DAY)
         self.assertEqual(self.counts(), (1, 0, 1, 1))
         for _ in range(3):
-            self.db.execute(QUERIES["incrementLookup"], dict(id="a"))
+            self.lookup("a")
         self.assertEqual(self.counts(), (1, 1, 0, 0))
         self.assertEqual(self.counts("familiarity"), (1, 3, 0, 0))
 
@@ -59,7 +79,7 @@ class EncounterTests(unittest.TestCase):
             self.db.execute(QUERIES["markWithoutHint"], dict(id="old", at=FIRST + DAY * day))
         self.assertEqual(self.db.execute("SELECT firstWithoutHint FROM word_encounters").fetchone()[0], FIRST)
         self.position("help", offset=7)
-        self.db.execute(QUERIES["incrementLookup"], dict(id="help"))
+        self.lookup("help")
         self.db.execute(QUERIES["markWithoutHint"], dict(id="help", at=FIRST + 2 * DAY))
         self.assertIsNone(self.db.execute(
             "SELECT firstWithoutHint FROM word_encounters WHERE id = 'help'").fetchone()[0])
@@ -81,7 +101,7 @@ class EncounterTests(unittest.TestCase):
         self.assertIsNone(self.db.execute(query, dict(language="en-US", ids="b")).fetchone())
         args = dict(language="en-US", ids="a")
         self.assertIsNotNone(self.db.execute(query, args).fetchone()["unassistedDay"])
-        self.db.execute(QUERIES["incrementLookup"], dict(id="a"))
+        self.lookup("a")
         self.assertIsNone(self.db.execute(query, args).fetchone()["unassistedDay"])
 
     def test_dictionary_panel_separates_places_taps_and_days(self):
@@ -89,7 +109,7 @@ class EncounterTests(unittest.TestCase):
         self.position("b", offset=7, unassisted=FIRST)
         self.position("c", book=2, unassisted=FIRST + 2 * DAY)
         for _ in range(4):
-            self.db.execute(QUERIES["incrementLookup"], dict(id="a"))
+            self.lookup("a")
         row = self.db.execute(QUERIES["evidence"], dict(language="en-US", lemma="charge")).fetchone()
         self.assertEqual(dict(row), dict(encounters=3, lookups=4, lookupPlaces=1, sources=2,
                                          unassisted=2, unassistedDays=2))

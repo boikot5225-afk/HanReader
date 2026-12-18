@@ -22,7 +22,8 @@ data class ReadingFragment(@PrimaryKey val id: String, val sourceKey: String, va
     indices = [Index("fragmentId"), Index(value = ["language", "lemma"])])
 data class WordEncounter(@PrimaryKey val id: String, val fragmentId: String, val language: String,
     val lemma: String, val original: String, val start: Int, val end: Int, val firstSeen: Long, val lookups: Int = 0,
-    val firstWithoutHint: Long? = null)
+    val firstWithoutHint: Long? = null,
+    val lookupWord: String? = null, val lookupReading: String? = null, val lookupMeaning: String? = null)
 
 data class AdaptiveEncounter(val id: String, val lookups: Int, val unassistedDay: String?)
 
@@ -41,15 +42,15 @@ data class RecentWord(val lemma: String, val todayPlaces: Int, val firstSeen: Lo
 abstract class WordHistoryDao {
     // Lookups have no timestamp. Attribute assisted positions to their first exposure, never to a tap date.
     @Query("""
-        SELECT w.lemma AS lemma, SUM(CASE WHEN w.firstSeen >= :midnight THEN 1 ELSE 0 END) AS todayPlaces,
+        SELECT COALESCE(w.lookupWord, w.lemma) AS lemma, SUM(CASE WHEN w.firstSeen >= :midnight THEN 1 ELSE 0 END) AS todayPlaces,
             MIN(w.firstSeen) AS firstSeen,
             SUM(CASE WHEN w.firstSeen >= :since AND w.lookups > 0 THEN 1 ELSE 0 END) AS assistedPlaces
         FROM word_encounters w
         JOIN reading_fragments f ON f.id = w.fragmentId
         WHERE w.language = :language AND w.firstSeen < :tomorrow AND f.bookId IS NOT NULL
           AND NOT EXISTS (SELECT 1 FROM book_words b
-              WHERE b.bookId = f.bookId AND b.word = w.lemma AND b.ignored = 1)
-        GROUP BY w.lemma
+              WHERE b.bookId = f.bookId AND b.word IN (w.lemma, COALESCE(w.lookupWord, w.lemma)) AND b.ignored = 1)
+        GROUP BY COALESCE(w.lookupWord, w.lemma)
         HAVING MAX(w.firstSeen) >= :midnight OR SUM(CASE WHEN w.firstSeen >= :since AND w.lookups > 0 THEN 1 ELSE 0 END) >= 2
     """)
     abstract suspend fun recentWords(language: String, since: Long, midnight: Long, tomorrow: Long): List<RecentWord>
@@ -57,11 +58,11 @@ abstract class WordHistoryDao {
     @Query("""
         SELECT w.*, f.bookId, f.title, f.chapter, f.chapterTitle, f.textStart, f.text
         FROM word_encounters w JOIN reading_fragments f ON f.id = w.fragmentId
-        WHERE w.language = :language AND w.lemma = :lemma AND w.lookups > 0
+        WHERE w.language = :language AND COALESCE(w.lookupWord, w.lemma) = :lemma AND w.lookups > 0
           AND w.firstSeen >= :since AND w.firstSeen < :tomorrow AND f.bookId IS NOT NULL
           AND NOT EXISTS (SELECT 1 FROM book_words b
-              WHERE b.bookId = f.bookId AND b.word = w.lemma AND b.ignored = 1)
-        ORDER BY w.firstSeen DESC, w.id LIMIT 1
+              WHERE b.bookId = f.bookId AND b.word IN (w.lemma, COALESCE(w.lookupWord, w.lemma)) AND b.ignored = 1)
+        ORDER BY w.lookupWord IS NOT NULL DESC, w.firstSeen DESC, w.id LIMIT 1
     """)
     abstract suspend fun recentExample(language: String, lemma: String, since: Long, tomorrow: Long): RecentExample?
 
@@ -115,13 +116,17 @@ abstract class WordHistoryDao {
     }
     @Insert(onConflict = OnConflictStrategy.IGNORE) abstract suspend fun insertFragments(rows: List<ReadingFragment>)
     @Insert(onConflict = OnConflictStrategy.IGNORE) abstract suspend fun insertEncounters(rows: List<WordEncounter>): List<Long>
-    @Query("UPDATE word_encounters SET lookups = lookups + 1 WHERE id = :id") abstract suspend fun incrementLookup(id: String)
+    // A correction while the sheet is open updates the same occurrence without another tap.
+    @Query("""UPDATE word_encounters SET lookups = lookups + :increment,
+        lookupWord = :word, lookupReading = :reading, lookupMeaning = :meaning
+        WHERE id = :id AND (lookups > 0 OR :increment = 1)""")
+    abstract suspend fun updateLookup(id: String, increment: Int, word: String?, reading: String?, meaning: String?)
     @Query("UPDATE word_encounters SET firstWithoutHint = :at WHERE id = :id AND firstWithoutHint IS NULL AND lookups = 0")
     abstract suspend fun markWithoutHint(id: String, at: Long)
     @Transaction open suspend fun record(batch: EncounterBatch, lookup: Boolean = false) {
         insertFragments(batch.fragments)
         val inserted = insertEncounters(batch.words)
-        if (lookup) batch.words.forEach { incrementLookup(it.id) }
+        if (lookup) batch.words.forEach { updateLookup(it.id, 1, it.lookupWord, it.lookupReading, it.lookupMeaning) }
         else batch.words.forEachIndexed { index, word ->
             if (inserted[index] == -1L) word.firstWithoutHint?.let { markWithoutHint(word.id, it) }
         }

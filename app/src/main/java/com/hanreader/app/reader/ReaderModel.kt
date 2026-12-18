@@ -647,35 +647,39 @@ class ZhEngine(
         /** The dictionary alone, ready in milliseconds: enough to segment and show a chapter. */
         fun core(context: Context): CompletableDeferred<ZhEngine> = synchronized(this) { start(context); core!! }
 
+        /** Take both stages under one lock, even if the first one fails immediately. */
+        internal fun loadBoth(context: Context) = synchronized(this) {
+            start(context)
+            com.hanreader.app.lang.EngineLoad(core!!, full!!)
+        }
+
+        // Caller holds the companion lock. Failed and cancelled attempts are never reused.
         private fun start(context: Context) {
-            if (full != null) return
-            synchronized(this) {
-                if (full != null) return
-                val c = CompletableDeferred<ZhEngine>()
-                val f = CompletableDeferred<ZhEngine>()
-                core = c
-                full = f
-                val app = context.applicationContext
-                scope.launch {
-                    try {
-                        val t = System.nanoTime()
-                        val dict = ZhDictionary.map(lexiconFile(app))
-                        val ms = (System.nanoTime() - t) / 1_000_000
-                        com.hanreader.app.zh.ZhRules.current = runCatching { app.assets.open("zh/context.tsv").use { com.hanreader.app.zh.ZhRules.load(it) } }
-                            .getOrDefault(com.hanreader.app.zh.ZhRules.EMPTY)
-                        val script = runCatching { app.assets.open("zh/script.tsv").use { ZhScript.parse(it) } }.getOrDefault(ZhScript.NONE)
-                        c.complete(ZhEngine(dict, ms, script = script))
-                        val hsk = app.assets.open("zh/hsk.tsv").bufferedReader().useLines { HskLevels.parse(it) }
-                        val ru = app.assets.open("zh/ru.tsv").bufferedReader().useLines { parseRussian(it) }
-                        val ruAi = app.assets.open("zh/ru_ai.tsv").bufferedReader().useLines { parseRussian(it) }
-                        val names = app.assets.open("zh/names.tsv").bufferedReader().useLines { parseNames(it) }
-                        val ruChars = runCatching { app.assets.open("zh/ru_chars.tsv").bufferedReader().useLines { parseRussianChars(it) } }.getOrDefault(emptyMap())
-                        val measures = runCatching { app.assets.open("zh/measure.tsv").bufferedReader().useLines { parseMeasures(it) } }.getOrDefault(emptyMap())
-                        f.complete(ZhEngine(dict, ms, hsk, ru, ruAi, names, script, ruChars, measures))
-                    } catch (e: Throwable) {
-                        c.completeExceptionally(e)
-                        f.completeExceptionally(e)
-                    }
+            if (full?.isCancelled == false && core?.isCancelled == false) return
+            val c = CompletableDeferred<ZhEngine>()
+            val f = CompletableDeferred<ZhEngine>()
+            core = c
+            full = f
+            val app = context.applicationContext
+            scope.launch {
+                try {
+                    val t = System.nanoTime()
+                    val dict = ZhDictionary.map(lexiconFile(app))
+                    val ms = (System.nanoTime() - t) / 1_000_000
+                    com.hanreader.app.zh.ZhRules.current = runCatching { app.assets.open("zh/context.tsv").use { com.hanreader.app.zh.ZhRules.load(it) } }
+                        .getOrDefault(com.hanreader.app.zh.ZhRules.EMPTY)
+                    val script = runCatching { app.assets.open("zh/script.tsv").use { ZhScript.parse(it) } }.getOrDefault(ZhScript.NONE)
+                    c.complete(ZhEngine(dict, ms, script = script))
+                    val hsk = app.assets.open("zh/hsk.tsv").bufferedReader().useLines { HskLevels.parse(it) }
+                    val ru = app.assets.open("zh/ru.tsv").bufferedReader().useLines { parseRussian(it) }
+                    val ruAi = app.assets.open("zh/ru_ai.tsv").bufferedReader().useLines { parseRussian(it) }
+                    val names = app.assets.open("zh/names.tsv").bufferedReader().useLines { parseNames(it) }
+                    val ruChars = runCatching { app.assets.open("zh/ru_chars.tsv").bufferedReader().useLines { parseRussianChars(it) } }.getOrDefault(emptyMap())
+                    val measures = runCatching { app.assets.open("zh/measure.tsv").bufferedReader().useLines { parseMeasures(it) } }.getOrDefault(emptyMap())
+                    f.complete(ZhEngine(dict, ms, hsk, ru, ruAi, names, script, ruChars, measures))
+                } catch (e: Throwable) {
+                    c.completeExceptionally(e)
+                    f.completeExceptionally(e)
                 }
             }
         }
@@ -731,7 +735,7 @@ data class RToken(
     val phraseLemma: String? = null
 ) {
     /** A hint cache distinguishes senses of the same spelling and pronunciation. */
-    val glossKey: String get() = text + "|" + (glossReading ?: pinyin) + (contextMeaning?.let { "|" + it } ?: "")
+    val glossKey: String get() = text + "|" + (glossReading ?: pinyin) + (jaReading?.let { "|" + it } ?: "") + (contextMeaning?.let { "|" + it } ?: "")
 }
 
 /** A reading [text] over characters [from, to) of a token (furigana over one run of kanji). */

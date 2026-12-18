@@ -77,6 +77,11 @@ data class TextOptions(
  */
 data class PreparedText(val text: String, val shown: String, val tokens: List<RToken>)
 
+/** Both stages of one attempt. Most engines use a single deferred for both. */
+internal class EngineLoad(val core: Deferred<LanguageModule>, val full: Deferred<LanguageModule> = core) {
+    val failed: Boolean get() = core.isCancelled || full.isCancelled
+}
+
 interface LanguageModule {
     val info: LanguageInfo
 
@@ -339,6 +344,12 @@ object LanguageEngines {
         val current = Languages.current
         LOADERS.forEach { (l, loader) -> if (l != current) loader.release() }
         return LOADERS[current] ?: LOADERS.getValue(Languages.CHINESE)
+    }
+
+    internal fun load(context: Context): EngineLoad {
+        val loader = loader()
+        return if (loader === LOADERS.getValue(Languages.CHINESE)) com.hanreader.app.reader.ZhEngine.loadBoth(context)
+        else EngineLoad(loader.warmUp(context))
     }
 
     /** The complete module: everything it knows (Chinese: Russian meanings, HSK, names). */

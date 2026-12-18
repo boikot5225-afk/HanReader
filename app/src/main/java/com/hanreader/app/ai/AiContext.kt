@@ -203,7 +203,7 @@ object AiContext {
             val reading = if (chinese) words.filter { it.start >= token.start && it.end <= end }
                 .map { it.pinyin }.filter { it.isNotBlank() }.joinToString(" ").takeIf { it.isNotBlank() }
                 // Japanese: the kana reading of the dictionary form (上: うえ or かみ), when it is written with kanji.
-                else if (engine is JaEngine) engine.reading(token.text)?.takeIf { it != lemma }
+                else if (engine is JaEngine) engine.lemmaReading(token)?.takeIf { it != lemma }
                 else null
             val japaneseWord = engine is JaEngine && end == token.end && original.all(JaScript::isJapanese) && original.any(JaScript::isKanji)
             terms += AiTerm("t_${token.start}_$end", original, lemma,

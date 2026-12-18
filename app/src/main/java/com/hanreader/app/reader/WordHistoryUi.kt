@@ -153,11 +153,16 @@ internal fun TrackWordEncounters(source: EncounterSource, chapter: ChapterConten
     }
 }
 
+/** Exactly the editable fields offered by the dictionary. A missing gloss stays blank. */
+internal data class LookupCard(val word: String, val reading: String, val meaning: String)
+
 @Composable
 internal fun RecordWordLookup(source: EncounterSource, chapter: ChapterContent, engine: LanguageModule,
-    span: WikiVisibleSpan, daoOverride: WordHistoryDao? = null, adaptive: Boolean = false) {
+    span: WikiVisibleSpan, daoOverride: WordHistoryDao? = null, adaptive: Boolean = false, card: LookupCard? = null) {
     val context = LocalContext.current
     val enabled = historyEnabled()
+    val latest by rememberUpdatedState(card?.takeIf { enabled && it.word.isNotBlank() && it.word.length <= 180 &&
+        it.reading.length <= 1024 && it.meaning.length <= 4096 })
     // An opening is an action. Rebuilding a chapter, changing preferences or enabling
     // history inside an already open panel must not manufacture another lookup.
     val block = chapter.blocks.getOrNull(span.block) as? ReaderBlock.Text
@@ -166,8 +171,22 @@ internal fun RecordWordLookup(source: EncounterSource, chapter: ChapterContent, 
         if (!enabled) return@LaunchedEffect
         try {
             withContext(Dispatchers.Default) {
-                (daoOverride ?: LexiconDatabase.get(context).wordHistoryDao()).record(
-                    WordHistory.batch(source, chapter, listOf(span), engine, selection = true, adaptive = adaptive), lookup = true)
+                val dao = daoOverride ?: LexiconDatabase.get(context).wordHistoryDao()
+                val batch = WordHistory.batch(source, chapter, listOf(span), engine, selection = true, adaptive = adaptive)
+                val occurrence = batch.words.singleOrNull() ?: return@withContext
+                val initial = latest
+                val saved = occurrence.copy(lookupWord = initial?.word, lookupReading = initial?.reading,
+                    lookupMeaning = initial?.meaning)
+                dao.record(batch.copy(words = listOf(saved)), lookup = true)
+                if (card != null) {
+                    var previous = initial
+                    snapshotFlow { latest }.collect { update ->
+                        if (update != null && update != previous) {
+                            dao.updateLookup(saved.id, 0, update.word, update.reading, update.meaning)
+                            previous = update
+                        }
+                    }
+                }
             }
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { historyError.value = "Не удалось сохранить историю. Проверь свободное место." }

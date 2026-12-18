@@ -64,6 +64,20 @@ class EnDictionaryTest {
         assertEquals("teacher", dictionary.lookup("teacher’s").form.possessive?.base)
     }
 
+    @Test fun commonWordsDoNotGiveTheirRankToUnrelatedExpressions() {
+        val levels = EnEngine(dictionary).levels
+        for (word in listOf("instrumental case", "set store by", "medical examiner", "myalgic encephalomyelitis")) {
+            assertTrue(word, dictionary.analyses(word).any { it.entry.word == word && it.entry.rank == 0 })
+            assertFalse(word, word in levels.knownAt(6))
+            assertEquals(word, 0, levels.of(word))
+        }
+        for (word in listOf("I", "in", "me", "go", "child")) assertTrue(word, word in levels.knownAt(1))
+        assertEquals(711, dictionary.rankedWords["eye"])
+        assertEquals(2, levels.of("eye"))
+        assertFalse("Will" in levels.knownAt(1))
+        assertTrue("will" in levels.knownAt(1))
+    }
+
     @Test fun pronunciationAndFrequencySurviveCompilation() {
         val entry = dictionary.analyses("go").first { it.entry.word == "go" && it.entry.pos == "verb" }.entry
         assertTrue(entry.pronunciations.isNotEmpty())

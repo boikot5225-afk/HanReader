@@ -80,7 +80,7 @@ class ChapterMeanings(
             val b = chapter.blocks.getOrNull(p.block) as? ReaderBlock.Text ?: continue
             val t = b.tokens.getOrNull(p.token) ?: continue
             val m = at(p.block, t, p.end)
-            val reading = if (zh) t.pinyin else ""
+            val reading = if (zh) t.pinyin else t.jaReading.orEmpty()
             val key = m.meaning.trim().lowercase() to reading
             val g = acc[key]
             acc[key] = when {
@@ -107,7 +107,7 @@ class ChapterMeanings(
         else if (end > t.end) engine.glossShort(t.text, t.pinyin) else engine.glossShort(t)
 
     private fun dictionary(t: RToken, end: Int, inPhrase: Boolean): String? {
-        val reading = t.pinyin.takeIf { it.isNotBlank() && it != IN_PHRASE }
+        val reading = t.jaReading ?: t.pinyin.takeIf { it.isNotBlank() && it != IN_PHRASE }
         return when {
             zh -> engine.cardTranslation(t.text, reading) ?: engine.glossShort(t.text, reading)
             end > t.end -> engine.glossShort(t.text, t.pinyin)

@@ -17,6 +17,8 @@ import com.hanreader.app.ReaderSave
 import com.hanreader.app.WordCard
 import com.hanreader.app.contextSense
 import com.hanreader.app.lang.LanguageModule
+import com.hanreader.app.lang.ContextRules
+import com.hanreader.app.lang.TextOptions
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
@@ -162,13 +164,31 @@ internal fun DailyVocabulary(vm: ReaderViewModel, today: Int, known: Set<String>
     }
 }
 
-private fun draftCard(row: RecentExample, engine: LanguageModule, meaning: String?): ReaderSave {
-    val word = row.encounter.lemma
-    val start = row.encounter.start - row.textStart
-    val end = row.encounter.end - row.textStart
+internal fun draftCard(row: RecentExample, engine: LanguageModule, meaning: String?): ReaderSave {
+    val encounter = row.encounter
+    val word = encounter.lookupWord ?: encounter.lemma
+    val start = encounter.start - row.textStart
+    val end = encounter.end - row.textStart
     require(start >= 0 && end in (start + 1)..row.text.length)
     val sentence = ChapterBuilder.sentence(row.text, start, end, engine.info.sentenceEnd)
-    val contextual = if (engine is ZhEngine) engine.contextSense(word, sentence) else null
-    return ReaderSave(word, engine.reading(word).orEmpty(), meaning ?: contextual ?: engine.cardTranslation(word).orEmpty(),
+    fun draft(reading: String, gloss: String) = ReaderSave(word, reading, gloss,
         sentence, checkNotNull(row.bookId), row.title, row.chapter, row.chapterTitle)
+    // Do not reinterpret a saved reading, a scoped correction or an accepted phrase with today's dictionary.
+    if (encounter.lookupWord != null)
+        return draft(encounter.lookupReading.orEmpty(), encounter.lookupMeaning.orEmpty())
+
+    // Old backups have only offsets. Re-analyse the exact position, not the first matching spelling.
+    val token = engine.chapter(listOf(row.text), TextOptions())(row.text).tokens.firstOrNull {
+        it.start == start && it.end == end && adaptiveUnit(it, engine) == word
+    }
+    val reading = when {
+        token?.jaReading != null && token.text == word -> token.jaReading
+        engine is ZhEngine -> token?.pinyin?.takeIf { it.isNotBlank() }
+        else -> null
+    } ?: engine.reading(word).orEmpty()
+    val contextual = token?.contextMeaning ?: ContextRules.chosen(token?.pinyin)
+        ?: if (engine is ZhEngine) engine.contextSense(word, sentence) else null
+    val gloss = meaning ?: contextual ?: token?.let { engine.glossShort(it) }
+        ?: engine.cardTranslation(word, reading.takeIf { it.isNotEmpty() }).orEmpty()
+    return draft(reading, gloss)
 }

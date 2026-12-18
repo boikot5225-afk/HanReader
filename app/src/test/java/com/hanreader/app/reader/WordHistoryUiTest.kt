@@ -105,6 +105,22 @@ class WordHistoryUiTest {
         assertEquals(WordHistoryStats(1, 2, 1), stats())
     }
 
+    @Test fun correctedMeaningUpdatesOneLookupAndFeedsTheDailyCard() {
+        val card = mutableStateOf(LookupCard("hablar", "гл.", "говорить"))
+        val dao = db.wordHistoryDao()
+        fun example() = runBlocking { dao.recentExample(engine.info.tag, "hablar", 0L, Long.MAX_VALUE) }
+        compose.setContent {
+            RecordWordLookup(source, chapter, engine, WikiVisibleSpan(0, 0, 5), dao, card = card.value)
+        }
+        await { example()?.encounter?.lookupMeaning == "говорить" }
+        compose.runOnIdle { card.value = card.value.copy(meaning = "разговаривать") }
+        await { example()?.encounter?.lookupMeaning == "разговаривать" }
+        val draft = draftCard(checkNotNull(example()), engine, "общее значение")
+        assertEquals("разговаривать", draft.translation)
+        assertEquals("гл.", draft.reading)
+        assertEquals(1, stats().lookups)
+    }
+
     @Test fun expandingAnAdaptiveIdiomFromItsLastWordIsOneOpening() {
         val sentence = "Las elecciones trajeron cola, y el cártel había adoptado otra forma."
         val article = ChapterBuilder.build(TxtBook(sentence.toByteArray(), "Test"), 0, engine)

@@ -10,7 +10,7 @@ enum class ReaderLoadStage(val label: String) {
 }
 
 enum class ReaderLoadFailure(val label: String) {
-    FILE("Не удалось открыть книгу."), CHAPTER("Не удалось подготовить главу."),
+    DICTIONARY("Не удалось загрузить словарь."), FILE("Не удалось открыть книгу."), CHAPTER("Не удалось подготовить главу."),
     PAGES("Не удалось подготовить страницы."), TIMEOUT("Подготовка заняла слишком много времени.")
 }
 

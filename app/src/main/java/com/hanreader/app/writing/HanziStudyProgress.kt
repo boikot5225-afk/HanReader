@@ -256,10 +256,10 @@ internal class HanziProgressStore(context: Context, script: WritingScript = Writ
     fun restore(backup: HanziBackup) = synchronized(inkLock) {
         val editor = storage.edit().clear()
         backup.profiles.forEach { (sign, json) -> if (sign.isNotEmpty() && decode(json) != null) editor.putString(sign, json) }
-        editor.commit()
+        check(editor.commit())
         val parts = partStorage.edit().clear()
         backup.parts.forEach { (part, json) -> if (part.isNotEmpty() && decodePart(json) != null) parts.putString(part, json) }
-        parts.commit()
+        check(parts.commit())
         inkDir.deleteRecursively()
         backup.ink.forEach { (sign, json) ->
             val drawing = runCatching { JSONArray(json) }.getOrNull() ?: return@forEach

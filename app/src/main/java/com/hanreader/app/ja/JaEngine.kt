@@ -51,7 +51,7 @@ class JaEngine(val dictionary: JaDictionary, tokenizer: Tokenizer, override val 
             JaWord.Kind.OTHER -> TokenKind.OTHER
         }
         val word = kind == TokenKind.HAN
-        if (word) synchronized(cache) { if (w.surface !in cache) cache[w.surface] = w.copy(start = 0, end = w.surface.length) }
+        // Do not cache a paragraph's reading or part of speech as the isolated word.
         RToken(w.surface, if (word) w.lemma else "", kind, w.start, w.end,
             word && (dictionary.contains(w.lemma) || dictionary.contains(w.surface)),
             ruby = if (word) JaText.furigana(w.surface, w.reading).map { Ruby(it.from, it.to, it.text) } else emptyList(),
@@ -109,7 +109,8 @@ class JaEngine(val dictionary: JaDictionary, tokenizer: Tokenizer, override val 
 
     override fun cardAnalyses(tokens: List<RToken>, text: String, a: Int, b: Int): List<LexAnalysis> {
         val surface = text.substring(tokens[a].start, tokens[b].end)
-        return analyses(wordOf(surface))
+        if (a != b) return analyses(wordOf(surface))
+        return analyses(occurrence(tokens[a]))
     }
 
     override fun phraseAt(tokens: List<RToken>, text: String, index: Int): IntRange? = null
@@ -121,22 +122,43 @@ class JaEngine(val dictionary: JaDictionary, tokenizer: Tokenizer, override val 
         return FormNote(grammar, null, "Словарная форма: $lemma. Окончания разобраны по порядку, слева направо.")
     }
 
-    private fun entry(word: String, reading: String?): JaEntry? {
-        val w = wordOf(word)
-        val all = entriesOf(w)
-        return reading?.let { r -> all.firstOrNull { it.word == r || it.reading == r } } ?: all.firstOrNull()
+    // Surface kana may include a copula or conjugation (開いた → 開く). Keep only the
+    // dictionary ending when selecting a sense. Other callers may pass the lemma as a key.
+    private fun withReading(w: JaWord, reading: String?): JaWord {
+        val kana = reading?.takeIf { it.isNotBlank() && it.all(JaScript::isKana) }?.let(JaScript::hiragana) ?: return w
+        val base = JaText.lemmaReading(w.head.copy(surface = w.surface, reading = kana, base = w.lemma))
+            ?: kana
+        return w.copy(reading = kana, lemmaReading = base)
     }
 
-    override fun glossShort(word: String, reading: String?): String? = entry(word, null)?.let { e ->
+    private fun occurrence(token: RToken): JaWord {
+        val isolated = wordOf(token.text)
+        val lemma = token.pinyin.ifBlank { isolated.lemma }
+        val word = if (isolated.lemma == lemma) isolated else isolated.copy(lemma = lemma, lemmaReading = null)
+        return withReading(word, token.jaReading)
+    }
+
+    fun lemmaReading(token: RToken): String? = occurrence(token).let { w ->
+        w.lemmaReading ?: entriesOf(w).firstOrNull()?.reading
+    }
+
+    private fun entry(word: String, reading: String?): JaEntry? =
+        entriesOf(withReading(wordOf(word), reading)).firstOrNull()
+
+    override fun glossShort(token: RToken): String? =
+        token.contextMeaning ?: entriesOf(occurrence(token)).firstOrNull()?.let(::shortEntry)
+
+    override fun glossShort(word: String, reading: String?): String? = entry(word, reading)?.let(::shortEntry)
+
+    private fun shortEntry(e: JaEntry): String? =
         SHORT[e.word + "|" + e.reading] ?: SHORT[e.word] ?: e.russian.firstNotNullOfOrNull(::short)
             ?: e.english.firstOrNull()?.substringBefore(';')?.take(48)
-    }
 
     override fun cardTranslation(word: String, reading: String?): String? =
-        entry(word, null)?.let { it.russian.ifEmpty { it.english }.take(2).joinToString("; ").ifEmpty { null } }
+        entry(word, reading)?.let { it.russian.ifEmpty { it.english }.take(2).joinToString("; ").ifEmpty { null } }
 
     /** A particle, an auxiliary or a sign alone: は, が, です, の. */
-    fun isFunctionWord(word: String): Boolean = wordOf(word).let { w ->
+    fun isFunctionWord(word: String): Boolean = word in PARTICLES || wordOf(word).let { w ->
         w.parts.take(w.core).all { it.pos1 in FUNCTION || it.pos1 == "名詞" && it.pos2 == "非自立" && it.surface in setOf("の", "ん") }
     }
 
@@ -181,6 +203,8 @@ class JaEngine(val dictionary: JaDictionary, tokenizer: Tokenizer, override val 
     }
 
     companion object {
+        // In isolation Kuromoji may treat a particle such as が as a noun.
+        private val PARTICLES = setOf("は", "が", "を", "に", "へ", "と", "の", "も", "で", "か", "ね", "よ")
         private val FUNCTION = setOf("助詞", "助動詞", "記号", "フィラー")
 
         /** Kuromoji's part of speech → the dictionary's. */
@@ -233,14 +257,17 @@ class JaEngine(val dictionary: JaDictionary, tokenizer: Tokenizer, override val 
         @Volatile private var loading: CompletableDeferred<JaEngine>? = null
         fun release() { synchronized(this) { loading = null } }
         fun warmUp(context: Context): CompletableDeferred<JaEngine> = synchronized(this) {
-            loading ?: CompletableDeferred<JaEngine>().also { deferred ->
+            loading?.takeUnless { it.isCancelled } ?: CompletableDeferred<JaEngine>().also { deferred ->
                 loading = deferred
                 scope.launch {
                     runCatching {
                         val start = System.nanoTime()
-                        val tokenizer = async { Tokenizer() }
-                        val dictionary = JaDictionary.load(context)
-                        JaEngine(dictionary, tokenizer.await(), (System.nanoTime() - start) / 1_000_000)
+                        // A tokenizer failure must fail this attempt, not escape the loader's launch.
+                        coroutineScope {
+                            val tokenizer = async { Tokenizer() }
+                            val dictionary = JaDictionary.load(context)
+                            JaEngine(dictionary, tokenizer.await(), (System.nanoTime() - start) / 1_000_000)
+                        }
                     }.fold({ deferred.complete(it) }, { deferred.completeExceptionally(it) })
                 }
             }

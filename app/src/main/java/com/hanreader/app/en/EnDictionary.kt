@@ -40,7 +40,14 @@ data class EnLookup(
 
 /** POS-specific dictionary, attested forms and explicit surface grammar; no contextual guessing. */
 class EnDictionary private constructor(private val words: SortedTsv, private val forms: SortedTsv,
-    val rankedWords: Map<String, Int> = emptyMap(), private val manual: Map<String,List<EnEntry>> = emptyMap()) {
+    private val levelIndex: Map<String, Int>?, private val manual: Map<String,List<EnEntry>> = emptyMap()) {
+    val rankedWords: Map<String, Int> get() = levelIndex.orEmpty()
+
+    // The compact index can be regenerated independently of dict.tsv. Its omissions
+    // are authoritative as well: legacy articles can carry an abbreviation's rank.
+    private fun rank(word: String, embedded: Int): Int =
+        if (levelIndex == null) embedded else levelIndex[word] ?: embedded.takeIf { it > 16_000 } ?: 0
+
     private data class Link(val lemma: String, val pos: String, val tags: Set<String>, val exact: String)
 
     private fun <T> cache() = object : LinkedHashMap<String, T>(256, 0.75f, true) {
@@ -51,7 +58,7 @@ class EnDictionary private constructor(private val words: SortedTsv, private val
 
     private fun entries(key: String): List<EnEntry> = synchronized(wordCache) {
         wordCache.getOrPut(key) {
-            val overlay=manual[key].orEmpty()
+            val overlay = manual[key].orEmpty().map { it.copy(rank = rank(it.word, 0)) }
             val decoded=words.get(key)?.firstOrNull()?.let { json ->
                 JSONArray(json).objects().map { e ->
                     EnEntry(e.getString("w"), e.getString("p"), e.getJSONArray("r").strings(),
@@ -59,7 +66,7 @@ class EnDictionary private constructor(private val words: SortedTsv, private val
                             EnTranslation(it.getString("g"), it.getJSONArray("r").strings())
                         }, e.getJSONArray("i").objects().map {
                             EnPronunciation(it.getString("v"), it.getJSONArray("t").strings())
-                        }, e.optInt("f"), e.optBoolean("c") ||
+                        }, rank(e.getString("w"), e.optInt("f")), e.optBoolean("c") ||
                             (e.getString("w").firstOrNull()?.isUpperCase() == true &&
                                 (e.getJSONArray("r").strings() + e.getJSONArray("e").strings()).any { PROPER_DEFINITION.containsMatchIn(it) }))
                 }
@@ -171,7 +178,7 @@ class EnDictionary private constructor(private val words: SortedTsv, private val
             }.toList().groupBy { EnForms.key(it.word) }
         }
         fun read(dictionary: InputStream, forms: InputStream, rankInput: InputStream? = null, manualInput: InputStream? = null): EnDictionary =
-            EnDictionary(SortedTsv.read(dictionary), SortedTsv.read(forms), rankInput?.let(::ranks).orEmpty(),manualInput?.let(::manual).orEmpty())
+            EnDictionary(SortedTsv.read(dictionary), SortedTsv.read(forms), rankInput?.let(::ranks),manualInput?.let(::manual).orEmpty())
 
         /** Uses the same mmap TSV reader as Spanish; call on a background thread. */
         @Synchronized

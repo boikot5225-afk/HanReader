@@ -37,6 +37,7 @@ data class Backup(
     val hanzi: com.hanreader.app.writing.HanziBackup? = null,
     /** The same for Japanese kanji and kana, kept apart from the hanzi. Null in older copies. */
     val kanji: com.hanreader.app.writing.HanziBackup? = null,
+    internal val stagingDir: java.io.File? = null,
 )
 
 /** Books with their reading positions, bookmarks, highlights and «Не учить» marks. */

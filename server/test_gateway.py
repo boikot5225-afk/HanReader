@@ -96,3 +96,71 @@ class DeviceGateway(unittest.TestCase):
         self.assertEqual(up.call_count,3)
         with g.database() as db:
             self.assertEqual(db.execute("SELECT SUM(tokens) FROM usage WHERE service!='kokoro'").fetchone()[0],10)
+
+    @patch("gateway.upstream", return_value=(b"{}", 321))
+    def test_quota_shared_across_models_but_not_devices(self, up):
+        a, b = self.connect(), self.connect()
+        budget = len(g.encode(self.chat)) + self.chat["max_tokens"]
+        with patch.multiple(g, DEVICE_LIMIT=20, AI_LIMIT=100, TOKEN_LIMIT=budget+300):
+            self.post(g.CHAT,self.chat,a)
+            self.post(g.CHAT,dict(self.chat, model="deepseek-v4-pro"),a,429)
+            self.post(g.CHAT,self.chat,b)
+            self.post(g.CHAT,dict(self.chat, max_tokens=100),a)
+            self.assertEqual(up.call_count,3)
+
+    @patch("gateway.upstream")
+    def test_timeouts_and_missing_usage_keep_reservation(self, up):
+        token = self.connect()
+        budget = len(g.encode(self.chat)) + self.chat["max_tokens"]
+        with patch.multiple(g, DEVICE_LIMIT=20, AI_LIMIT=100, TOKEN_LIMIT=budget*2):
+            up.side_effect = [g.Rejected(422), g.Rejected(504), (b"{}", None)]
+            self.post(g.CHAT,self.chat,token,422)
+            self.post(g.CHAT,self.chat,token,504)
+            self.post(g.CHAT,self.chat,token)
+            self.post(g.CHAT,self.chat,token,429)
+            self.assertEqual(up.call_count,3)
+
+    @patch("gateway.upstream", return_value=(b"wav", 1200))
+    def test_voice_budget_reset_and_last_clip(self, up):
+        a,b = self.connect(), self.connect()
+        with patch.object(g,"VOICE_LIMIT_MS",2000), patch.object(g,"day",return_value=102):
+            self.post(g.SPEECH,self.speech,a)
+            self.post(g.SPEECH,self.speech,a,429)  # would pass the limit
+            self.post(g.SPEECH,self.speech,a,429)  # blocked before synthesis
+            self.post(g.SPEECH,self.speech,b)
+            with patch.object(g,"day",return_value=103):
+                self.post(g.SPEECH,self.speech,a)
+            self.assertEqual(up.call_count,4)
+
+    def test_wav_ms_round_up_and_reject_truncation(self):
+        import io, wave
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as wav:
+            wav.setparams((1,2,24000,0,"NONE","NONE"))
+            wav.writeframes(bytes(48002))
+        self.assertEqual(g.duration_ms(buf.getvalue()), 1001)
+        with self.assertRaises(g.Rejected):
+            g.duration_ms(buf.getvalue()[:-2])
+
+    def test_upgrade_and_parallel_reservations(self):
+        from concurrent.futures import ThreadPoolExecutor
+        header = "Bearer " + self.connect()
+        with g.database(write=True) as db:
+            db.execute("DROP TABLE usage")
+            db.execute("""CREATE TABLE usage(day INTEGER, device INTEGER, service TEXT,
+                requests INTEGER DEFAULT 0, tokens INTEGER DEFAULT 0, PRIMARY KEY(day, device, service))""")
+            db.execute("INSERT INTO usage VALUES (?,1,?,1,200)", (g.day(), g.MODELS[0]))
+        g.init_db()
+        g.init_db()
+        def take(model):
+            try:
+                return g.reserve(header, model, 500)
+            except g.Rejected as err:
+                self.assertEqual(err.status,429)
+                return None
+        with patch.multiple(g, DEVICE_LIMIT=10, AI_LIMIT=20, TOKEN_LIMIT=1100):
+            with ThreadPoolExecutor(3) as pool:
+                held = [x for x in pool.map(take, g.MODELS) if x]
+            self.assertEqual(len(held),1)
+            g.settle(held[0], 340)
+            self.assertIsNotNone(take(g.MODELS[0]))

@@ -74,6 +74,7 @@ class HanReaderApp : android.app.Application() {
     override fun onCreate() {
         super.onCreate()
         CrashLog.install(this)
+        RestoreSession.recover(this)
         TtsLog.install(this)
     }
 }

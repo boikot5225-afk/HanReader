@@ -77,7 +77,7 @@ object ContextMeanings {
                     glossFor[t.text] = m
                     if (t.pinyin.isNotEmpty()) glossFor[t.text + "|" + t.pinyin] = m
                 } else glossFor[if (t.pinyin.isEmpty()) t.text else t.text + "|" + t.pinyin] = m
-                if (t.contextMeaning != null) glossFor[t.glossKey] = m
+                if (t.contextMeaning != null || t.jaReading != null) glossFor[t.glossKey] = m
             }
         }
     }

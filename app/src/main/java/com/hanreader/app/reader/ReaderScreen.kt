@@ -1063,8 +1063,11 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
             meanings = summaryMeanings, tappedAt = tappedHere.toMap(),
             onKnown = vm::setKnown,
             onSave = { item, group, translation, sentence ->
-                val token = (summaryChapter.blocks[item.block] as? ReaderBlock.Text)?.tokens?.getOrNull(item.token)
+                val token = (summaryChapter.blocks[group?.block ?: item.block] as? ReaderBlock.Text)?.tokens?.let { tokens ->
+                    if (group != null) tokens.firstOrNull { it.start == group.start } else tokens.getOrNull(item.token)
+                }
                 val pinyin = if (sumEngine is ZhEngine) (group?.reading ?: token?.pinyin)?.takeIf { it.isNotBlank() }
+                    else if (sumEngine is com.hanreader.app.ja.JaEngine && token != null) sumEngine.lemmaReading(token)
                     else token?.jaReading?.takeIf { token.text == item.key }
                 vm.saveWord(ReaderSave(
                     word = item.key, reading = pinyin ?: sumEngine.reading(item.key).orEmpty(), translation = translation, sentence = sentence,
@@ -1297,8 +1300,6 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
         val wordLocation = AiWordLocation.book(book.entity.id, chapter.index, sel.block, start, end, aiConfig.model, aiConfig.translationStrategy(aiLanguage))
         val feedback by ai.repository.wordFeedback.collectAsState()
         val usage by ai.repository.usage.collectAsState()
-        RecordWordLookup(encounterSource, chapter, eng,
-            WikiVisibleSpan(sel.block, start, end), adaptive = adaptive)
         val target = block.tokens.getOrNull(historyHeadIndex(block.tokens, sel.first))
         val unit = remember(target, eng, adaptive) {
             if (adaptive && target != null) adaptiveRequestKey(block.tokens, sel.first, eng) else null
@@ -1313,6 +1314,10 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
             if (unit != null && target != null && word == adaptiveUnit(target, eng)) requests.markKnown(unit, value)
         }
         WordSheet(
+            recordLookup = { card ->
+                RecordWordLookup(encounterSource, chapter, eng, WikiVisibleSpan(sel.block, start, end),
+                    adaptive = adaptive, card = card)
+            },
             hereKeyAt = { offset -> ContextMeanings.here(book.entity.id, chapter.index, sel.block, offset) },
             compact = appearance.compactDictionary && sel.directTap && sel.first == sel.last,
             adaptive = adaptive,

@@ -31,6 +31,9 @@ internal object WordHistoryBackupFormat {
             put("original", w.original); put("start", w.start); put("end", w.end)
             put("firstSeen", w.firstSeen); put("lookups", w.lookups)
             w.firstWithoutHint?.let { put("firstWithoutHint", it) }
+            w.lookupWord?.let { put("lookupWord", it) }
+            w.lookupReading?.let { put("lookupReading", it) }
+            w.lookupMeaning?.let { put("lookupMeaning", it) }
         }) } })
     }
 
@@ -45,7 +48,10 @@ internal object WordHistoryBackupFormat {
         } }, (0 until words.length()).map { i -> words.getJSONObject(i).run {
             WordEncounter(text("id"), text("fragmentId"), text("language"), text("lemma"), text("original"),
                 int("start"), int("end"), long("firstSeen"), int("lookups"),
-                if (isNull("firstWithoutHint")) null else long("firstWithoutHint"))
+                if (isNull("firstWithoutHint")) null else long("firstWithoutHint"),
+                if (isNull("lookupWord")) null else text("lookupWord"),
+                if (isNull("lookupReading")) null else text("lookupReading"),
+                if (isNull("lookupMeaning")) null else text("lookupMeaning"))
         } }, enabled)
     }
 
@@ -76,6 +82,11 @@ internal object WordHistoryBackupFormat {
                 w.lemma.isBlank() || w.lemma.length > 180 || w.original.isBlank() || w.original.length > 180 ||
                 start < 0 || end <= start || end > f.text.length || w.firstSeen < 0 || w.lookups < 0 ||
                 (w.firstWithoutHint != null && w.firstWithoutHint < 0)) invalid()
+            if (w.lookupWord != null) {
+                if (w.lookups == 0 || w.lookupWord.isBlank() || w.lookupWord.length > 180 ||
+                    w.lookupReading == null || w.lookupReading.length > 1024 ||
+                    w.lookupMeaning == null || w.lookupMeaning.length > 4096) invalid()
+            } else if (w.lookupReading != null || w.lookupMeaning != null) invalid()
             if (f.bookId == null && f.sourceKey.split(':')[1] != w.language.substringBefore('-')) invalid()
             if (f.text.substring(start.toInt(), end.toInt()) != w.original ||
                 w.id != WordHistory.wordId(w.fragmentId, w.start, w.end, w.lemma)) invalid()

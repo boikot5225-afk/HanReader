@@ -121,6 +121,37 @@ class ReaderLoadingTest {
         assertEquals(next, vm.open.value!!.entity.id)
     }
 
+    @Test fun retryReplacesFailedDictionaryAndPublishesTheRecoveredEngine() {
+        val gate = java.util.concurrent.CountDownLatch(1)
+        val unavailable = object : android.content.ContextWrapper(app) {
+            override fun getApplicationContext(): android.content.Context = this
+            override fun getFilesDir(): File {
+                gate.await(20, java.util.concurrent.TimeUnit.SECONDS)
+                throw java.io.IOException("private path")
+            }
+        }
+        com.hanreader.app.en.EnEngine.release()
+        try {
+            com.hanreader.app.en.EnEngine.warmUp(unavailable)
+            val vm = ReaderViewModel(app, bookOpener = { TxtBook("A test.".toByteArray(), "test") })
+            compose.activity.viewModelStore.put("reader", vm)
+            vm.openBook(book())
+            await { vm.loadingState.value?.stage == ReaderLoadStage.DICTIONARY }
+            gate.countDown()
+            await { vm.loadingState.value?.failure == ReaderLoadFailure.DICTIONARY }
+            assertNull(vm.engine.value)
+            assertFalse(vm.aiReady.value)
+            vm.retryLoading()
+            await { vm.open.value?.chapter != null && vm.aiReady.value }
+            assertTrue(vm.engine.value is com.hanreader.app.en.EnEngine)
+            assertNull(vm.loadingState.value)
+            vm.closeBook()
+        } finally {
+            gate.countDown()
+            com.hanreader.app.en.EnEngine.release()
+        }
+    }
+
     @Test fun cancelReturnsImmediatelyAndProviderFailureDoesNotExposeItsMessage() {
         val gate = CompletableDeferred<Unit>()
         val vm = ReaderViewModel(app, bookOpener = { gate.await(); error("private token and book text") })

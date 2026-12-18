@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from build_en_dict import Builder, valid_form_link, sync_reader_data
+from build_en_dict import assign_ranks, Builder, valid_form_link, sync_reader_data
 
 
 class EnglishBuilderTest(unittest.TestCase):
@@ -12,6 +12,20 @@ class EnglishBuilderTest(unittest.TestCase):
         b=Builder([])
         b.add({'word':'Arms','lang_code':'en','pos':'noun','senses':[{'glosses':['английская фамилия']}]},'ru')
         self.assertTrue(next(iter(b.entries.values()))['c'])
+
+    def test_frequency_only_passes_through_unambiguous_inflections(self):
+        def link(lemma, tag, case=""):
+            return {"l": lemma, "p": "noun", "t": [tag], "c": case}
+        words = {key: [{"w": key, "p": "noun", "c": False}] for key in
+                 ("eye", "medical examiner", "mouse", "son", "science", "penny", "pence")}
+        forms = {"i": [link("eye", "alternative")], "me": [link("medical examiner", "alternative")],
+                 "mice": [link("mouse", "plural")], "sons": [link("son", "plural", "SONS")],
+                 "pence": [link("penny", "plural")],
+                 "samples": [link("science", "plural"), link("son", "plural")]}
+        assign_ranks(words, forms.items(), {**dict.fromkeys(forms, 10), "eye": 711})
+        self.assertEqual({k: es[0]["f"] for k, es in words.items()},
+                         {"eye": 711, "medical examiner": 0, "mouse": 10, "son": 0,
+                          "science": 0, "penny": 0, "pence": 10})
 
     def test_plural_links_preserve_man_stems(self):
         self.assertFalse(valid_form_link('men','welshman','noun',{'plural'}))

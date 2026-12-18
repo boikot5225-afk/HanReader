@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Amauta 0.46.0 device gateway. Run all CLI commands as the service user."""
+"""Amauta 0.47.0 device gateway. Run all CLI commands as the service user."""
 import argparse
 from collections import deque
 from contextlib import contextmanager
 import hashlib
 import http.client
 import http.server
+import io
 import json
 import os
 from pathlib import Path
@@ -16,10 +17,15 @@ import sqlite3
 import sys
 import threading
 import time
+import wave
 
 STATE = Path(os.environ.get("AMAUTA_STATE_DIR", "/var/lib/amauta-gateway"))
 AI_LIMIT = int(os.environ.get("AMAUTA_AI_DAILY", "1000"))
-DEVICE_LIMIT = int(os.environ.get("AMAUTA_DEVICE_DAILY", str(AI_LIMIT)))
+DEVICE_LIMIT = int(os.environ.get("AMAUTA_DEVICE_DAILY", "250"))
+TOKEN_LIMIT = int(os.environ.get("AMAUTA_DEVICE_TOKENS_DAILY", "500000"))
+VOICE_LIMIT_MS = int(os.environ.get("AMAUTA_DEVICE_VOICE_MINUTES_DAILY", "60")) * 60000
+VOICE_BYTES = 5_000_000
+VOICE_MAX_MS = (VOICE_BYTES - 44 + 47) // 48  # mono PCM16, 24 kHz
 MODELS = ("deepseek-flash", "deepseek-v4-flash", "deepseek-v4-pro")
 CHAT = "/v1/chat/completions"
 SPEECH = "/v1/speech"
@@ -70,6 +76,13 @@ def init_db():
                 PRIMARY KEY(day,device,service));
         """)
 
+    # Upgrade a 0.46 database in place, including when CLI and service start together.
+    with database(write=True) as db:
+        columns = {row[1] for row in db.execute("PRAGMA table_info(usage)")}
+        for column in ("held_tokens", "voice_ms"):
+            if column not in columns:
+                db.execute(f"ALTER TABLE usage ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0")
+
 
 def issue():
     code = secrets.token_hex(6).upper()
@@ -113,23 +126,60 @@ def revoke(db, device):
     return db.execute("UPDATE device SET hash=NULL WHERE id=? AND hash IS NOT NULL", (device,)).rowcount
 
 
-def reserve(header, service):
-    # Reserve before forwarding. On timeout, the provider may already have charged.
+def reserve(header, service, token_budget):
+    # BEGIN IMMEDIATE serializes the check and debit even across workers.
     with database(write=True) as db:
         device = authorize(db, header)
         today = day()
         if service in MODELS:
-            total, own = db.execute("""
-                SELECT COALESCE(SUM(requests),0), COALESCE(SUM(CASE WHEN device=? THEN requests END),0)
+            total, own, used = db.execute("""
+                SELECT COALESCE(SUM(requests),0),
+                       COALESCE(SUM(CASE WHEN device=? THEN requests END),0),
+                       COALESCE(SUM(CASE WHEN device=? THEN tokens+held_tokens END),0)
                 FROM usage WHERE day=? AND service IN (?,?,?)
-            """, (device, today, *MODELS)).fetchone()
-            if total >= AI_LIMIT or own >= DEVICE_LIMIT:
+            """, (device, device, today, *MODELS)).fetchone()
+            if total >= AI_LIMIT or own >= DEVICE_LIMIT or used + token_budget > TOKEN_LIMIT:
+                raise Rejected(429)
+            voice_ms = 0
+        else:
+            row = db.execute("SELECT voice_ms FROM usage WHERE day=? AND device=? AND service=?",
+                             (today, device, service)).fetchone()
+            voice_ms = min(VOICE_MAX_MS, VOICE_LIMIT_MS - (row[0] if row else 0))
+            if voice_ms <= 0:
                 raise Rejected(429)
         db.execute("""
-            INSERT INTO usage(day,device,service,requests) VALUES (?,?,?,1)
-            ON CONFLICT(day,device,service) DO UPDATE SET requests=requests+1
-        """, (today, device, service))
-    return today, device, service
+            INSERT INTO usage(day,device,service,requests,held_tokens,voice_ms) VALUES (?,?,?,1,?,?)
+            ON CONFLICT(day,device,service) DO UPDATE SET requests=requests+1,
+                held_tokens=held_tokens+excluded.held_tokens, voice_ms=voice_ms+excluded.voice_ms
+        """, (today, device, service, token_budget, voice_ms))
+    return today, device, service, token_budget, voice_ms
+
+
+def settle(reservation, actual):
+    today, device, service, held, voice_ms = reservation
+    if actual is None:
+        return  # Provider omitted billing data. Keep the debit through midnight UTC.
+    if service == "kokoro" and actual > voice_ms:
+        raise Rejected(429)  # Last clip would exceed the remainder. Keep it reserved.
+    with database(write=True) as db:
+        db.execute("""
+            UPDATE usage SET held_tokens=held_tokens-?, tokens=tokens+?, voice_ms=voice_ms-?
+            WHERE day=? AND device=? AND service=?
+        """, (held, actual if held else 0, voice_ms - actual if voice_ms else 0,
+              today, device, service))
+
+
+def duration_ms(raw):
+    # The local adapter writes a canonical WAV with 48 bytes per millisecond.
+    try:
+        with wave.open(io.BytesIO(raw), "rb") as wav:
+            frames = wav.getnframes()
+            if (wav.getparams()[:3] != (1, 2, 24000) or frames < 1
+                    or len(raw) != 44 + frames * 2):
+                raise Rejected(502)
+            return (frames + 23) // 24
+    except (wave.Error, EOFError):
+        raise Rejected(502) from None
 
 
 def encode(data):
@@ -176,25 +226,25 @@ def upstream(path, key, body):
         reply = conn.getresponse()
         if reply.status != 200:
             raise Rejected(reply.status if reply.status in (400, 402, 422, 429, 503) else 502)
-        cap = 5_000_000 if speech else 256_000
+        cap = VOICE_BYTES if speech else 256_000
         raw = reply.read(cap + 1)
         if len(raw) > cap or key.encode() in raw:
             raise Rejected(502)
         if speech:
             if len(raw) <= 44 or raw[:4] != b"RIFF" or raw[8:12] != b"WAVE":
                 raise Rejected(502)
-            return raw, 0
+            return raw, duration_ms(raw)
         result = json.loads(raw)
         choice = result["choices"][0]
         content = choice["message"]["content"]
         if not isinstance(content, str) or key in content:
             raise Rejected(502)
         tokens = (result.get("usage") or {}).get("total_tokens")
-        if type(tokens) is not int or not 0 <= tokens <= 10_000_000:
+        if type(tokens) is not int or not 1 <= tokens <= 10_000_000:
             tokens = None
         reason = "stop" if choice.get("finish_reason") == "stop" else "length"
         return encode({"choices": [{"message": {"content": content}, "finish_reason": reason}],
-                       "usage": {"total_tokens": tokens}}), tokens or 0
+                       "usage": {"total_tokens": tokens}}), tokens
     except TimeoutError:
         raise Rejected(504) from None
     except (OSError, http.client.HTTPException, ValueError, KeyError, IndexError,
@@ -220,7 +270,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/healthz":
-            self._send(200, encode({"service": "amauta-gateway", "version": "0.46.0"}))
+            self._send(200, encode({"service": "amauta-gateway", "version": "0.47.0"}))
         else:
             self._send(404, b"{}")
 
@@ -261,12 +311,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
             raise Rejected(429)
         try:
             key = self.server.credentials[self.path]
-            usage = reserve(header, service)
-            raw, tokens = upstream(self.path, key, body)
-            if tokens:
-                with database(write=True) as db:
-                    db.execute("UPDATE usage SET tokens=tokens+? WHERE day=? AND device=? AND service=?",
-                               (tokens, *usage))
+            # Conservative input estimate includes UTF-8 envelope and chat overhead.
+            budget = len(body) + data["max_tokens"] if self.path == CHAT else 0
+            reservation = reserve(header, service, budget)
+            try:
+                raw, actual = upstream(self.path, key, body)
+            except Rejected as err:
+                if err.status in (400, 402, 422, 429):
+                    settle(reservation, 0)
+                raise  # Timeout or ambiguous failure retains the reservation.
+            settle(reservation, actual)
             return raw
         finally:
             slot.release()
@@ -315,11 +369,12 @@ def main():
     elif args.action == "pair":
         print(issue())
     elif args.action == "list":
-        print("ID status created_UTC service requests_today_UTC reported_tokens_today_UTC")
+        print("ID status created_UTC service requests_today_UTC reported_tokens_today_UTC held_tokens voice_ms_with_holds")
         with database() as db:
             for row in db.execute("""
                 SELECT d.id, CASE WHEN d.hash IS NULL THEN 'revoked' ELSE 'active' END,
-                  datetime(d.created,'unixepoch'), COALESCE(u.service,'-'), COALESCE(u.requests,0), COALESCE(u.tokens,0)
+                  datetime(d.created,'unixepoch'), COALESCE(u.service,'-'), COALESCE(u.requests,0), COALESCE(u.tokens,0),
+                  COALESCE(u.held_tokens,0), COALESCE(u.voice_ms,0)
                 FROM device d LEFT JOIN usage u ON u.device=d.id AND u.day=? ORDER BY d.id,u.service
             """, (day(),)):
                 print(*row)

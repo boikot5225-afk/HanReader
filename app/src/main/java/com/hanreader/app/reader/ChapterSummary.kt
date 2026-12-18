@@ -283,11 +283,11 @@ private fun SummaryRow(
     // The meanings it had in this chapter, the one for the card first; without them, the first place's.
     val top = groups.firstOrNull()?.takeIf { it.meaning.isNotBlank() }
     val pinyin = if (engine is ZhEngine) top?.reading?.takeIf { it.isNotBlank() } ?: t.pinyin.ifBlank { engine.reading(item.key).orEmpty() }
-        else if (t.ruby != null) t.jaReading ?: engine.reading(item.key).orEmpty() else ""
+        else if (t.ruby != null) top?.reading?.takeIf { it.isNotBlank() } ?: t.jaReading ?: engine.reading(item.key).orEmpty() else ""
     val translation = top?.meaning ?: remember(item.key, t, engine) {
         (if (engine is ZhEngine) engine.cardTranslation(t.text, (t.glossReading ?: t.pinyin).takeIf { it.isNotEmpty() }, t.contextMeaning)
-            else if (item.phrase) engine.glossShort(t.text, item.key) else engine.cardTranslation(t.text, t.pinyin.takeIf { it.isNotEmpty() })
-            ?: engine.glossShort(t.text, t.pinyin.takeIf { it.isNotEmpty() })).orEmpty()
+            else if (item.phrase) engine.glossShort(t.text, item.key) else engine.cardTranslation(t.text, t.jaReading ?: t.pinyin.takeIf { it.isNotEmpty() })
+            ?: engine.glossShort(t.text, t.jaReading ?: t.pinyin.takeIf { it.isNotEmpty() })).orEmpty()
     }
     val first = remember(item, block.text, engine) {
         ChapterBuilder.sentence(block.text, t.start, t.start + item.shown.length, engine.info.sentenceEnd)

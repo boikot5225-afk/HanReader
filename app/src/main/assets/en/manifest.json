@@ -33,12 +33,12 @@
       "sha256": "faaffffb17f328b7167ecbaefac2f4db2e512306697e173241ff5020d2867add"
     },
     "ranks.tsv": {
-      "bytes": 211581,
-      "sha256": "fd498d3b0eeaf716af0653272839f3a2c4433f3b9dce19668ace55a461d70b30"
+      "bytes": 164798,
+      "sha256": "b4a77b7df73a31105f4cdb7576762ff3ba90b3d726c0de015fe4a53b5276bf2f"
     },
     "manual.tsv": {
-      "bytes": 715,
-      "sha256": "1f7b3f814bde04633d0e0a73b496e25ae267b0a7e59e376dfcfe0e307f55650e"
+      "bytes": 1668,
+      "sha256": "2415dfb150e5be1812230794407c85dcbba47e004e4862c2f00c4ad4633acaf7"
     },
     "context.tsv": {
       "bytes": 2003,

@@ -754,7 +754,7 @@ class EnEngine(val dictionary: EnDictionary, override val loadMs: Long = 0, priv
         @OptIn(ExperimentalCoroutinesApi::class)
         fun ready(): EnEngine? = loading?.takeIf { it.isCompleted && !it.isCancelled }?.let { runCatching { it.getCompleted() }.getOrNull() }
         fun warmUp(context: Context): CompletableDeferred<EnEngine> = synchronized(this) {
-            loading ?: CompletableDeferred<EnEngine>().also { deferred ->
+            loading?.takeUnless { it.isCancelled } ?: CompletableDeferred<EnEngine>().also { deferred ->
                 loading = deferred
                 scope.launch {
                     runCatching { val start = System.nanoTime(); EnEngine(EnDictionary.load(context), (System.nanoTime() - start) / 1_000_000,

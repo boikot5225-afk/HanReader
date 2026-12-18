@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 data class Language(val tag: String, val title: String)
@@ -175,7 +176,12 @@ class LexiconViewModel(app: Application) : AndroidViewModel(app) {
                 withContext(Dispatchers.IO) {
                     val stream = app.contentResolver.openInputStream(uri)
                         ?: error("Не удалось открыть файл")
-                    stream.use { BackupArchive.read(it, File(app.cacheDir, "restore")) }
+                    stream.use { input ->
+                        RestoreSession.lock.withLock {
+                            val dir = File(app.cacheDir, "restore/" + java.util.UUID.randomUUID())
+                            BackupArchive.read(input, dir).copy(stagingDir = dir)
+                        }
+                    }
                 }
             })
         }
@@ -187,29 +193,7 @@ class LexiconViewModel(app: Application) : AndroidViewModel(app) {
             onDone(runCatching {
                 val db = LexiconDatabase.get(getApplication())
                 withContext(Dispatchers.Default) { WordHistoryBackupFormat.validate(backup.wordHistory, backup.library) }
-                // Book files first, under their own names (a book restored onto the same phone is the same file).
-                backup.library?.let { _ ->
-                    withContext(Dispatchers.IO) {
-                        for ((name, f) in backup.bookFiles) {
-                            val target = File(booksDir, name)
-                            if (!f.renameTo(target)) f.copyTo(target, overwrite = true)
-                        }
-                    }
-                }
-                // The language of every restored book: the copy's record when it has one; copies from
-                // before languages existed have none, so each book's own text decides (a plain
-                // "not recorded means Chinese" would turn old HanReader backups Spanish here).
-                backup.library?.let { lib ->
-                    val tags = lib.books.associate { b ->
-                        b.id to com.hanreader.app.lang.BookLanguages.restoredTag(
-                            lib.languages[b.id],
-                            { runCatching { com.hanreader.app.epub.BookFiles.open(File(booksDir, b.fileName)) }.getOrNull() },
-                        )
-                    }
-                    com.hanreader.app.lang.BookLanguages.replaceAll(getApplication(), tags)
-                }
-                // One transaction: a failure leaves cards, known words and books exactly as before.
-                db.withTransaction {
+                RestoreSession.apply(getApplication(), backup) {
                     dao.replaceAll(backup.cards, backup.examples)
                     backup.sources?.let { dao.insertSourcesStrict(it) }
                     backup.library?.let { lib ->
@@ -245,25 +229,7 @@ class LexiconViewModel(app: Application) : AndroidViewModel(app) {
                         dao.putAll(names)
                     }
                 }
-                backup.library?.let { lib ->
-                    withContext(Dispatchers.IO) {
-                        val keep = lib.books.mapTo(HashSet()) { it.fileName }
-                        booksDir.listFiles()?.forEach { if (it.name !in keep) it.delete() }
-                        // Covers are made again from the books (ids may now name other books).
-                        File(getApplication<Application>().filesDir, "covers").listFiles()?.forEach { it.delete() }
-                        File(getApplication<Application>().cacheDir, "restore").deleteRecursively()
-                    }
-                }
-                // Pictures follow the cards: ids now name the backup's cards, so old pictures go.
-                withContext(Dispatchers.IO) { com.hanreader.app.images.CardImageStore.get(getApplication()).replaceAll(backup.cardImages) }
-                backup.wordHistory?.let { getApplication<Application>().getSharedPreferences("word-history", 0).edit().putBoolean("enabled", it.enabled).apply() }
-                backup.hanzi?.let { withContext(Dispatchers.IO) { com.hanreader.app.writing.HanziProgressStore(getApplication()).restore(it) } }
-                backup.kanji?.let { withContext(Dispatchers.IO) {
-                    com.hanreader.app.writing.HanziProgressStore(getApplication(), com.hanreader.app.writing.WritingScript.JAPANESE).restore(it)
-                } }
-                backup.settings
-                    .filter { s -> com.hanreader.app.lang.Languages.ALL.any { it.tag == s.language } }
-                    .forEach { settingsStore.save(it) }
+                withContext(Dispatchers.IO) { backup.stagingDir?.deleteRecursively() }
                 preferences.value = settingsStore.load(selection.value)
             })
         }

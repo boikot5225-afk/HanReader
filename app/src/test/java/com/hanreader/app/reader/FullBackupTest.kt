@@ -115,6 +115,10 @@ class FullBackupTest {
         app.getSharedPreferences("word-history", 0).edit().putBoolean("enabled", false).commit()
         val historyBefore = runBlocking { db.wordHistoryDao().snapshot() }
         assertTrue(historyBefore.words.isNotEmpty())
+        val cardId = runBlocking { db.cardDao().allCards().first().id }
+        val picture = com.hanreader.app.images.CardImageStore.get(app).file(cardId)
+        picture.parentFile!!.mkdirs()
+        picture.writeText("original")
         val out = File(app.cacheDir, "copy.zip")
         var exported: Result<Int>? = null
         lexicon.exportBackup(Uri.fromFile(out)) { exported = it }
@@ -130,6 +134,7 @@ class FullBackupTest {
         File(app.filesDir, "books/$fileName").delete()
 
         // Restore.
+        picture.writeText("replacement")
         var read: Result<Backup>? = null
         lexicon.readBackup(Uri.fromFile(out)) { read = it }
         waitFor { read != null }
@@ -137,9 +142,26 @@ class FullBackupTest {
         assertEquals(1, backup.library!!.books.size)
         assertEquals(historyBefore.copy(enabled = false), backup.wordHistory)
         var restored: Result<Unit>? = null
+        // Abort at the very end, after the filesystem swaps and preference writes.
+        val sql = db.openHelper.writableDatabase
+        sql.execSQL("CREATE TABLE IF NOT EXISTS amauta_restore (id INTEGER PRIMARY KEY, token TEXT NOT NULL)")
+        sql.execSQL("CREATE TRIGGER fail_restore BEFORE INSERT ON amauta_restore BEGIN SELECT RAISE(ABORT, 'forced'); END")
+        try {
+            lexicon.restoreBackup(backup) { restored = it }
+            waitFor { restored != null }
+            assertTrue(restored!!.isFailure)
+            assertEquals("replacement", picture.readText())
+            assertTrue(!File(app.filesDir, "books/$fileName").exists())
+            assertEquals(null, runBlocking { db.bookDao().get(bookId) })
+            assertTrue(app.getSharedPreferences("word-history", 0).getBoolean("enabled", false))
+        } finally {
+            sql.execSQL("DROP TRIGGER fail_restore")
+        }
+        restored = null
         lexicon.restoreBackup(backup) { restored = it }
         waitFor { restored != null }
         restored!!.getOrThrow()
+        assertEquals("original", picture.readText())
         assertEquals(historyBefore, runBlocking { db.wordHistoryDao().snapshot() })
         assertEquals(false, app.getSharedPreferences("word-history", 0).getBoolean("enabled", true))
         runBlocking { db.wordHistoryDao().record(historyBatch) }

@@ -2,7 +2,9 @@ package com.hanreader.app.ja
 
 import com.atilika.kuromoji.ipadic.Tokenizer
 import com.hanreader.app.ai.AiContext
+import com.hanreader.app.epub.EpubRuby
 import com.hanreader.app.lang.TextOptions
+import com.hanreader.app.reader.ContextMeanings
 import com.hanreader.app.reader.ChapterContent
 import com.hanreader.app.reader.ReaderBlock
 import com.hanreader.app.reader.Ruby
@@ -86,10 +88,52 @@ class JaEngineTest {
         assertEquals("нет", engine.glossShort("ない"))
         assertEquals("ну, что ж", engine.glossShort("まあ"))
         assertEquals("женщина", engine.glossShort("女の人"))
-        assertTrue(engine.glossShort("分だった")!!, engine.glossShort("分だった")!!.startsWith("минута"))
+        // Minutes in 九時十分だった, a share in isolation. Reading a page must not change an isolated lookup.
+        val minute = words.single { it.text == "分だった" }
+        assertTrue(engine.glossShort(minute)!!, engine.glossShort(minute)!!.startsWith("минута"))
+        assertTrue(engine.glossShort("分だった")!!.startsWith("часть"))
         assertEquals("не является — вежливо (じゃないです)", JaText.grammar(engine.wordOf("ことじゃないです")))
         // じゃ in kana: the conjunction «ну», not 邪 «зло».
         assertTrue(engine.cardTranslation("じゃ", null)!!, !engine.cardTranslation("じゃ", null)!!.contains("зло"))
+    }
+
+    @Test fun dictionaryAndCardsRespectExplicitReadingsAcrossLookups() {
+        for ((word, readings) in listOf(
+            "一日" to listOf("ついたち", "いちにち"),
+            "生" to listOf("なま", "き"),
+            "上" to listOf("かみ", "うえ")
+        )) {
+            val isolated = engine.wordOf(word)
+            val glosses = readings.map { kana ->
+                val entry = engine.dictionary.entries(word).first { it.reading == kana }
+                assertEquals(entry.russian.take(2).joinToString("; "), engine.cardTranslation(word, kana))
+                engine.glossShort(word, kana)
+            }
+            assertTrue(glosses.toString(), glosses.none { it.isNullOrBlank() } && glosses.distinct().size == 2)
+            assertEquals(isolated, engine.wordOf(word))
+        }
+        assertEquals(engine.cardTranslation("一日", "ついたち"), engine.cardTranslation("一日", "ツイタチ"))
+        assertEquals(engine.cardTranslation("開く", "ひらく"), engine.cardTranslation("開いた", "ひらいた"))
+    }
+
+    @Test fun twoAuthorReadingsShareALemmaButNotAHintOrCardSense() {
+        val paragraph = "一日。一日。"
+        val tokens = engine.withAuthorRuby(paragraph, engine.tokens(paragraph),
+            listOf(EpubRuby(0, 2, "ついたち"), EpubRuby(3, 5, "いちにち")))
+        val words = tokens.filter { it.text == "一日" }
+        assertEquals(2, words.size)
+        val hints = words.associate { it.glossKey to requireNotNull(engine.glossShort(it)) }.toMutableMap()
+        assertEquals(2, hints.values.distinct().size)
+        for (t in words.reversed()) {
+            assertEquals("一日", t.pinyin)
+            val i = tokens.indexOf(t)
+            val first = engine.cardAnalyses(tokens, paragraph, i, i).first().entry
+            assertEquals(t.jaReading, first.pronunciation)
+            assertEquals(engine.glossShort("一日", t.jaReading), hints[t.glossKey])
+        }
+        val chapter = ChapterContent(0, "", listOf(ReaderBlock.Text(paragraph, false, tokens)), 0, paragraph.length)
+        ContextMeanings.addTo(hints, chapter, emptyMap(), mapOf("一日" to "свой перевод"), engine, setOf("一日"))
+        for (t in words) assertEquals("свой перевод", hints[t.glossKey])
     }
 
     @Test fun aMachineTranslatedMeaningIsMarked() {

@@ -776,9 +776,9 @@ class EsEngine(
 
         /** Loads the dictionary once per process in the background (mapped from app storage). */
         fun warmUp(context: Context): CompletableDeferred<EsEngine> {
-            loading?.let { return it }
+            loading?.takeUnless { it.isCancelled }?.let { return it }
             synchronized(this) {
-                loading?.let { return it }
+                loading?.takeUnless { it.isCancelled }?.let { return it }
                 val d = CompletableDeferred<EsEngine>()
                 loading = d
                 val app = context.applicationContext
