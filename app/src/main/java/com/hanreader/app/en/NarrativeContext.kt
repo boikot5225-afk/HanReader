@@ -57,7 +57,15 @@ internal fun applyNarrativeContext(tokens: MutableList<RToken>, text: String) {
                 pinyin = if (j == i) lemma else IN_PHRASE, phraseLemma = lemma,
                 contextMeaning = if (j == i) gloss else null, defined = true)
         }
+        // A quantity after the full preposition belongs to the following noun.
+        val afterException = tokens.getOrNull(i - 2)?.phraseLemma == "except for" && at(-1) == "for"
         when (word) {
+            "what" -> if (afterException && at(2) != null) {
+                when (at(1)) {
+                    "little" -> expression(2, "what little", "то немногое")
+                    "few" -> expression(2, "what few", "те немногие")
+                }
+            }
             "told" -> {
                 // "Told her to wait" and "was told to wait", but not "told it to her".
                 val passive = at(-1) in passiveForms
@@ -81,7 +89,8 @@ internal fun applyNarrativeContext(tokens: MutableList<RToken>, text: String) {
                         (at(2) in setOf("here", "today", "tomorrow", "tonight", "soon", "now", "yesterday") && at(3) == null)))
                     hint("ждать", "expect/verb")
             }
-            in numerals -> if (at(1)?.removeSuffix("'") in timeUnits) hint(numerals.getValue(word), "$word/num")
+            in numerals -> if ((afterException && word !in setOf("hundred", "thousand")) ||
+                at(1)?.removeSuffix("'") in timeUnits) hint(numerals.getValue(word), "$word/num")
             "minutes'" -> if (at(-1) in numerals.keys) hint("минуты", "minute/noun")
             "plane", "planes" -> if ((-5..3).any { at(it) in aircraft } &&
                 (-5..3).none { at(it) in setOf("geometry", "parallel", "coordinate", "inclined") })

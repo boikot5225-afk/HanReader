@@ -275,7 +275,9 @@ class EsEngine(
                 val r = phraseAt(tokens, text, i)
                 if (r == null || r.first != i) { k++; continue }
                 val key = phraseKey(tokens, text, r.first, r.last) ?: run { k++; continue }
-                out[i] = out[i].copy(pinyin = key)
+                val reading = if (key == "dirigirse a" && hasDestination(tokens, r.last))
+                    "$key#направляться к" else key
+                out[i] = out[i].copy(pinyin = reading)
                 for (j in r.first + 1..r.last) if (tokens[j].kind == TokenKind.HAN) out[j] = out[j].copy(pinyin = IN_PHRASE)
                 while (k < words.size && words[k] <= r.last) k++
             }
@@ -364,6 +366,21 @@ class EsEngine(
         if (w.all { it in SMALL_WORDS }) return false
         if (w.size == 2 && w[0] in setOf("ser", "estar", "hacer", "es", "era", "fue") && w[1] in SMALL_WORDS) return false
         return true
+    }
+
+    // A nearby place alone is insufficient: «se dirigió al doctor en la puerta».
+    private fun hasDestination(tokens: List<RToken>, prep: Int): Boolean {
+        fun nextWord(i: Int): String? {
+            val gap = tokens.getOrNull(i + 1) ?: return null
+            if (gap.kind != TokenKind.SPACE || '\n' in gap.text || '\r' in gap.text) return null
+            return tokens.getOrNull(i + 2)?.takeIf { it.kind == TokenKind.HAN }?.text?.lowercase()
+        }
+        val first = nextWord(prep)
+        return when (tokens[prep].text.lowercase()) {
+            "al" -> first in setOf("bar", "norte", "sur", "este", "oeste")
+            "a" -> first == "casa" || (first == "la" && nextWord(prep + 2) in setOf("puerta", "barra", "mesa", "salida"))
+            else -> false
+        }
     }
 
     private fun reflexiveBefore(tokens: List<RToken>, a: Int): Boolean =

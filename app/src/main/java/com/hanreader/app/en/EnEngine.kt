@@ -150,6 +150,13 @@ class EnEngine(val dictionary: EnDictionary, override val loadMs: Long = 0, priv
         // retaining all alternatives for the dictionary panel.
         val preferredKey = when (key) {
             "at" -> "at/prep"
+            // Keep verbal frames ("must except the fee") and leave "except that" clauses alone.
+            "except" -> when {
+                infinitive || previous in SUBJECTS -> null
+                following in setOf("me", "him", "us", "them") ||
+                    (following in NOUN_MARKERS && following !in setOf("that", "this", "these", "those")) -> "except/prep"
+                else -> null
+            }
             "of" -> "of/prep"
             "on" -> if (following == null && previous !in BE_FORMS) "on/adv" else "on/prep"
             "to" -> if (following !in NOUN_MARKERS && following !in OBJECTS && after?.firstOrNull()?.isLowerCase() == true &&
