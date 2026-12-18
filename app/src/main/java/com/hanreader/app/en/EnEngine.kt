@@ -200,6 +200,7 @@ class EnEngine(val dictionary: EnDictionary, override val loadMs: Long = 0, priv
                 previous in TIME_QUANTIFIERS || following in TIME_FOLLOWERS || following == null -> "minute/noun"
                 else -> null
             }
+            "might" -> if (following in FINITE_AUX) "might/noun" else null
             "can" -> when {
                 following == "of" -> "can/noun"
                 next.any { it.entry.isVerb && it.grammar.isEmpty() && EnForms.key(it.entry.lemma) == following } &&

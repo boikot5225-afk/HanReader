@@ -154,6 +154,8 @@ class EnBookContextAuditTest {
         assertEquals("сущ.",card("Her might was great.","might").second.pos)
         assertTrue(primary("Her might was great.","might").contains("мощь"))
         assertEquals("сущ.",card("Might was his only advantage.","Might").second.pos)
+        assertEquals("сущ.",card("Might is not enough.","Might").second.pos)
+        assertTrue(primary("Might he leave?", "Might").contains("мочь"))
     }
 
     @Test fun englishRussianTranslationsRemainAvailableBesideNativeDefinitions() {
