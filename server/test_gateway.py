@@ -47,6 +47,20 @@ class DeviceGateway(unittest.TestCase):
         self.assertRegex(device["token"],r"^[0-9a-f]{64}$")
         return device["token"]
 
+    def test_voice_catalogue_matches_downloads_and_android(self):
+        import re
+        root = Path(__file__).resolve().parents[1]
+        voices = json.loads((root / "tools/kokoro/voices.json").read_text())
+        android = (root / "app/src/main/java/com/hanreader/app/reader/Kokoro.kt").read_text()
+        self.assertEqual(44, len(voices))
+        self.assertEqual(set(voices), set(re.findall(r"\b[abejz][fm]_[a-z]+\b", android)))
+        self.assertEqual(set(voices), g.VOICES)
+        for name in voices:
+            self.assertEqual("kokoro", g.validate(g.SPEECH, dict(self.speech, voice=name)))
+        for name in ("../../x", "af_heart.bin", "xx_unknown"):
+            with self.assertRaises(g.Rejected):
+                g.validate(g.SPEECH, dict(self.speech, voice=name))
+
     def test_expired_and_replaced_codes(self):
         old, new = g.issue(), g.issue()
         self.post("/v1/pair",{"code":old},status=401)

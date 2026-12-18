@@ -124,11 +124,9 @@ class ReadAloud internal constructor(
     private var canTrackAudio = trackAudio
     private var recordingFailed = false
     private val voiceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private fun selectedVoice() = if (language == Languages.CHINESE && trackAudio) Kokoro.voice(app) else null
+    private fun selectedVoice() = if (trackAudio) Kokoro.voice(app, language) else null
     private var remote = selectedVoice()
-    private fun supportsKokoro(text: String) = text.length in 1..180 &&
-        text.any { it in '一'..'鿿' || it.isDigit() } &&
-        text.none { it.isLetter() && it !in '一'..'鿿' }
+    private fun supportsKokoro(text: String) = Kokoro.supports(language, text)
 
     internal fun voiceChanged() {
         if (active) offset = restartOffset()
@@ -297,7 +295,9 @@ class ReadAloud internal constructor(
         if (chapterBlocks !== chapter.blocks) discardClips()
         canTrackAudio = trackAudio && !recordingFailed
         chapterBlocks = chapter.blocks
-        sentences = Sentences.of(chapter, language)
+        sentences = Sentences.of(chapter, language).let { lines ->
+            if (remote != null) lines.flatMap(Kokoro::parts) else lines
+        }
         total = sentences.size
         index = Sentences.startAt(sentences, block, char)
         offset = char.takeIf { fromWord && sentences.getOrNull(index)?.block == block }

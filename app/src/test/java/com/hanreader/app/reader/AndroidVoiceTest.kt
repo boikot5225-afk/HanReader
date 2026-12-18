@@ -36,11 +36,37 @@ class AndroidVoiceTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     private val app = ApplicationProvider.getApplicationContext<Application>()
 
+    @Test fun longKokoroPassagesKeepAllOffsets() {
+        for (text in listOf("A long sentence with many words ".repeat(18), "猫".repeat(179) + "🌙" + "空".repeat(190))) {
+            val chunks = Kokoro.parts(Spoken(2, 4, 17, 17 + text.length, text))
+            assertEquals(text, chunks.joinToString("") { it.text })
+            chunks.forEach {
+                assertTrue(it.text.length <= 180 && !it.text.last().isHighSurrogate())
+                assertEquals(text.substring(it.start - 17, it.end - 17), it.text)
+            }
+        }
+    }
+
+    @Test fun separateVoicesAndSamples() {
+        val sizes = mapOf(Languages.CHINESE to 8, Languages.ENGLISH to 28,
+            Languages.SPANISH to 3, Languages.JAPANESE to 5)
+        val all = sizes.keys.flatMap { language ->
+            assertTrue(Kokoro.supports(language, Kokoro.sample(language)))
+            Kokoro.voicesFor(language).also { assertEquals(sizes.getValue(language), it.size) }
+        }
+        assertEquals(44, all.distinct().size)
+        assertEquals(4, sizes.keys.map(Kokoro::key).distinct().size)
+        assertEquals("voice", Kokoro.key(Languages.CHINESE))
+        assertTrue(!Kokoro.supports(Languages.ENGLISH, "你好"))
+        assertTrue(!Kokoro.supports(Languages.JAPANESE, "Hola"))
+        assertTrue(!Kokoro.supports(Languages.SPANISH, "x".repeat(181)))
+    }
+
     @Test fun cachedVoiceIsIsolatedAndClearingDoesNotDeleteOtherAudio() = runBlocking {
         val folder = File(app.cacheDir, "kokoro-v1").apply { mkdirs() }
         val other = File.createTempFile("unrelated-", ".wav", app.cacheDir)
         try {
-            val voices = Kokoro.voices
+            val voices = Kokoro.voicesFor(Languages.CHINESE)
             assertEquals(8, voices.toSet().size)
             val text = "夜色渐深。"
             val clips = voices.mapIndexed { index, voice ->

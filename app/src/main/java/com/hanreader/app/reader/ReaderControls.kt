@@ -390,21 +390,7 @@ internal fun ChapterFooter(
 internal fun ReadAloudBar(r: ReadAloud, onSeek: () -> Unit, modifier: Modifier = Modifier) {
     var voiceMenu by remember { mutableStateOf(false) }
     var practiceMenu by remember { mutableStateOf(false) }
-    var resumeAfterPreview by remember(r) { mutableStateOf(false) }
-    if (voiceMenu) VoiceDialog(
-        onDismiss = {
-            voiceMenu = false
-            if (resumeAfterPreview && r.active && !r.playing) r.resume()
-            resumeAfterPreview = false
-        },
-        onChanged = r::voiceChanged,
-        onPreview = {
-            if (r.playing) {
-                r.pause()
-                resumeAfterPreview = true
-            }
-        }
-    )
+    if (voiceMenu) ReaderVoiceSettings(r) { voiceMenu = false }
     if (practiceMenu) ReadAloudPracticeDialog(r, onDismiss = { practiceMenu = false },
         onVoice = { practiceMenu = false; voiceMenu = true })
     Surface(
@@ -450,4 +436,24 @@ internal fun ReadAloudBar(r: ReadAloud, onSeek: () -> Unit, modifier: Modifier =
             IconButton(onClick = r::stop) { Icon(LexiconIcons.Close, contentDescription = "Остановить чтение") }
         }
     }
+}
+
+
+@Composable
+internal fun ReaderVoiceSettings(r: ReadAloud, onClose: () -> Unit) {
+    var resumeAfterPreview by remember(r) { mutableStateOf(false) }
+    VoiceDialog(
+        onDismiss = {
+            onClose()
+            if (resumeAfterPreview && r.active && !r.playing) r.resume()
+            resumeAfterPreview = false
+        },
+        onChanged = r::voiceChanged,
+        onPreview = {
+            if (r.playing) {
+                r.pause()
+                resumeAfterPreview = true
+            }
+        }
+    )
 }

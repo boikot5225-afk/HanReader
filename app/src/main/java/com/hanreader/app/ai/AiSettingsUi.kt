@@ -97,7 +97,7 @@ fun AiSettingsDialog(onClose: () -> Unit) {
                     secret = ""
                     action {
                         withContext(Dispatchers.IO) { AmautaDevice.pair(context.applicationContext, ai.settings, value) }
-                        localMessage = "Устройство подключено. Для Kokoro выбери голос при чтении китайской книги."
+                        localMessage = "Устройство подключено. Для Kokoro выбери голос в разделе «Озвучка книг»."
                     }
                 }) { Text(if (saving) "Подключение…" else "Подключить устройство") }
             }

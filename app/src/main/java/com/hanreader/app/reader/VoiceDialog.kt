@@ -26,15 +26,12 @@ import com.hanreader.app.lang.Languages
 
 @Composable
 fun VoiceDialog(onDismiss: () -> Unit, onChanged: () -> Unit = {}, onPreview: () -> Unit = {}) {
-    if (Languages.current != Languages.CHINESE) {
-        AlertDialog(onDismissRequest = onDismiss, title = { Text("Голос для чтения") },
-            text = { Text("Для этого языка используется голос Android. Для работы без интернета скачайте голос на телефон.") },
-            confirmButton = { TextButton(onClick = onDismiss) { Text("Понятно") } })
-        return
-    }
+    val language = Languages.current
+    val voices = Kokoro.voicesFor(language)
     val app = LocalContext.current.applicationContext
-    val current = remember { Kokoro.voice(app) }
-    var selected by remember { mutableStateOf(current) }
+    val current = remember(language) { Kokoro.voice(app, language) }
+    var selected by remember(language) { mutableStateOf(current) }
+    var lastChoice by remember(language) { mutableStateOf(current ?: voices.firstOrNull()) }
     val paired = AmautaDevice.paired(app)
     var preview by remember { mutableStateOf<String?>(null) }
     var playing by remember { mutableStateOf(false) }
@@ -60,7 +57,7 @@ fun VoiceDialog(onDismiss: () -> Unit, onChanged: () -> Unit = {}, onPreview: ()
         status = ""
         try {
             val audio = withContext(Dispatchers.IO) {
-                Kokoro.audio(app, voice, "夜色渐深，窗外传来了轻轻的脚步声。") { isActive }
+                Kokoro.audio(app, voice, Kokoro.sample(language)) { isActive }
             }
             if (withTimeoutOrNull(20_000L) { playSample(audio) { playing = true } } != true)
                 status = "Не удалось воспроизвести образец"
@@ -72,20 +69,31 @@ fun VoiceDialog(onDismiss: () -> Unit, onChanged: () -> Unit = {}, onPreview: ()
         preview = null
     }
     AlertDialog(onDismissRequest = onDismiss,
-        title = { Text("Голос для китайского") },
+        title = { Text("Озвучка · ${language.title}") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
+                Row(Modifier.fillMaxWidth()) {
+                    FilterChip(selected = selected == null, modifier = Modifier.weight(1f),
+                        onClick = { preview = null; selected = null },
+                        label = { Text(if (selected == null) "✓ Android" else "Android") })
+                    FilterChip(selected = selected != null, modifier = Modifier.weight(1f),
+                        enabled = paired && voices.isNotEmpty(),
+                        onClick = { selected = lastChoice }, label = { Text("Kokoro") })
+                }
+                if (selected == null) Text("Системная озвучка Android. Для работы без сети скачай голос на телефон.",
+                    style = MaterialTheme.typography.bodySmall)
                 if (!paired) Text("Для Kokoro открой библиотеку, выбери «Сервер Amauta» и введи одноразовый код. Включать ИИ для озвучки не нужно.")
                 else Text("Kokoro получает текущее и до двух следующих предложений через amauta.saintjust.space. Аудио сохраняется в кэше телефона. При сбое используется Android.")
                 if (paired) Text("«Слушать» озвучит одну и ту же пробную фразу без текста книги.",
                     style = MaterialTheme.typography.bodySmall)
-                for (voice in listOf<String?>(null) + Kokoro.voices) {
+                for (voice in voices) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(enabled = voice == null || paired, onClick = { selected = voice }, modifier = Modifier.weight(1f)) {
-                            val label = voice?.let { "Kokoro · " + it.substringAfter('_').replaceFirstChar { c -> c.uppercase() } } ?: "Android"
+                        TextButton(enabled = paired, onClick = { selected = voice; lastChoice = voice; preview = null }, modifier = Modifier.weight(1f)) {
+                            val accent = when (voice.first()) { 'a' -> "США"; 'b' -> "Британия"; else -> "Kokoro" }
+                            val label = "$accent · " + voice.substringAfter('_').replaceFirstChar { it.uppercase() }
                             Text(if (voice == selected) "✓ $label" else label)
                         }
-                        if (paired && voice != null) TextButton(
+                        if (paired) TextButton(
                             enabled = !clearing && (preview == null || preview == voice),
                             onClick = {
                                 if (preview == voice) preview = null else {
@@ -109,8 +117,8 @@ fun VoiceDialog(onDismiss: () -> Unit, onChanged: () -> Unit = {}, onPreview: ()
             }
         },
         confirmButton = { TextButton(onClick = {
-            Kokoro.configure(app, selected.takeIf { AmautaDevice.paired(app) })
-            if (current != Kokoro.voice(app)) onChanged()
+            Kokoro.configure(app, language, selected.takeIf { AmautaDevice.paired(app) })
+            if (current != Kokoro.voice(app, language)) onChanged()
             onDismiss()
         }) { Text("Сохранить") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } })

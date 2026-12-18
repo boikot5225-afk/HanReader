@@ -146,7 +146,7 @@ internal fun ReadingProfilePicker(a: Appearance) {
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AppearanceSheet(onDismiss: () -> Unit, levelText: String? = null, showChapterTools: Boolean = true,
-    onRevealHints: (() -> Unit)? = null) {
+    onVoice: (() -> Unit)? = null, onRevealHints: (() -> Unit)? = null) {
     val a by AppearanceStore.appearance.collectAsState()
     val language = Languages.current
     val sample = remember(language) { when (language) {
@@ -163,6 +163,8 @@ fun AppearanceSheet(onDismiss: () -> Unit, levelText: String? = null, showChapte
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Text("Оформление", style = MaterialTheme.typography.titleLarge)
+
+            if (onVoice != null) TextButton(onClick = onVoice) { Text("Озвучка книг · Android / Kokoro") }
 
             // Live preview
             val measurer = rememberTextMeasurer(cacheSize = 0)

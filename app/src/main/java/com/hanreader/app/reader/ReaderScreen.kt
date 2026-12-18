@@ -183,6 +183,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     val trackHistory = historyEnabled()
     val requests = remember(book.entity.id, language, adaptive, trackHistory, wordHistoryRevision) { ReadingRequests() }
     var undo by remember(requests) { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+    var showVoiceSettings by remember { mutableStateOf(false) }
     var showAppearance by remember { mutableStateOf(false) }
     var showToc by remember { mutableStateOf(false) }
     var showKnowledge by remember(book.entity.id) { mutableStateOf(false) }
@@ -1083,9 +1084,11 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
             onDismiss = { showPrepare = false })
     }
 
+    if (showVoiceSettings) ReaderVoiceSettings(readAloud) { showVoiceSettings = false }
     if (showAppearance) {
         AppearanceSheet(
             onDismiss = { showAppearance = false },
+            onVoice = { showAppearance = false; showVoiceSettings = true },
             onRevealHints = { showAppearance = false; chrome = false; revealHints = true },
             levelText = readerLevel?.let { it.title + if (it.auto) " — определён автоматически" else " — выбран в библиотеке" }
         )

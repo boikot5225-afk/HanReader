@@ -83,6 +83,8 @@ fun LibraryScreen(vm: ReaderViewModel, padding: PaddingValues, onOpen: (Long) ->
     val knownShare = remember(progressRows) { progressRows.groupBy { it.bookId }.mapValues { (_, r) -> r.maxBy { it.day }.percent } }
     val known by vm.knownWords.collectAsState()
     val levelMark by vm.levelMark.collectAsState()
+    var showVoices by remember { mutableStateOf(false) }
+    if (showVoices) VoiceDialog(onDismiss = { showVoices = false })
     var showLevel by remember { mutableStateOf(false) }
     var showWikipedia by remember { mutableStateOf(false) }
     var importing by remember { mutableStateOf(false) }
@@ -124,6 +126,9 @@ fun LibraryScreen(vm: ReaderViewModel, padding: PaddingValues, onOpen: (Long) ->
         // Translations marked «Сомневаюсь в переводе»: shown only while there are some.
         item { DoubtsPanel() }
         item { com.hanreader.app.ai.AiSettingsSection() }
+        item {
+            TextButton(onClick = { showVoices = true }) { Text("Озвучка книг · Android / Kokoro") }
+        }
         item { com.hanreader.app.images.CardImageSettingsSection() }
         item {
             KnownWordsPanel(known.size, levelMark, onChoose = { showLevel = true },

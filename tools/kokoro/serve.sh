@@ -16,6 +16,7 @@ fi
 flock -n 9
 grep -Fxq "# Managed Amauta HTTPS v1" "$site"
 if systemctl is-active -q kokoro-lab.service; then echo 'Kokoro lab busy'; exit 1; fi
+bash "$(dirname "$0")/prepare-voices.sh"
 cd /var/lib/kokoro-lab
 echo '7100f97d63d652d55d8befa70a01121fa2c1080097e7e7cff30db66057698f4b  /usr/local/share/kokoro-lab.py
 8fbea51ea711f2af382e88c833d9e288c6dc82ce5e98421ea61c058ce21a34cb  model.onnx' | sha256sum -c -
@@ -31,6 +32,10 @@ from socketserver import UnixStreamServer
 token = (Path(os.environ["CREDENTIALS_DIRECTORY"])/"token").read_bytes().strip()
 if not re.fullmatch(b"[a-f0-9]{64}",token):
     sys.exit("Invalid credential")
+bundle = Path("/opt/amauta-voices-0.47.1")
+sys.path.insert(0, str(bundle/"lib"))
+voices = json.loads((bundle/"voices.json").read_text())
+phonemes = runpy.run_path(str(bundle/"frontend.py"))["phonemes"]
 model = None
 
 def available():
@@ -43,37 +48,23 @@ def synthesize(text, voice):
         if available() < 1200:
             raise MemoryError
         k = runpy.run_path("/usr/local/share/kokoro-lab.py")
-        from misaki.zh import ZHG2P
-        import jieba
-        jieba.setLogLevel(40)
+        # The lab renderer looks up the style and tokenizer under ASSETS.
+        k["render"].__globals__["ASSETS"] = bundle/"assets"
         ort = k["ort"]
         opts = ort.SessionOptions()
         opts.intra_op_num_threads = opts.inter_op_num_threads = 1
         opts.enable_cpu_mem_arena = opts.enable_mem_pattern = False
         opts.add_session_config_entry("session.intra_op.allow_spinning","0")
         session = ort.InferenceSession("model.onnx", opts, providers=["CPUExecutionProvider"])
-        model = k, session, ZHG2P()
-    k, session, frontend = model
+        model = k, session
+    k, session = model
     vocab = json.loads(Path("assets/tokenizer.json").read_text())["model"]["vocab"]
     buf = io.BytesIO()
     with wave.open(buf,"wb") as wav:
         wav.setparams((1,2,24000,0,"NONE","NONE"))
-        while text:
+        for phones in phonemes(text, voice, vocab):
             if available() < 600:
                 raise MemoryError
-            # Keep peak memory close to that of the short benchmark sentences.
-            cut = min(len(text), 16)
-            if len(text) > cut:
-                cut = next((i for i in range(cut,5,-1) if text[i-1] in "，。！？；、：,!? "),cut)
-            part, text = text[:cut], text[cut:]
-            if not re.search(r"[\u4e00-\u9fff0-9]",part):
-                continue
-            raw = frontend(part)[0]
-            if "❓" in raw or any(ch not in vocab and ch.isalpha() for ch in raw):
-                raise ValueError
-            phones = "".join(ch for ch in raw if ch in vocab).strip()
-            if not 1 <= len(phones) <= 120:
-                raise ValueError
             audio = k["render"](session,voice,[phones])
             wav.writeframes((audio.clip(-1,1)*32767).astype("<i2").tobytes())
     if not 44 < len(buf.getvalue()) <= 5000000:
@@ -96,9 +87,9 @@ class Handler(BaseHTTPRequestHandler):
             req = json.loads(self.rfile.read(n))
             text = req["text"].strip()
             voice = req["voice"]
-            if not re.fullmatch(r"zf_(xiaobei|xiaoni|xiaoxiao|xiaoyi)|zm_(yunjian|yunxi|yunxia|yunyang)",voice):
+            if not isinstance(voice, str) or voice not in voices:
                 raise ValueError
-            if not 1 <= len(text) <= 180 or re.search(r"[A-Za-z]",text):
+            if not 1 <= len(text) <= 180 or not any(c.isalnum() for c in text):
                 raise ValueError
             data = synthesize(text,voice)
         except (ValueError,KeyError,AttributeError,TypeError):
@@ -137,7 +128,7 @@ WantedBy=sockets.target
 UNIT
 cat >/etc/systemd/system/amauta-voice.service <<'UNIT'
 [Unit]
-Description=Amauta Mandarin FP32
+Description=Amauta Kokoro FP32
 [Service]
 DynamicUser=yes
 User=kokoro-lab

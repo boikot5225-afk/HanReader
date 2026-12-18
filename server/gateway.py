@@ -37,6 +37,11 @@ VOICE_MAX_MS = (VOICE_BYTES - 44 + 47) // 48  # mono PCM16, 24 kHz
 MODELS = ("deepseek-flash", "deepseek-v4-flash", "deepseek-v4-pro")
 CHAT = "/v1/chat/completions"
 SPEECH = "/v1/speech"
+VOICES = frozenset("""af_alloy af_aoede af_bella af_heart af_jessica af_kore af_nicole af_nova af_river af_sarah af_sky am_adam am_echo am_eric am_fenrir am_liam am_michael am_onyx am_puck am_santa
+bf_alice bf_emma bf_isabella bf_lily bm_daniel bm_fable bm_george bm_lewis
+ef_dora em_alex em_santa
+jf_alpha jf_gongitsune jf_nezumi jf_tebukuro jm_kumo
+zf_xiaobei zf_xiaoni zf_xiaoxiao zf_xiaoyi zm_yunjian zm_yunxi zm_yunxia zm_yunyang""".split())
 VOICE_SOCKET = "/run/amauta-voice.sock"
 PAIR_TTL = 600
 PAIR_WINDOW = deque()
@@ -202,7 +207,7 @@ def validate(path, data):
     if path == SPEECH:
         if (set(data) != {"text", "voice"} or not isinstance(data["text"], str)
                 or not 1 <= len(data["text"].strip()) <= 180 or not isinstance(data["voice"], str)
-                or not re.fullmatch("zf_(xiaobei|xiaoni|xiaoxiao|xiaoyi)|zm_(yunjian|yunxi|yunxia|yunyang)", data["voice"])):
+                or data["voice"] not in VOICES):
             raise Rejected(422)
         return "kokoro"
     if (set(data) != {"model", "messages", "max_tokens", "stream", "response_format", "thinking"}

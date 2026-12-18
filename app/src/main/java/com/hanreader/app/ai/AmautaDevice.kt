@@ -24,7 +24,7 @@ object AmautaDevice {
         require(tokenPattern.matches(token))
         try {
             // A previous standalone voice selection does not opt in a new device.
-            check(context.getSharedPreferences("kokoro", Context.MODE_PRIVATE).edit().remove("voice").commit())
+            check(context.getSharedPreferences("kokoro", Context.MODE_PRIVATE).edit().clear().commit())
             settings.resetPermission(response.getLong("device_id"))
             settings.vault.save(token)
         } catch (e: Exception) {

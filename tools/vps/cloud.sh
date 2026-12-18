@@ -1,5 +1,5 @@
 #!/bin/bash
-# Amauta 0.46.0, Ubuntu 24.04. The caller supplies the pinned gateway and voice adapter.
+# Amauta 0.47.1, Ubuntu 24.04. The caller supplies the pinned gateway and voice adapter.
 set +x
 set -euo pipefail
 umask 077
@@ -104,6 +104,7 @@ for endpoint in pair unpair speech chat/completions; do
 NGINX
 done > "$work/routes"
 
+bash tools/kokoro/prepare-voices.sh
 unset api_key
 if [[ -s $key ]]; then
     printf 'DeepSeek API key (Enter to keep current key): ' >&8
@@ -192,6 +193,6 @@ install -m644 "$work/site" "$site"
 nginx -t
 systemctl reload nginx
 changed=no
-echo 'Amauta 0.46.0 ready. Keep this pairing code private. Valid for 10 minutes.' >&8
+echo 'Amauta 0.47.1 ready. Keep this pairing code private. Valid for 10 minutes.' >&8
 "$ctl" pair >&8
 echo 'New code: amauta-ctl pair' >&8
