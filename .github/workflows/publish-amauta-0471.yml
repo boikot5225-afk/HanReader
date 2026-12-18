@@ -1,0 +1,38 @@
+name: Publish verified Amauta Reader 0.47.1
+on:
+  push:
+    branches: [review/publish-amauta-0.47.1]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_REPO: boikot5225-afk/HanReader
+      SOURCE: 11fa0288acc91fbc6a7c5d59b26cb8fc91943192
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check source, signing job and signed APK digest
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/runs/50260297941" | jq -e --arg sha "$SOURCE" '.head_sha == $sha and .conclusion == "success" and .name == "HanReader Android CI"'
+          gh run download 50260297941 -n hanreader-signed-release-apk
+          echo 'bcb8bcced2fcba24873c1ed5ade72d298f3ec35307da5374c84469ac2c09fd71  app-release.apk' | sha256sum -c -
+          mv app-release.apk Amauta-Reader-0.47.1.apk
+      - name: Publish standalone prerelease
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'NOTES'
+          **Amauta Reader 0.47.1 для Android** · предварительный выпуск
+
+          Перед обновлением с версии 0.47.0 сохраните резервную копию. Установите APK поверх существующего приложения.
+
+          - 44 голоса Kokoro для китайского, английского, испанского и японского языков.
+          - В библиотеке или в разделе «Оформление» откройте «Озвучка книг · Android / Kokoro». Выбор сохраняется отдельно для каждого языка.
+          - Для новых голосов требуется обновление сервера Amauta до 0.47.1. Системная озвучка Android работает без подключения к серверу.
+
+          SHA-256 `bcb8bcced2fcba24873c1ed5ade72d298f3ec35307da5374c84469ac2c09fd71`
+          NOTES
+          gh release create amauta-0.47.1 Amauta-Reader-0.47.1.apk --target "$SOURCE" --title 'Amauta Reader 0.47.1' --notes-file notes.md --prerelease --latest=false
