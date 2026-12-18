@@ -1,0 +1,39 @@
+name: Publish verified Amauta Reader 0.47.0
+on:
+  push:
+    branches: [review/publish-amauta-0.47.0]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_REPO: boikot5225-afk/HanReader
+      SOURCE: db3f054eb2ff8620cabe5f54794c20fda9e91647
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check source, signing job and signed APK digest
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/runs/50248205602" | jq -e --arg sha "$SOURCE" '.head_sha == $sha and .conclusion == "success" and .name == "HanReader Android CI"'
+          gh run download 50248205602 -n hanreader-signed-release-apk
+          echo '3e7697710aec9e8b4e2ed9bdf81e4c2a8ea1c015686dfcd11b9f9fbacbfe0290  app-release.apk' | sha256sum -c -
+          mv app-release.apk Amauta-Reader-0.47.0.apk
+      - name: Publish standalone prerelease
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'NOTES'
+          **Amauta Reader 0.47.0 для Android** · предварительный выпуск
+
+          Перед обновлением с версии 0.46.1 сохраните резервную копию. Установите APK поверх существующего приложения.
+
+          - Исправлено восстановление книг и изображений карточек. Добавлена проверка целостности и размера архивов.
+          - Словари четырёх языков можно повторно загрузить после ошибки.
+          - Уточнены уровни английской лексики и значения японских слов с разными чтениями.
+          - Дневной обзор сохраняет выбранное значение и чтение. Данные об обращениях из предыдущих версий сохраняются при обновлении.
+
+          SHA-256 `3e7697710aec9e8b4e2ed9bdf81e4c2a8ea1c015686dfcd11b9f9fbacbfe0290`
+          NOTES
+          gh release create amauta-0.47.0 Amauta-Reader-0.47.0.apk --target "$SOURCE" --title 'Amauta Reader 0.47.0' --notes-file notes.md --prerelease --latest=false
