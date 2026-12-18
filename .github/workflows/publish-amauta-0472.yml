@@ -1,0 +1,39 @@
+name: Publish verified Amauta Reader 0.47.2
+on:
+  push:
+    branches: [review/publish-amauta-0.47.2]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_REPO: boikot5225-afk/HanReader
+      SOURCE: 3bec921a8a3bc0a1afaf3a289eaa5195b91f0fb6
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check source, signing job and signed APK digest
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/runs/50276763969" | jq -e --arg sha "$SOURCE" '.head_sha == $sha and .conclusion == "success" and .name == "HanReader Android CI"'
+          gh run download 50276763969 -n hanreader-signed-release-apk
+          echo '8425f36a276a50e8d469863d41e02b18a840a5422ebd81c00296b1d7e5d8a5fb  app-release.apk' | sha256sum -c -
+          mv app-release.apk Amauta-Reader-0.47.2.apk
+      - name: Publish standalone prerelease
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'NOTES'
+          **Amauta Reader 0.47.2 для Android** · предварительный выпуск
+
+          Установите APK поверх 0.47.1. Выбранные ранее голоса Kokoro работают в строгом режиме.
+
+          - Android использует только системную озвучку.
+          - Kokoro при временной ошибке повторяет запрос, при неудаче ставит чтение на паузу и показывает причину.
+          - Авто разрешает системный голос до конца фразы и возвращается к Kokoro на следующей.
+          - Исправлено переключение голоса при ошибке предзагрузки и на границе страниц.
+
+          SHA-256 8425f36a276a50e8d469863d41e02b18a840a5422ebd81c00296b1d7e5d8a5fb
+          NOTES
+          gh release create amauta-0.47.2 Amauta-Reader-0.47.2.apk --target "$SOURCE" --title 'Amauta Reader 0.47.2' --notes-file notes.md --prerelease --latest=false
