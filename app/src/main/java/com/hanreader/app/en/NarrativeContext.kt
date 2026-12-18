@@ -74,6 +74,16 @@ internal fun applyNarrativeContext(tokens: MutableList<RToken>, text: String) {
                     hint(if (at(-1) == "something") "подсказать" else "велеть", "tell/verb")
                 }
             }
+            "spot" -> if (token.pinyin == "spot/noun") {
+                // A chosen or suitable location. Leave stains, "a spot of" and "in a tough spot" alone.
+                val chosen = at(-1) in positionWords && at(1) in subjectPronouns &&
+                    at(2) in setOf("picked", "chose", "selected")
+                val destination = at(-2) in setOf("to", "toward", "towards", "from") &&
+                    at(-1) in positionWords && at(1) == "where"
+                val suitable = at(-1) in setOf("good", "ideal", "perfect", "nice", "great") &&
+                    (at(1) == "for" || (at(1) == "to" && tokens[i + 2].pinyin == "to/particle"))
+                if (chosen || destination || suitable) hint("место")
+            }
             "expect", "expects", "expected", "expecting" -> {
                 // Restrict to a person at the end of the clause or an explicit arrival time.
                 // "Expect him to ..." and "expect her call" have different complements.

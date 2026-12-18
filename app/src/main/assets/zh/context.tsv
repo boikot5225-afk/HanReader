@@ -243,3 +243,7 @@ read	曾日华	*	Zēng Rì huá
 sense	曾日华	*	Цзэн Жихуа
 read	曾	prev=姓 & !next	Zēng
 sense	曾	prev=姓 & !next	Цзэн (фамилия)
+
+# A cry aloud at a clause boundary. Keep calling someone by name separate.
+sense	叫	after:出声(?:来)?[了啊吗呢]?$	вскрикнуть
+sense	出	prev=叫 & after:声(?:来)?[了啊吗呢]?$	вслух (с 声)

@@ -337,6 +337,21 @@ class EsEngine(
                 val t = out[idx[k]]
                 if (t.pinyin == IN_PHRASE) continue
                 val own = lemmas(k)
+                // A physical setting followed by «coincidir con + name» suggests an encounter.
+                // Do not extend this to comparisons or «con Ana en que…» (agreement).
+                if ("coincidir" in own && k + 3 == idx.size && out[idx[k + 1]].text.equals("con", true) &&
+                    out[idx[k + 2]].text.first().isUpperCase() && (3..4).any { distance ->
+                        val from = k - distance
+                        from >= 0 && out[idx[from]].text.equals("en", true) &&
+                            out[idx[from + 1]].text.lowercase() in setOf("el", "la", "un", "una") &&
+                            out[idx[from + 2]].text.lowercase() in MEETING_PLACES &&
+                            (from until k + 2).all { n ->
+                                (idx[n] + 1 until idx[n + 1]).all { j -> out[j].kind == TokenKind.SPACE && '\n' !in out[j].text }
+                            }
+                    }) {
+                    out[idx[k]] = t.copy(pinyin = "coincidir#встретиться")
+                    continue
+                }
                 if (!rules.covers(own)) continue
                 val chosen = rules.resolve(own, sentence, k) ?: continue
                 val key = if (' ' in t.pinyin) t.pinyin else
@@ -669,6 +684,7 @@ class EsEngine(
         private val SUBJECT_PRONOUNS = setOf("yo", "tú", "él", "ella", "usted", "nosotros", "nosotras", "vosotros", "vosotras", "ellos", "ellas", "ustedes", "vos")
         /** Words a noun follows, never a verb: after one «poder» is «власть». */
         /** Adverbs that may stand between a verb and its preposition (contamos ya con). */
+        private val MEETING_PLACES = setOf("puerta", "entrada", "salida", "pasillo", "escalera", "estación", "calle", "ascensor")
         private val GAP_ADVERBS = setOf("ya", "también", "siempre", "aún", "todavía", "solo", "sólo", "nunca", "además", "hoy", "ahora", "más", "bien", "mucho", "apenas")
         private val VERB_PREPOSITIONS = setOf("a", "de", "con", "en", "por", "para")
         /** A preposition joined with the article: what it is in a phrase. */

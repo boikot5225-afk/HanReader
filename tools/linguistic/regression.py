@@ -8,6 +8,12 @@ import sys
 # Only pin fields relevant to each contrast. Targets occur once per sentence.
 CASES = {
     "en": [
+        ("We met at a spot they picked.", {"spot": dict(context="место", reading="spot/noun")}),
+        ("Walk to a spot where we can rest.", {"spot": dict(context="место")}),
+        ("A perfect spot for lunch.", {"spot": dict(context="место")}),
+        ("A red spot appeared on the cloth.", {"spot": dict(context="", gloss="пятно")}),
+        ("I was in a tough spot.", {"spot": dict(context="")}),
+        ("A spot of tea.", {"spot": dict(context="")}),
         ("I told you to go jump in the lake.", {"told": dict(context="велеть"), "go": dict(gloss="иди к чёрту", kind="phrase")}),
         ("I told you so.", {"I": dict(unit="I told you so")}),
         ("He told me to go.", {"told": dict(context="велеть"), "go": dict(kind="word")}),
@@ -44,6 +50,9 @@ CASES = {
         ("Her elbow was sore.", {"elbow": dict(kind="word", unit="elbow")}),
     ],
     "es": [
+        ("En el pasillo oscuro coincidió con Marta.", {"coincidió": dict(gloss="встретиться", reading="coincidir#встретиться")}),
+        ("La fecha coincidió con la de ayer.", {"coincidió": dict(gloss="совпадать")}),
+        ("En la puerta coincidió con Marta en que era tarde.", {"coincidió": dict(gloss="совпадать")}),
         ("Luis sonrió dirigiéndose a la mesa.", {"a": dict(gloss="к", reading="a#к", unit="a")}),
         ("Luis sonrió dirigiéndose a la escuela.", {"a": dict(gloss="в", context="")}),
         ("Encontré una marca de lectura.", {"de": dict(gloss="для", reading="de#для", unit="de")}),
@@ -62,6 +71,10 @@ CASES = {
         }),
     ],
     "zh": [
+        ("他吓得叫出声。", {"叫": dict(gloss="вскрикнуть"), "出": dict(gloss="вслух (с 声)")}),
+        ("她突然叫出声来。", {"叫": dict(gloss="вскрикнуть")}),
+        ("他叫出了我的名字。", {"叫": dict(gloss="звать", context=""), "出": dict(context="")}),
+        ("她叫我出声。", {"叫": dict(context="")}),
         ("他的姓曾是王。", {"曾": dict(reading="céng", gloss="когда-то")}),
         ("曾日华在等车。", {"曾日华": dict(reading="ZēngRìhuá", gloss="Цзэн Жихуа", unit="曾日华", name="true")}),
         ("请问曾日华住在哪儿？", {"曾日华": dict(reading="ZēngRìhuá", unit="曾日华", name="true")}),
