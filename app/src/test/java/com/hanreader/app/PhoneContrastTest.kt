@@ -122,6 +122,33 @@ class PhoneContrastTest {
         uncertain(PhoneContrast.feedback(pair, true, capture(long), b, a))
     }
 
+    private fun hissAndVowel(rate: Int, hz: Int, level: Int): ShortArray {
+        val pad = ShortArray(rate / 10)
+        val hiss = ShortArray(rate / 10) { (level * sin(2 * PI * hz * it / rate)).toInt().toShort() }
+        return pad + hiss + band(960, 240, rate) + pad
+    }
+
+    @Test fun mandarinFricativesUseTheHissBeforeTheVoicedPart() {
+        val pair = SoundPair.drills("zh")[3]
+        val a = wav(hissAndVowel(24000, 5800, 950), 24000)
+        val b = wav(hissAndVowel(24000, 3400, 950), 24000)
+        val mine = hissAndVowel(16000, 3600, 850)
+        assertTrue(PhoneContrast.feedback(pair, false, mine, a, b).last().contains("ближе к образцу «是»"))
+        uncertain(PhoneContrast.feedback(pair, false, mine, b, a))
+        uncertain(PhoneContrast.feedback(pair, false, hissAndVowel(16000, 4600, 800), a, b))
+        uncertain(PhoneContrast.feedback(pair, false, band(960, 300), a, b))
+    }
+
+    @Test fun englishFrictionRequiresAgreementOnStrengthAndFrequency() {
+        val pair = SoundPair.drills("en")[1]
+        val a = wav(hissAndVowel(16000, 4400, 650))
+        val b = wav(hissAndVowel(16000, 6000, 1800))
+        val mine = hissAndVowel(16000, 5900, 1600)
+        assertTrue(PhoneContrast.feedback(pair, false, mine, a, b).last().contains("ближе к образцу «sin»"))
+        uncertain(PhoneContrast.feedback(pair, false, hissAndVowel(16000, 5900, 650), a, b))
+        uncertain(PhoneContrast.feedback(pair, false, mine, a, a))
+    }
+
     private fun uncertain(lines: List<String>) {
         assertFalse(lines.isEmpty())
         assertTrue(lines.none { it.contains("ближе") || it.contains('%') })

@@ -10,12 +10,12 @@ import kotlin.math.*
  * Windows are approximate fractions of the trimmed word, not forced alignment.
  */
 internal object PhoneContrast {
-    private enum class Cue { SPECTRUM, RHYTHM, TONE, ASPIRATION }
+    private enum class Cue { SPECTRUM, RHYTHM, TONE, ASPIRATION, SIBILANT, FRICTION }
     private data class Focus(val label: String, val from: Int, val to: Int, val cue: Cue = Cue.SPECTRUM)
 
     private fun focus(pair: SoundPair): Focus? = when (pair.a to pair.b) {
         "ship" to "sheep" -> Focus("Гласные /ɪ/ и /iː/", 28, 76)
-        "thin" to "sin" -> Focus("Начальные /θ/ и /s/", 0, 35)
+        "thin" to "sin" -> Focus("Начальные /θ/ и /s/", 0, 35, Cue.FRICTION)
         "west" to "vest" -> Focus("Начальные /w/ и /v/", 0, 34)
         "cap" to "cab" -> Focus("Гласная и окончание /p/ или /b/", 28, 100, Cue.RHYTHM)
         "pero" to "perro" -> Focus("Середина слова · /ɾ/ и /r/", 26, 76, Cue.RHYTHM)
@@ -29,23 +29,23 @@ internal object PhoneContrast {
         "妈" to "麻" -> Focus("Первый и второй тон", 0, 100, Cue.TONE)
         "买" to "卖" -> Focus("Третий и четвёртый тон", 0, 100, Cue.TONE)
         "八" to "趴" -> Focus("Придыхание в начале слога", 0, 35, Cue.ASPIRATION)
-        "四" to "是" -> Focus("Начальные s и sh", 0, 40)
+        "四" to "是" -> Focus("Начальные s и sh", 0, 40, Cue.SIBILANT)
         else -> null
     }
 
     private data class Clip(val samples: ShortArray, val rate: Int, val trace: VoiceTrace) {
-        fun usable() = trace.hasPitch && !trace.clipping && trace.timingReliable &&
-            trace.pauses == 0 && trace.millis in 160..2400
+        fun usable(fricative: Boolean) = !trace.clipping && trace.timingReliable && trace.pauses == 0 &&
+            if (fricative) trace.millis in 100..2400 else trace.hasPitch && trace.millis in 160..2400
     }
 
-    private fun decode(bytes: ByteArray): Clip? {
+    private fun decode(bytes: ByteArray, fricative: Boolean): Clip? {
         // reference() checks header, channels, depth, sample rate and data length.
         val trace = SpeechAnalysis.reference(bytes) ?: return null
         val wav = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
         val samples = ShortArray((bytes.size - 44) / 2)
         wav.position(44)
         wav.asShortBuffer().get(samples)
-        return Clip(samples, wav.getInt(24), trace).takeIf { it.usable() }
+        return Clip(samples, wav.getInt(24), trace).takeIf { it.usable(fricative) }
     }
 
     private val unclear = listOf("Не получилось уверенно различить варианты. Сравни оба образца на слух.")
@@ -100,14 +100,103 @@ internal object PhoneContrast {
             "По времени ближе к образцу «$closer». $cue")
     }
 
+    // Use the frication before the vowel. The pitch detector can trim most
+    // of it, especially when recording at 16 kHz rather than Kokoro's 24 kHz.
+    private data class Friction(val center: Double, val strength: Double)
+
+    private fun friction(clip: Clip): Friction? {
+        val n = clip.rate / 100
+        val samples = clip.samples
+        val levels = DoubleArray(samples.size / n) { k ->
+            var sum = 0.0
+            for (i in k * n until (k + 1) * n) sum += samples[i].toDouble() * samples[i]
+            sum
+        }
+        val peak = levels.maxOrNull() ?: return null
+        val onset = levels.indexOfFirst { it > peak * 0.10 }
+        if (onset < 3) return null
+        val window = DoubleArray(n) { 0.5 - 0.5 * cos(2 * PI * it / (n - 1)) }
+        val coeff = DoubleArray(75) { 2 * cos(2 * PI * it / n) }
+        val frames = mutableListOf<Double>()
+        var last = -1
+        var energy = 0.0
+        // Analyse 10 ms windows, at most 200 ms before a loud vowel.
+        for (k in max(0, onset - 20)..min(levels.lastIndex, onset + 6)) {
+            if (levels[k] < peak * 0.000625) continue
+            val signal = DoubleArray(n) { samples[k * n + it] * window[it] }
+            var high = 0.0
+            var low = 0.0
+            var moment = 0.0
+            for (bin in 1..74) {
+                val value = power(signal, coeff[bin])
+                if (bin < 18) low += value else {
+                    high += value
+                    moment += value * bin
+                }
+            }
+            if (high <= low) {
+                if (levels[k] > peak * 0.10) {
+                    if (frames.size < 3 || k - last > 6) return null
+                    return Friction(frames.sorted()[frames.size / 2] * 100, sqrt(energy))
+                }
+                continue
+            }
+            if (k - last > 2) {
+                frames.clear()
+                energy = 0.0
+            }
+            frames.add(moment / high)
+            energy += levels[k] / peak
+            last = k
+        }
+        return null
+    }
+
+    private fun compareFriction(clips: List<Clip>, pair: SoundPair, part: Focus): List<String> {
+        val centroid = part.cue == Cue.SIBILANT
+        val (mine, a, b) = clips.map { friction(it) ?: return unclear }
+        // Mandarin s concentrates energy higher than sh. English s typically
+        // has stronger frication than θ. Reject contradictory references.
+        fun nearest(x: Double, left: Double, right: Double): String? {
+            val da = abs(x - left)
+            val db = abs(x - right)
+            if (abs(da - db) < abs(left - right) * 0.40) return null
+            return if (da < db) pair.a else pair.b
+        }
+        if (min(abs(mine.center - a.center), abs(mine.center - b.center)) > 900) return unclear
+        if (centroid) {
+            if (a.center - b.center < 800) return unclear
+        } else {
+            if (b.center - a.center < 400 || b.strength < 1.6 * a.strength ||
+                mine.strength !in a.strength * 0.5..b.strength * 1.5) return unclear
+        }
+        val closer = nearest(mine.center, a.center, b.center) ?: return unclear
+        if (!centroid && closer != nearest(mine.strength, a.strength, b.strength)) return unclear
+        val description = if (centroid) "Частоты начального согласного" else "Сила шума в начале слова"
+        return listOf(part.label, "$description · ближе к образцу «$closer».")
+    }
+
+    private fun power(signal: DoubleArray, coefficient: Double): Double {
+        var previous = 0.0
+        var earlier = 0.0
+        for (sample in signal) {
+            val next = sample + coefficient * previous - earlier
+            earlier = previous
+            previous = next
+        }
+        return max(0.0, previous * previous + earlier * earlier - coefficient * previous * earlier)
+    }
+
     fun feedback(pair: SoundPair, second: Boolean, mine: ShortArray, a: ByteArray, b: ByteArray): List<String> {
         val part = focus(pair) ?: return emptyList()
         val trace = SpeechAnalysis.analyze(mine)
         val user = trace?.let { Clip(mine, SpeechAnalysis.RATE, it) }
-        if (user == null || !user.usable()) return listOf("Запиши одно слово целиком в тишине, без длинных пауз и перегрузки.")
-        val left = decode(a) ?: return unclear
-        val right = decode(b) ?: return unclear
+        val fricative = part.cue == Cue.SIBILANT || part.cue == Cue.FRICTION
+        if (user == null || !user.usable(fricative)) return listOf("Запиши одно слово целиком в тишине, без длинных пауз и перегрузки.")
+        val left = decode(a, fricative) ?: return unclear
+        val right = decode(b, fricative) ?: return unclear
         val clips = listOf(user, left, right)
+        if (fricative) return compareFriction(clips, pair, part)
         if (clips.maxOf { it.trace.millis } > 2.5 * clips.minOf { it.trace.millis }) return unclear
         if (part.cue == Cue.ASPIRATION) return aspiration(clips, pair, second)
         val tone = part.cue == Cue.TONE
@@ -137,7 +226,7 @@ internal object PhoneContrast {
         val target = if (second) pair.b else pair.a
         val cue = when (part.cue) {
             Cue.TONE -> "Движение голоса"
-            Cue.ASPIRATION -> return unclear
+            Cue.ASPIRATION, Cue.SIBILANT, Cue.FRICTION -> return unclear
             Cue.SPECTRUM -> "Спектр звука"
             Cue.RHYTHM -> "Ритм и спектр"
         }
@@ -204,15 +293,7 @@ internal object PhoneContrast {
             }
             bands.fill(0.0)
             for (k in 2 until coefficients.lastIndex) {
-                val coefficient = coefficients[k]
-                var previous = 0.0
-                var earlier = 0.0
-                for (sample in signal) {
-                    val next = sample + coefficient * previous - earlier
-                    earlier = previous
-                    previous = next
-                }
-                val power = max(0.0, previous * previous + earlier * earlier - coefficient * previous * earlier)
+                val power = power(signal, coefficients[k])
                 val band = mel[k].toInt()
                 val fraction = mel[k] - band
                 bands[band] += power * (1 - fraction)

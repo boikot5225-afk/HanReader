@@ -337,6 +337,9 @@ internal fun PronunciationDialog(
                                 }
                             }) { Text("Сравнить звуки пары") }
                             for (line in diagnosis) Text(line)
+                            if (diagnosis.isNotEmpty()) Text(
+                                "Сравнение зависит от голоса и микрофона. Возможны ошибки. Проверь на слух.",
+                                style = MaterialTheme.typography.bodySmall)
                         } else if (pair != null && contrastVoice == null) {
                             Text("Сравнение с двумя образцами доступно при выборе Kokoro.")
                         }
