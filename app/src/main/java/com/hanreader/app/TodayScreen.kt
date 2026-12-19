@@ -89,8 +89,8 @@ fun TodayScreen(
             if (onReadingPractice != null && cards.isNotEmpty()) {
                 OutlinedButton(onClick = onReadingPractice, modifier = Modifier.fillMaxWidth()) { Text("Слова в чтении") }
             }
-            if (onWordPractice != null && cards.isNotEmpty()) {
-                OutlinedButton(onClick = onWordPractice, modifier = Modifier.fillMaxWidth()) { Text("Навыки слов") }
+            if (onWordPractice != null) {
+                OutlinedButton(onClick = onWordPractice, modifier = Modifier.fillMaxWidth()) { Text(if (cards.isEmpty()) "Произношение · похожие звуки" else "Навыки слов") }
             }
             if (cards.isNotEmpty() || onHanziStudy != null) {
                 OutlinedButton(

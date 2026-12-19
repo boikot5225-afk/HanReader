@@ -17,7 +17,7 @@ class AdaptiveCardsTest {
     private val first = LocalDate.of(2025, 1, 2).atTime(23, 59).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
     private val second = first + 120_000
     private val meaning = CardAnswer(first, WordPracticeSkill.Meaning.name, true)
-    private val spoken = CardAnswer(first, WordPracticeSkill.Pronunciation.name, true)
+    private val spoken = CardAnswer(first, WordPracticeSkill.Pronunciation.name, true, grade = RecallGrade.GOOD)
     private val recognition = CardAnswer(first, ReviewMode.RECOGNITION.name, true)
 
     private fun card(vararg answers: CardAnswer) =
@@ -185,5 +185,13 @@ class AdaptiveCardsTest {
         val life = fresh.copy(reading = "せい", translation = "жизнь")
         assertEquals(listOf(fresh), adaptiveCardsForSense(ja, listOf(fresh, life), "сырой", "ja-JP"))
         assertEquals(true, protectAdaptiveSense(ja, listOf(life), "жизнь"))
+    }
+
+    @Test fun modelOrLegacyRatingsCannotSuppressReadingAfterTwoDates() {
+        for (grade in listOf(null, RecallGrade.HELPED)) {
+            val answer = spoken.copy(grade = grade, hints = if (grade == null) 0 else 1)
+            assertEquals(false, decision(card(answer, answer.copy(time = second))).hideReading)
+        }
+        assertEquals(true, decision(card(spoken, spoken.copy(time = second))).hideReading)
     }
 }

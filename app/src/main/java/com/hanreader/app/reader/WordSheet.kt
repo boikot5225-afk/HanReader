@@ -158,6 +158,9 @@ internal fun WordSheet(
     onMeaningOnly: ((String) -> Unit)? = null,
     onSelectiveReading: (() -> Unit)? = null,
 ) {
+    androidx.compose.runtime.DisposableEffect(speaker, selection.block, selection.first, selection.last) {
+        onDispose { speaker.stop() }
+    }
     var expanded by remember(selection.block, block.text) { mutableStateOf(false) }
     val preview = compact && !expanded
     val tokens = block.tokens
@@ -418,6 +421,7 @@ internal fun WordSheet(
                     },
                     saving = saving, feedback = status,
                     onSave = { save() },
+                    voiceLabel = Kokoro.choice(LocalContext.current, com.hanreader.app.lang.Languages.current).mode.label,
                     onSpeak = { speaker.speak(title, STUDY_LANGUAGE) },
                     onDetails = {
                         expanded = true
@@ -511,7 +515,7 @@ internal fun WordSheet(
             else Panel(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
                 Text(sentence, Modifier.padding(14.dp), fontFamily = WordFont, style = MaterialTheme.typography.titleMedium)
             }
-            Text("Произношение · Android", style = MaterialTheme.typography.labelLarge,
+            Text("Произношение · " + speaker.source(STUDY_LANGUAGE), style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 OutlinedButton(onClick = { speaker.speak(word, STUDY_LANGUAGE) }) {
@@ -520,6 +524,8 @@ internal fun WordSheet(
                 OutlinedButton(onClick = { speaker.speak(sentence, STUDY_LANGUAGE) }) {
                     Icon(LexiconIcons.Volume, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Фраза")
                 }
+                com.hanreader.app.PracticeVoiceButton(word, cardReading.takeIf { word == saveWord }.orEmpty(),
+                    sentence, STUDY_LANGUAGE, speaker)
             }
             if (onReadFromHere != null) {
                 if (!bookVoiceLabel.isNullOrBlank()) {

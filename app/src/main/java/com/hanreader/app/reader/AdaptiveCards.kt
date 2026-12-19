@@ -78,11 +78,11 @@ private fun List<CardAnswer>.signal(matches: (CardAnswer) -> Boolean): Boolean? 
 
 private fun CardAnswer.independentAnswer(): Boolean {
     if (!correct || hints > 0 || known) return false
-    // WordPracticeDialog records direct self-ratings without grades. Old recognition results
-    // without grades cannot tell us whether the reader used hints.
+    // Legacy pronunciation and recognition ratings cannot distinguish recall
+    // from copying a visible reading or a model that was already played.
     return when (grade) {
         RecallGrade.GOOD, RecallGrade.EASY -> true
-        null -> skill != ReviewMode.RECOGNITION.name
+        null -> skill != ReviewMode.RECOGNITION.name && skill != WordPracticeSkill.Pronunciation.name
         else -> false
     }
 }

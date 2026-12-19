@@ -20,7 +20,9 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -32,6 +34,28 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+/** Main-thread owner between extraction and the user's confirmation.
+ * A late result has no owner after navigation or activity recreation. */
+internal class PendingRestore(private val discard: (Backup) -> Unit) {
+    private var closed = false
+    var value by mutableStateOf<Backup?>(null)
+        private set
+
+    fun receive(backup: Backup) {
+        if (closed) discard(backup) else {
+            cancel()
+            value = backup
+        }
+    }
+
+    fun take(): Backup? = value.also { value = null }
+    fun cancel() { take()?.let(discard) }
+    fun close() {
+        closed = true
+        cancel()
+    }
+}
+
 /** Export and restore the whole database through files the user picks. */
 @Composable
 fun BackupSection(vm: LexiconViewModel) {
@@ -39,7 +63,9 @@ fun BackupSection(vm: LexiconViewModel) {
     var failed by rememberSaveable { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var cloudBusy by remember { mutableStateOf(false) }
-    var pending by remember { mutableStateOf<Backup?>(null) }
+    val pending = remember(vm) { PendingRestore(vm::discardBackup) }
+    DisposableEffect(pending) { onDispose { pending.close() } }
+    var cloudGeneration by remember { mutableStateOf(0) }
 
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/zip")
@@ -70,7 +96,7 @@ fun BackupSection(vm: LexiconViewModel) {
             vm.readBackup(uri) { result ->
                 busy = false
                 result.fold(
-                    onSuccess = { pending = it },
+                    onSuccess = pending::receive,
                     onFailure = {
                         failed = true
                         status = it.message ?: "Не удалось прочитать файл."
@@ -81,7 +107,9 @@ fun BackupSection(vm: LexiconViewModel) {
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        CloudSection(vm, !busy && pending == null) { cloudBusy = it }
+        key(cloudGeneration) {
+            CloudSection(vm, !busy && pending.value == null) { cloudBusy = it }
+        }
         Overline("Резервная копия")
         Text(
             "Всё в одном файле: книги и место чтения, слова и прогресс, прогресс письма по иероглифам, история встреч, закладки, заметки, свои переводы, ИИ-исправления и выполненные проверки. Ключ DeepSeek в копию не входит. Сохраняй копию перед переустановкой или сменой телефона.",
@@ -104,12 +132,12 @@ fun BackupSection(vm: LexiconViewModel) {
         }
     }
 
-    pending?.let { backup ->
+    pending.value?.let { backup ->
         val date = if (backup.exportedAt > 0L) {
             SimpleDateFormat("d MMMM yyyy, HH:mm", Locale.forLanguageTag("ru")).format(Date(backup.exportedAt))
         } else "неизвестно"
         AlertDialog(
-            onDismissRequest = { if (!busy) pending = null },
+            onDismissRequest = { if (!busy) pending.cancel() },
             containerColor = MaterialTheme.colorScheme.surface,
             title = { Text("Восстановить копию?", style = MaterialTheme.typography.headlineSmall) },
             text = {
@@ -121,7 +149,7 @@ fun BackupSection(vm: LexiconViewModel) {
                                 ", ${lib.highlights.size} " + RussianText.plural(lib.highlights.size, "выделение", "выделения", "выделений")
                         } ?: "") +
                         ". Всё, что сейчас есть в приложении" + (if (backup.library != null) ", включая книги," else "") +
-                        " будет заменено данными из копии." +
+                        " будет заменено данными из копии. Автокопирование и двусторонняя синхронизация отключатся до восстановления. Включи их снова только после проверки профиля." +
                         (backup.wordHistory?.let { " История слов: ${it.words.size} сохранённых встреч; она тоже будет заменена данными из копии." }
                             ?: if (backup.library != null) " В этой копии нет истории слов. История текущих книг будет удалена вместе с библиотекой." else "") +
                         (backup.hanzi?.let { " Прогресс письма: ${it.profiles.size} " + RussianText.plural(it.profiles.size, "иероглиф", "иероглифа", "иероглифов") + "." }
@@ -133,11 +161,14 @@ fun BackupSection(vm: LexiconViewModel) {
             confirmButton = {
                 TextButton(
                     enabled = !busy,
-                    onClick = {
+                    onClick = confirm@{
+                        if (pending.value !== backup) return@confirm
+                        pending.take()
                         busy = true
+                        status = "Восстановление…"
                         vm.restoreBackup(backup) { result ->
                             busy = false
-                            pending = null
+                            cloudGeneration++
                             result.fold(
                                 onSuccess = {
                                     failed = false
@@ -155,7 +186,7 @@ fun BackupSection(vm: LexiconViewModel) {
                 ) { Text(if (busy) "Восстановление…" else "Заменить", color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = {
-                TextButton(enabled = !busy, onClick = { pending = null }) { Text("Отмена") }
+                TextButton(enabled = !busy, onClick = pending::cancel) { Text("Отмена") }
             }
         )
     }

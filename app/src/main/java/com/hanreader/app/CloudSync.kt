@@ -22,6 +22,36 @@ private const val JOB = 48001
 private val transfers = Mutex()
 // A manual restore records its result from another client, outside the transfer mutex.
 private val cursorLock = Any()
+private var manualRestore = false
+
+/** Never let a background transfer treat an imported library as a local edit.
+ * Take locks in the same order as upload and background restore. */
+internal suspend fun restoreUserBackup(app: Application, backup: Backup) {
+    try {
+        transfers.withLock {
+            withContext(Dispatchers.IO) {
+                synchronized(cursorLock) {
+                    val prefs = app.getSharedPreferences("cloud48", 0)
+                    if (prefs.contains("auto") || prefs.getBoolean("twoWay", false)) {
+                        check(prefs.edit().remove("auto").remove("twoWay")
+                            .putString("status", "Автокопирование выключено перед восстановлением").commit()) {
+                            "Не удалось отключить автокопирование."
+                        }
+                    }
+                    app.getSystemService(JobScheduler::class.java).cancel(JOB)
+                    manualRestore = true
+                }
+                try {
+                    restoreSnapshot(app, backup)
+                } finally {
+                    synchronized(cursorLock) { manualRestore = false }
+                }
+            }
+        }
+    } finally {
+        withContext(NonCancellable + Dispatchers.IO) { backup.stagingDir?.deleteRecursively() }
+    }
+}
 // A cold background job may receive changes. Never swap files under an open reader.
 @Volatile internal var readerStarted = false
 internal fun digest48(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes)
@@ -92,7 +122,8 @@ internal class CloudSync(
     val automatic get() = prefs.getString("auto",null) == identity
     val revision get() = cursor.revisionFor(identity)
 
-    fun schedule(enable: Boolean, twoWay: Boolean = false) {
+    fun schedule(enable: Boolean, twoWay: Boolean = false) = synchronized(cursorLock) {
+        check(!enable || !manualRestore) { "Дождись окончания восстановления." }
         val jobs = app.getSystemService(JobScheduler::class.java)
         if (enable) {
             val job = JobInfo.Builder(JOB,ComponentName(app,CloudJob::class.java))
@@ -100,9 +131,7 @@ internal class CloudSync(
                 .setRequiresBatteryNotLow(true).setPeriodic(21600000L).build()
             check(jobs.schedule(job) == JobScheduler.RESULT_SUCCESS)
         } else jobs.cancel(JOB)
-        synchronized(cursorLock) {
-            prefs.edit().putBoolean("twoWay",twoWay).putString("auto",if (enable) identity else null).apply()
-        }
+        prefs.edit().putBoolean("twoWay",twoWay).putString("auto",if (enable) identity else null).apply()
     }
 
     private fun request(path: String, body: ByteArray? = null, binary: Boolean = false): ByteArray {

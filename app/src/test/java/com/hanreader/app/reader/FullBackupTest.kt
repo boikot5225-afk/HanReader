@@ -171,10 +171,13 @@ class FullBackupTest {
 
         // Restore.
         picture.writeText("replacement")
-        var read: Result<Backup>? = null
-        lexicon.readBackup(Uri.fromFile(out)) { read = it }
-        waitFor { read != null }
-        val backup = cloud ?: read!!.getOrThrow()
+        fun readFile(): Backup {
+            var read: Result<Backup>? = null
+            lexicon.readBackup(Uri.fromFile(out)) { read = it }
+            waitFor { read != null }
+            return read!!.getOrThrow()
+        }
+        val backup = cloud ?: readFile()
         assertEquals(1, backup.library!!.books.size)
         assertEquals(historyBefore.copy(enabled = false), backup.wordHistory)
         var restored: Result<Unit>? = null
@@ -186,6 +189,7 @@ class FullBackupTest {
             lexicon.restoreBackup(backup) { restored = it }
             waitFor { restored != null }
             assertTrue(restored!!.isFailure)
+            assertTrue(backup.stagingDir?.exists() == false)
             assertEquals("replacement", picture.readText())
             assertTrue(!File(app.filesDir, "books/$fileName").exists())
             assertEquals(null, runBlocking { db.bookDao().get(bookId) })
@@ -194,9 +198,12 @@ class FullBackupTest {
             sql.execSQL("DROP TRIGGER fail_restore")
         }
         restored = null
-        lexicon.restoreBackup(backup) { restored = it }
+        // A failed attempt discards its extracted files. Retry from the unaffected archive.
+        val retry = readFile()
+        lexicon.restoreBackup(retry) { restored = it }
         waitFor { restored != null }
         restored!!.getOrThrow()
+        assertTrue(retry.stagingDir?.exists() == false)
         assertTrue(picture.readBytes().contentEquals(original))
         assertEquals(historyBefore, runBlocking { db.wordHistoryDao().snapshot() })
         assertEquals(false, app.getSharedPreferences("word-history", 0).getBoolean("enabled", true))

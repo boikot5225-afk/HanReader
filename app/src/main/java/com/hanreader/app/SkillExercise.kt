@@ -40,7 +40,7 @@ internal fun SkillExercise(
     }
     LaunchedEffect(waiting) {
         if (waiting) {
-            delay(15_000)
+            delay(if (speaker.usesKokoro(card.language)) 120_000L else 15_000L)
             speaker.stop()
             waiting = false
             playbackFailed = true
@@ -57,7 +57,7 @@ internal fun SkillExercise(
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(task.skill.prompt, textAlign = TextAlign.Center)
             if (audio) {
-                OutlinedButton(enabled = speaker.ready && !waiting, onClick = {
+                OutlinedButton(enabled = speaker.readyFor(card.language) && !waiting, onClick = {
                     waiting = true
                     playbackFailed = false
                     speaker.listen(card.word, card.language) { success ->
@@ -65,7 +65,7 @@ internal fun SkillExercise(
                         if (success) heard = true else playbackFailed = true
                     }
                 }) { Text(when { waiting -> "Воспроизведение…"; heard -> "Послушать ещё раз"; else -> "Прослушать" }) }
-                if (!speaker.ready || playbackFailed) {
+                if (!speaker.readyFor(card.language) || playbackFailed || speaker.message.isNotBlank()) {
                     Text(speaker.message.ifBlank { "Озвучка недоступна. Можно пропустить без оценки." },
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }

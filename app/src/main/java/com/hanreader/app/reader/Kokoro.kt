@@ -111,21 +111,42 @@ internal object Kokoro {
         !dir.exists() || dir.listFiles()?.map { it.delete() }?.all { it } == true
     }
 
+    // The trainer may inspect a clip that was just played, never start another synthesis.
+    private fun clipFile(folder: File, voice: String, text: String): File {
+        val hash = MessageDigest.getInstance("SHA-256").digest("$voice|$text".toByteArray())
+        return File(folder, hash.joinToString("") { "%02x".format(it) })
+    }
+
+    // Writers publish by atomic rename. Reading an already complete local
+    // clip must not wait for unrelated synthesis or a slow, cancelled request.
+    private fun readClip(file: File): ByteArray? {
+        if (file.length() !in 45L..5_000_000L) return null
+        return runCatching { file.readBytes() }.getOrNull()?.takeIf(::validAudio)
+    }
+
+    fun cachedClip(context: Context, voice: String, text: String): ByteArray? =
+        readClip(clipFile(folder(context), voice, text.trim()))
+
     // A local cache is keyed by voice and exact input, never by a public URL or book title.
-    suspend fun audio(context: Context, voice: String, text: String, live: () -> Boolean): ByteArray = slot.withLock {
+    suspend fun audio(context: Context, voice: String, text: String, live: () -> Boolean): ByteArray {
         check(live())
         require(catalogue.values.any { voice in it })
         val folder = folder(context).apply { mkdirs() }
-        val hash = MessageDigest.getInstance("SHA-256").digest("$voice|$text".toByteArray())
-        val file = File(folder, hash.joinToString("") { "%02x".format(it) })
-        if (file.length() in 45L..5000000L) {
-            val cached = runCatching { file.readBytes() }.getOrNull()
-            if (cached != null && validAudio(cached)) {
-                file.setLastModified(System.currentTimeMillis())
-                return@withLock cached
-            }
-            file.delete()
+        val file = clipFile(folder, voice, text)
+        fun hit(): ByteArray? = readClip(file)?.also {
+            check(live())
+            file.setLastModified(System.currentTimeMillis())
         }
+        hit()?.let { return it }
+        return slot.withLock {
+            check(live())
+            // Another request may have filled the cache while this one waited.
+            hit() ?: synthesize(context, voice, text, file, folder, live)
+        }
+    }
+
+    private fun synthesize(context: Context, voice: String, text: String,
+                           file: File, folder: File, live: () -> Boolean): ByteArray {
         val token = AmautaDevice.token(context) ?: throw Failure("подключи устройство к серверу Amauta")
         check(live())
         val connection = URL(AmautaDevice.BASE + "/speech").openConnection() as HttpURLConnection
@@ -168,7 +189,7 @@ internal object Kokoro {
                 if (used > 64L * 1024 * 1024) it.delete()
             }
         }
-        bytes
+        return bytes
     }
 
     internal fun validAudio(bytes: ByteArray): Boolean =

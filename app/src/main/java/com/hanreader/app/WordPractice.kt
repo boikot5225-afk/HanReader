@@ -33,6 +33,7 @@ internal enum class WordPracticeSkill(val title: String, val prompt: String) {
     Reverse("Обратные карточки", "Вспомни слово по переводу."),
     Cloze("Слово в предложении", "Восстанови слово на месте пропуска."),
     Collocation("Словосочетания", "Восстанови пропущенную часть выражения."),
+    DelayedPronunciation("Произношение через неделю", "Произнеси слово в новой фразе."),
     Use("Употребление", "Напиши своё предложение с этим словом."),
 }
 
@@ -85,6 +86,18 @@ internal object WordPractice {
             sentence[index].isLetter() && occurrences.none { index in it }
         }
     }
+
+    fun voiceExample(card: WordCard, contexts: List<CardExample>): String? {
+        // Keep the original sentence. Stem similarity alone (casa / casi) is
+        // insufficient evidence for a pronunciation exercise.
+        val exact = if (card.language.startsWith("es")) {
+            Regex("""(?<![\p{L}\p{M}])${Regex.escape(card.word)}(?![\p{L}\p{M}])""", RegexOption.IGNORE_CASE)
+        } else null
+        return (contexts.asSequence().filter { it.cardId == card.id }.map { it.example } + sequenceOf(card.example))
+            .map { it.trim() }.firstOrNull {
+                it.length in 2..180 && (exact == null || exact.containsMatchIn(it)) && hasContext(card, it)
+            }
+    }
 }
 
 @Composable
@@ -104,7 +117,7 @@ internal fun WordPracticePanel(card: WordCard) {
     Text("Активный словарь", style = MaterialTheme.typography.titleMedium)
     if (card.language.startsWith("en")) row(WordPracticeSkill.Collocation.title, results[WordPracticeSkill.Collocation])
     for (skill in listOf(WordPracticeSkill.Reverse, WordPracticeSkill.Cloze, WordPracticeSkill.Use,
-        WordPracticeSkill.Pronunciation)) row(skill.title, results[skill])
+        WordPracticeSkill.Pronunciation, WordPracticeSkill.DelayedPronunciation)) row(skill.title, results[skill])
 }
 
 @Composable
@@ -118,6 +131,15 @@ internal fun WordPracticeSession(cards: List<WordCard>, contexts: List<CardExamp
     val english = cards.firstOrNull()?.language?.startsWith("en") == true
     val context = androidx.compose.ui.platform.LocalContext.current
     if (mode == null) {
+        val tag = cards.firstOrNull()?.language ?: com.hanreader.app.lang.Languages.current.tag
+        val pairs = remember(tag) { SoundPair.drills(tag) }
+        var pairIndex by rememberSaveable(tag) { mutableStateOf(if (cards.isEmpty()) 0 else -1) }
+        val pair = pairs.getOrNull(pairIndex)
+        if (pair != null) {
+            PronunciationDialog(pair.a, pair.first, pair.b, tag, speaker, onClose = { if (cards.isEmpty()) onClose() else pairIndex = -1 },
+                pair = pair, onNext = { pairIndex = (pairIndex + 1) % pairs.size })
+            return
+        }
         AlertDialog(onDismissRequest = onClose, title = { Text("Навыки слов") }, text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (english) Text("Восстанавливай части выражений из своих примеров. После ошибки повторится тот же пропуск.",
@@ -125,10 +147,16 @@ internal fun WordPracticeSession(cards: List<WordCard>, contexts: List<CardExamp
                 val items = if (english) listOf(WordPracticeSkill.Collocation) + WordPracticeSkill.entries.filterNot {
                     it == WordPracticeSkill.Collocation
                 } else WordPracticeSkill.entries.filterNot { it == WordPracticeSkill.Collocation }
+                if (pairs.isNotEmpty()) OutlinedButton(onClick = { pairIndex = 0 },
+                    modifier = Modifier.fillMaxWidth()) { Text("Произношение · похожие звуки") }
                 for (item in items) OutlinedButton(onClick = { skill = item },
                     modifier = Modifier.fillMaxWidth()) { Text(item.title) }
             }
         }, confirmButton = { TextButton(onClick = onClose) { Text("Закрыть") } })
+        return
+    }
+    if (mode == WordPracticeSkill.DelayedPronunciation) {
+        DelayedSession(cards, contexts, speaker, onClose, onSkillGrade)
         return
     }
     val ids = queue
@@ -169,19 +197,32 @@ internal fun WordPracticeSession(cards: List<WordCard>, contexts: List<CardExamp
                 onSkillGrade(task, grade, hints)
                 advance(false)
             }
+        } else if (mode == WordPracticeSkill.Pronunciation) {
+            val example = remember(card.id, contexts, card.example) { WordPractice.voiceExample(card, contexts) }
+            val ambiguous = remember(cards, card.word, card.reading, card.language) {
+                cards.any { it.language == card.language && it.word == card.word && it.reading != card.reading }
+            }
+            PronunciationDialog(card.word, card.reading, example, card.language, speaker, onClose,
+                disambiguation = card.translation.takeIf { ambiguous },
+                onSkip = { advance(true) }, grade = { result ->
+                    val source = contexts.firstOrNull { it.cardId == card.id && it.example.trim() == example }
+                    onSkillGrade(SkillTask(card, mode, exampleId = source?.id ?: 0L), result, if (result == RecallGrade.HELPED) 1 else 0)
+                    advance(false)
+                })
         } else {
             val example = contexts.firstOrNull { it.cardId == card.id && WordPractice.hasContext(card, it.example) }?.example
                 ?: card.example.takeIf { WordPractice.hasContext(card, it) }
-            WordPracticeDialog(card, example, mode, speaker, onClose = onClose, onGrade = {
-                onGrade(card.id, mode, it)
+            fun rate(remembered: Boolean) {
+                onGrade(card.id, mode, remembered)
                 advance(false)
-            })
+            }
+            WordPracticeDialog(card, example, mode, onClose = onClose, onGrade = ::rate)
         }
     }
 }
 
 @Composable
-private fun WordPracticeDialog(card: WordCard, example: String?, skill: WordPracticeSkill, speaker: Speaker,
+private fun WordPracticeDialog(card: WordCard, example: String?, skill: WordPracticeSkill,
     onClose: () -> Unit, onGrade: (Boolean) -> Unit) {
     var seen by rememberSaveable(card.id, skill) { mutableStateOf(false) }
     var sentence by rememberSaveable(card.id, skill) { mutableStateOf("") }
@@ -197,16 +238,9 @@ private fun WordPracticeDialog(card: WordCard, example: String?, skill: WordPrac
                     minLines = 2, maxLines = 4, isError = contextError,
                     supportingText = if (contextError) ({ Text("Добавь слово и контекст в том же предложении.") }) else null)
             }
-            if (skill == WordPracticeSkill.Pronunciation) {
-                OutlinedButton(enabled = speaker.ready, onClick = {
-                    speaker.speak(card.word, card.language)
-                    seen = true
-                }) { Text("Прослушать") }
-                if (speaker.message.isNotBlank()) Text(speaker.message, style = MaterialTheme.typography.bodySmall)
-            }
             if (seen) {
                 if (card.reading.isNotBlank()) Text(card.reading)
-                if (skill != WordPracticeSkill.Pronunciation) Text(card.translation)
+                Text(card.translation)
                 if (skill == WordPracticeSkill.Use && !example.isNullOrBlank()) {
                     Text("Пример", style = MaterialTheme.typography.labelLarge)
                     Text(example, fontFamily = WordFont)
@@ -217,7 +251,6 @@ private fun WordPracticeDialog(card: WordCard, example: String?, skill: WordPrac
     }, confirmButton = {
         when {
             seen -> TextButton(onClick = { onGrade(true) }) { Text("Удалось") }
-            skill == WordPracticeSkill.Pronunciation -> Unit
             else -> TextButton(onClick = {
                 if (skill == WordPracticeSkill.Use && !WordPractice.hasContext(card, sentence)) contextError = true
                 else seen = true

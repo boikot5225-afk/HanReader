@@ -6,7 +6,9 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.room.withTransaction
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -147,26 +149,35 @@ class LexiconViewModel(app: Application) : AndroidViewModel(app) {
     fun readBackup(uri: Uri, onDone: (Result<Backup>) -> Unit) {
         val app = getApplication<Application>()
         viewModelScope.launch {
-            onDone(runCatching {
+            val dir = File(app.cacheDir, "restore/" + java.util.UUID.randomUUID())
+            val result = runCatching {
                 withContext(Dispatchers.IO) {
                     val stream = app.contentResolver.openInputStream(uri)
                         ?: error("Не удалось открыть файл")
                     stream.use { input ->
                         RestoreSession.lock.withLock {
-                            val dir = File(app.cacheDir, "restore/" + java.util.UUID.randomUUID())
                             BackupArchive.read(input, dir).copy(stagingDir = dir)
                         }
                     }
                 }
-            })
+            }
+            // Cancellation may win the return from IO even after a successful extraction.
+            if (result.isFailure) withContext(NonCancellable + Dispatchers.IO) { dir.deleteRecursively() }
+            onDone(result)
+        }
+    }
+
+    internal fun discardBackup(backup: Backup) {
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            withContext(NonCancellable + Dispatchers.IO) { backup.stagingDir?.deleteRecursively() }
         }
     }
 
     /** Replaces all words, progress and settings with the backup. */
     fun restoreBackup(backup: Backup, onDone: (Result<Unit>) -> Unit) {
-        viewModelScope.launch {
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             onDone(runCatching {
-                restoreSnapshot(getApplication(), backup)
+                restoreUserBackup(getApplication(), backup)
                 preferences.value = settingsStore.load(selection.value)
             })
         }
@@ -194,6 +205,8 @@ class LexiconViewModel(app: Application) : AndroidViewModel(app) {
                 if (latest.word != task.card.word || latest.translation != task.card.translation ||
                     latest.language != task.card.language) return@withTransaction
                 val now = System.currentTimeMillis()
+                if (task.skill == WordPracticeSkill.DelayedPronunciation &&
+                    !DelayedPronunciation.current(task, latest, dao.examplesFor(latest.id), now)) return@withTransaction
                 dao.updatePractice(latest.id, SkillPractice.rate(latest.practiceResults, task.skill,
                     grade, hints, now, task.exampleId))
             }
@@ -313,6 +326,5 @@ internal suspend fun restoreSnapshot(app: Application, backup: Backup, guard: su
             dao.putAll(names)
         }
     }
-    withContext(Dispatchers.IO) { backup.stagingDir?.deleteRecursively() }
     if (backup.appearanceJson != null) AppearanceStore.reload(app)
 }

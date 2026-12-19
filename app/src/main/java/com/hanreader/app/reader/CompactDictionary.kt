@@ -30,6 +30,7 @@ internal fun CompactDictionary(
     saving: Boolean,
     feedback: String?,
     onSave: () -> Unit,
+    voiceLabel: String,
     onSpeak: () -> Unit,
     onDetails: () -> Unit,
     onDismiss: () -> Unit,
@@ -45,7 +46,7 @@ internal fun CompactDictionary(
         TextButton(onClick = onSpeak, contentPadding = PaddingValues(horizontal = 4.dp)) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Icon(LexiconIcons.Volume, if (isPhrase) "Озвучить выражение" else "Озвучить слово")
-                Text("Android", style = MaterialTheme.typography.labelMedium)
+                Text(voiceLabel, style = MaterialTheme.typography.labelMedium)
             }
         }
         IconButton(onClick = onDismiss) { Icon(LexiconIcons.Close, "Вернуться к чтению") }

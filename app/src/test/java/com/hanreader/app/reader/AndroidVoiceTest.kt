@@ -91,6 +91,20 @@ class AndroidVoiceTest {
         }
     }
 
+    @Test fun cardAndReaderLabelsUseTheSameSavedVoice() {
+        val previous = Languages.current
+        try {
+            Languages.current = Languages.ENGLISH
+            app.getSharedPreferences("kokoro", 0).edit()
+                .putString(Kokoro.key(Languages.ENGLISH), "af_alloy").apply()
+            compose.setContent { MaterialTheme { VoiceDialog(onDismiss = {}) } }
+            compose.onNodeWithText("Книга и аудирование · Kokoro · Alloy").assertIsDisplayed()
+            compose.onNodeWithText("Словарь и карточки · Kokoro · Alloy").assertIsDisplayed()
+        } finally {
+            Languages.current = previous
+        }
+    }
+
     @Test fun chineseDialogRequiresPairingEvenWithOldServerSettings() {
         val previous = Languages.current
         app.getSharedPreferences("neural_voice", 0).edit().putBoolean("enabled", true)

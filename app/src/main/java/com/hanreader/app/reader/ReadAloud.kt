@@ -717,7 +717,7 @@ class ReadAloud internal constructor(
             return
         }
         current = s
-        log("озвучить $index/$total ${TtsLog.snippet(s.text)}" + (if (retrying) " повтор" else "") +
+        log("озвучить $index/$total длина=${s.text.length}" + (if (retrying) " повтор" else "") +
             (if (!ready) " — движок не готов" else "") + (if (reconnectOnResume) " — сначала переподключение" else ""))
         publish()
         val useRemote = remote != null && !fallback
@@ -793,7 +793,7 @@ class ReadAloud internal constructor(
         directRequestId = id
         speechRequests[id] = request
         val result = engine.speak(part.text, TextToSpeech.QUEUE_FLUSH, null, id)
-        log("прямая речь $id ${TtsLog.snippet(part.text)}: speak=${if (result == TextToSpeech.SUCCESS) "SUCCESS" else TtsLog.errorName(result)} ${request.voice}")
+        log("прямая речь $id длина=${part.text.length}: speak=${if (result == TextToSpeech.SUCCESS) "SUCCESS" else TtsLog.errorName(result)} ${request.voice}")
         if (result == TextToSpeech.ERROR) {
             retryUnresponsiveSpeech(id, "speak вернул ошибку")
         } else {
@@ -918,13 +918,13 @@ class ReadAloud internal constructor(
         val engine = tts ?: return null
         engine.setSpeechRate(rate)
         val file = runCatching { File.createTempFile("amauta-speech-", ".wav", cacheDir) }
-            .onFailure { log("не создать файл записи: ${it.javaClass.simpleName} ${it.message}") }.getOrNull() ?: return null
+            .onFailure { log("не создать файл записи: ${it.javaClass.simpleName}") }.getOrNull() ?: return null
         val clip = Clip(at, speech, "rec-${++clipSerial}-$at", file, rate, speechWords(speech, tokensFor(speech)))
         clips[clip.id] = clip
         val request = SpeechRequestLog("язык=${language.locale.toLanguageTag()} ${TtsLog.voice(engine)}")
         speechRequests[clip.id] = request
         val result = engine.synthesizeToFile(speech.text, null, file, clip.id)
-        log("заказ записи ${clip.id} ${TtsLog.snippet(speech.text)}: ${if (result == TextToSpeech.SUCCESS) "SUCCESS" else TtsLog.errorName(result)} ${request.voice}")
+        log("заказ записи ${clip.id} длина=${speech.text.length}: ${if (result == TextToSpeech.SUCCESS) "SUCCESS" else TtsLog.errorName(result)} ${request.voice}")
         if (result == TextToSpeech.SUCCESS) return clip
         logSpeechFailure(clip.id, "synthesizeToFile вернул ошибку", clip)
         forget(clip)
@@ -1065,7 +1065,7 @@ class ReadAloud internal constructor(
                     audioTimeline = timeline
                     followPlayer(it, clip, timeline)
                 } catch (e: IllegalStateException) {
-                    trackedAudioFailed(clip.id, why = "плеер: ${e.message}")
+                    trackedAudioFailed(clip.id, why = "плеер: ${e.javaClass.simpleName}")
                 }
                 prefetch()
             }
@@ -1083,7 +1083,7 @@ class ReadAloud internal constructor(
                     trackedAudioFailed(clip.id, why = "плеер не зазвучал за ${PLAYER_STALL_TIMEOUT_MS / 1000} с")
             }, audioCallbacks, SystemClock.uptimeMillis() + PLAYER_STALL_TIMEOUT_MS)
         } catch (e: Exception) {
-            trackedAudioFailed(clip.id, why = "плеер не открыл файл: ${e.javaClass.simpleName} ${e.message}")
+            trackedAudioFailed(clip.id, why = "плеер не открыл файл: ${e.javaClass.simpleName}")
         }
     }
 
@@ -1096,7 +1096,7 @@ class ReadAloud internal constructor(
     ) {
         if (!playing || currentClip !== clip || player !== audioPlayer) return
         val position = try { player.currentPosition } catch (e: IllegalStateException) {
-            trackedAudioFailed(clip.id, why = "позиция плеера: ${e.message}")
+            trackedAudioFailed(clip.id, why = "позиция плеера: ${e.javaClass.simpleName}")
             return
         }
         val now = SystemClock.uptimeMillis()

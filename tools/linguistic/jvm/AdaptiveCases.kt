@@ -76,7 +76,7 @@ fun main(args: Array<String>) {
         CardHistory.rate(twice, false, second + 1000, ReviewMode.WRITING).signals() == twice.signals())
     val spoken = listOf(first, second).fold(base) { card, at ->
         card.copy(practiceResults = CardHistory.add(card.practiceResults,
-            CardAnswer(at, WordPracticeSkill.Pronunciation.name, true)))
+            CardAnswer(at, WordPracticeSkill.Pronunciation.name, true, grade = RecallGrade.GOOD)))
     }
     expect("pronunciation independent of meaning", spoken.signals() == AdaptiveCardSignals(pronunciation = true))
     expect("other sense", protectAdaptiveSense(token, listOf(twice), "ряд"))

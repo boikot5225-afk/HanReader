@@ -117,7 +117,7 @@ fun ReviewSession(
             return@LaunchedEffect
         }
         val blockedIds = retries.keys + deferred + practiced.toList()
-        val audioReady = speaker.ready
+        val audioReady = speaker.readyFor(language)
         val turn = done / SkillPractice.EVERY - 1
         extra = withContext(Dispatchers.Default) {
             val excluded = cards.filter { it.id in blockedIds }.mapTo(mutableSetOf(previous)) { it.word }
@@ -163,11 +163,11 @@ fun ReviewSession(
     val showContext = writingMode || hints >= (if (recovering) 1 else 2) || revealed
     val auto = settings.autoSpeech
     val speakContext = showContext && (auto == AutoSpeechMode.BOTH || auto == AutoSpeechMode.EXAMPLE)
-    if (!mixing) LaunchedEffect(current?.id, language, writingAnswerShown, auto, settings.speechRate, speaker.ready,
+    if (!mixing) LaunchedEffect(current?.id, language, writingAnswerShown, auto, settings.speechRate, speaker.readyFor(language),
         senseCheck != null, study != null, speakContext) {
         speaker.stop()
         val card = current
-        if (card != null && speaker.ready && (reviewing || writingMode && writingAnswerShown)) {
+        if (card != null && speaker.readyFor(language) && (reviewing || writingMode && writingAnswerShown)) {
             speaker.rate = settings.speechRate
             val sentence = practice?.text ?: activeExample?.example ?: card.example
             val speech = when {
@@ -408,6 +408,8 @@ fun ReviewSession(
                         onSpeakWord = { speaker.speak(current.word, language) },
                         onSpeakExample = { speaker.speak(practice?.text ?: exampleText, language) }
                     )
+                    if (revealed) PracticeVoiceButton(current.word, current.reading,
+                        practice?.text ?: exampleText, language, speaker)
                     if (revealed && lesson != null) LessonDetails(current, lesson, speaker)
                     if (revealed && activeExample != null && exampleText.isNotBlank() && exampleText != current.word) {
                         TextButton(onClick = {

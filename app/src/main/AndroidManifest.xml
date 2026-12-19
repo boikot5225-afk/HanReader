@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+    <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+    <uses-feature android:name="android.hardware.microphone" android:required="false"/>
     <!-- Optional DeepSeek context checks, enabled by the reader. -->
     <uses-permission android:name="android.permission.INTERNET"/>
     <!-- Reading aloud goes on with the screen off or another app in front. -->
@@ -13,6 +15,7 @@
     <!-- Waiting for the internet to come back before resending a piece of a recording. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <queries>
+        <intent><action android:name="android.speech.RecognitionService"/></intent>
         <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>
         <!-- Translator apps that take selected text («Открыть в переводчике»). -->
         <intent><action android:name="android.intent.action.PROCESS_TEXT"/><data android:mimeType="text/plain"/></intent>

@@ -109,6 +109,7 @@ object BackupFormat {
         root.put("examples", JSONArray().apply {
             backup.examples.forEach { e ->
                 put(JSONObject().apply {
+                    if (e.id != 0L) put("id", e.id)
                     put("cardId", e.cardId)
                     put("example", e.example)
                     put("exampleTranslation", e.exampleTranslation)
@@ -279,10 +280,23 @@ object BackupFormat {
                 )
             }
             val examplesJson = root.optionalArray("examples") ?: JSONArray()
+            // Earlier archives omitted ids. Room assigns those rows new ids,
+            // so no saved answer can be tied to them by position.
+            val owners = HashMap<Long, Long>()
             val examples = (0 until examplesJson.length()).map { i ->
                 val e = examplesJson.getJSONObject(i)
+                val cardId = e.getLong("cardId")
+                val id = if (!e.has("id")) 0L else {
+                    val value = e.get("id")
+                    if (value !is Int && value !is Long) throw BackupFormatException("Неверный номер примера.")
+                    val key = (value as Number).toLong()
+                    if (key <= 0 || key == Long.MAX_VALUE || owners.put(key, cardId) != null)
+                        throw BackupFormatException("Неверный или повторяющийся номер примера.")
+                    key
+                }
                 CardExample(
-                    cardId = e.getLong("cardId"),
+                    id = id,
+                    cardId = cardId,
                     example = e.getString("example"),
                     exampleTranslation = e.getString("exampleTranslation")
                 )
@@ -350,6 +364,11 @@ object BackupFormat {
                 (0 until arr.length()).map { arr.getString(it).trim() }.filter { it.length >= 2 }.distinct()
             }
             validate(cards, examples)
+            if (owners.isNotEmpty() && owners.size != examples.size)
+                throw BackupFormatException("Часть примеров не имеет номера.")
+            val restoredCards = cards.map { card ->
+                CardHistory.retainExampleLinks(card, owners)
+            }
             val checks = if (root.has("aiChecks")) root.getJSONArray("aiChecks").let { arr ->
                 (0 until arr.length()).map { i ->
                     val c = arr.getJSONObject(i)
@@ -377,7 +396,7 @@ object BackupFormat {
             }
             val hanzi = writing("hanzi")
             val kanji = writing("kanji")
-            return Backup(root.optLong("exportedAt", 0L), cards, examples, settings, known, names, sources, library, meanings, splits, activity,
+            return Backup(root.optLong("exportedAt", 0L), restoredCards, examples, settings, known, names, sources, library, meanings, splits, activity,
                 aiChecks = checks, wordHistory = history, hanzi = hanzi, kanji = kanji, transferJson = if (root.has("readingOutcomes")) root.getString("readingOutcomes").also {
                     com.hanreader.app.reader.TransferStore.validate(it)
                 } else null,

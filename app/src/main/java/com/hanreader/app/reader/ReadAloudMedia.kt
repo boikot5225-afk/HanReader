@@ -159,7 +159,7 @@ internal class ReadAloudMedia(context: Context, private val reader: ReadAloud) {
                 app.startForegroundService(Intent(app, ReadAloudService::class.java))
             }
             serviceStarted = started.isSuccess
-            log(started.exceptionOrNull()?.let { "фоновый сервис не запущен: ${it.javaClass.simpleName} ${it.message}" }
+            log(started.exceptionOrNull()?.let { "фоновый сервис не запущен: ${it.javaClass.simpleName}" }
                 ?: "фоновый сервис запущен")
         } else postNotification()
     }

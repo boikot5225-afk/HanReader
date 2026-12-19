@@ -1,5 +1,7 @@
 package com.hanreader.app
 
+import com.hanreader.app.reader.Kokoro
+import com.hanreader.app.reader.bookLabel
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -521,6 +523,7 @@ private fun LearningSettingsDialog(
     onClose: () -> Unit
 ) {
     var voices by remember { mutableStateOf(false) }
+    val cardVoice = Kokoro.choice(LocalContext.current, com.hanreader.app.lang.Languages.current).bookLabel()
     if (voices) com.hanreader.app.reader.VoiceDialog(onDismiss = { voices = false })
     AlertDialog(
         onDismissRequest = onClose,
@@ -532,7 +535,7 @@ private fun LearningSettingsDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 com.hanreader.app.ai.AiSettingsSection()
-                TextButton(onClick = { voices = true }) { Text("Озвучка книг · Android / Kokoro") }
+                TextButton(onClick = { voices = true }) { Text("Озвучка · Android / Kokoro") }
                 com.hanreader.app.images.CardImageSettingsSection()
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 languages.firstOrNull { it.tag == settings.language }?.let { language ->
@@ -570,7 +573,7 @@ private fun LearningSettingsDialog(
                 Text("После трёх карточек узнавания может появиться задание на слух, обратный перевод или пропуск в предложении. До пяти заданий за занятие.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Overline("Карточки · Android")
+                Overline("Карточки · $cardVoice")
                 Text(
                     "Слово или пример звучат при появлении карточки. В режиме письма ответ озвучивается после проверки.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

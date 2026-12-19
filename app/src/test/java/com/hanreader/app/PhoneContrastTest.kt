@@ -1,0 +1,98 @@
+package com.hanreader.app
+
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.*
+import org.junit.Assert.*
+import org.junit.Test
+
+class PhoneContrastTest {
+    // A controlled harmonic source. Exact test frequencies are multiples of F0.
+    private fun band(hz: Int, ms: Int, rate: Int = 16000, level: Int = 6000): ShortArray =
+        ShortArray(rate * ms / 1000) { i ->
+            val t = 2 * PI * i / rate
+            (level * (sin(160 * t) + 0.7 * sin(320 * t) + 0.48 * sin(hz * t))).roundToInt().toShort()
+        }
+
+    private fun glide(start: Double, end: Double): ShortArray = ShortArray(8000) { i ->
+        val t = i / 16000.0
+        (5000 * sin(2 * PI * (start * t + (end - start) * t * t))).roundToInt().toShort()
+    }
+
+    private fun wav(input: ShortArray, rate: Int = 16000) = SpeechAnalysis.wav(input).also {
+        ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN).putInt(24, rate).putInt(28, rate * 2)
+    }
+
+    @Test fun vowelContrastSurvivesSampleRateGainAndSilence() {
+        val pair = SoundPair.drills("en").first()
+        fun word(rate: Int, vowel: Int, level: Int) =
+            band(4320, 100, rate, level) + band(vowel, 260, rate, level) + band(960, 100, rate, level)
+        val a = wav(word(24000, 1760, 6000), 24000)
+        val b = wav(word(24000, 2720, 6000), 24000)
+        val mine = ShortArray(3200) + word(16000, 2720, 750) + ShortArray(1600)
+        val result = PhoneContrast.feedback(pair, false, mine, a, b)
+        assertTrue(result.first().contains("/ɪ/"))
+        assertTrue(result.last().contains("ближе к образцу «sheep»"))
+        assertTrue(result.last().contains("Послушай «ship»"))
+        val alternate = PhoneContrast.feedback(pair, true, mine, a, b)
+        assertTrue(alternate.last().contains("ближе к образцу «sheep»"))
+        assertFalse(alternate.last().contains("Послушай «ship»"))
+    }
+
+    @Test fun consonantInMiddleIsComparedIndependentlyOfOuterVowels() {
+        val pair = SoundPair.drills("es")[2]
+        fun word(outside: Int, middle: Int) = band(outside, 140) + band(middle, 180) + band(outside, 140)
+        val a = wav(word(800, 960))
+        val b = wav(word(800, 2080))
+        val result = PhoneContrast.feedback(pair, false, word(800, 960), a, b)
+        assertTrue(result.first().contains("/ɲ/"))
+        assertTrue(result.last().contains("«caña»"))
+        // No diagnosis if the only difference lies outside the measured region.
+        val left = wav(band(800, 80) + band(960, 400))
+        val right = wav(band(3200, 80) + band(960, 400))
+        uncertain(PhoneContrast.feedback(pair, true, word(800, 960), left, right))
+    }
+
+    @Test fun japaneseClosureIsNotWarpedAway() {
+        val pair = SoundPair.drills("ja").first()
+        fun word(gapMs: Int) = band(2560, 160) + ShortArray(gapMs * 16) + band(1280, 200)
+        val result = PhoneContrast.feedback(pair, false, word(120), wav(word(20)), wav(word(140)))
+        assertTrue(result.first().contains("Смычка"))
+        assertTrue(result.last().contains("ближе к образцу «きって»"))
+    }
+
+    @Test fun toneUsesRelativeMovementRatherThanVocalRegister() {
+        val pair = SoundPair.drills("zh").first()
+        val a = wav(glide(180.0, 180.0))
+        val b = wav(glide(155.0, 235.0))
+        val result = PhoneContrast.feedback(pair, false, glide(102.0, 155.0), a, b)
+        assertTrue(result.last().contains("ближе к образцу «麻»"))
+        uncertain(PhoneContrast.feedback(pair, false, glide(102.0, 155.0), b, a))
+    }
+
+    @Test fun syntheticThirdAndFourthTonesRequireDipAndFallInTheReferences() {
+        val pair = SoundPair.drills("zh")[1]
+        val dip = glide(200.0, 125.0) + glide(125.0, 185.0)
+        val fall = glide(220.0, 130.0)
+        assertTrue(PhoneContrast.feedback(pair, false, dip, wav(dip), wav(fall)).last().contains("«买»"))
+        uncertain(PhoneContrast.feedback(pair, false, dip, wav(fall), wav(dip)))
+    }
+
+    @Test fun rejectOverloadSilenceMalformedWaveAmbiguityAndUnrelatedInput() {
+        val pair = SoundPair.drills("en")[1]
+        val mine = band(960, 400)
+        val a = wav(mine)
+        val b = wav(band(2880, 400))
+        uncertain(PhoneContrast.feedback(pair, false, mine, a, a))
+        uncertain(PhoneContrast.feedback(pair, false, mine, a, b.copyOf(50)))
+        uncertain(PhoneContrast.feedback(pair, false, ShortArray(8000), a, b))
+        uncertain(PhoneContrast.feedback(pair, false, mine.clone().apply { fill(Short.MAX_VALUE, 0, 400) }, a, b))
+        uncertain(PhoneContrast.feedback(pair, false, band(4800, 400), a, b))
+        uncertain(PhoneContrast.feedback(pair, false, mine + ShortArray(7200) + mine, a, b))
+    }
+
+    private fun uncertain(lines: List<String>) {
+        assertFalse(lines.isEmpty())
+        assertTrue(lines.none { it.contains("ближе") || it.contains('%') })
+    }
+}

@@ -77,15 +77,20 @@ internal object SkillPractice {
         val byCard = examples.groupBy { it.cardId }
         fun pick(pool: List<WordCard>): List<Long> {
             val ranked = pool.shuffled().map { card ->
-                val weak = skill == WordPracticeSkill.Collocation &&
+                val weak = (skill == WordPracticeSkill.Collocation || skill == WordPracticeSkill.Pronunciation) &&
                     CardHistory.read(card.practiceResults).firstOrNull { it.skill == skill.name }?.correct == false
                 card to if (weak) -1 else (WordPractice.read(card.practiceResults)[skill]?.attempts ?: 0)
             }.sortedBy { it.second }
             return ranked.asSequence().map { it.first }
                 .filter { skill !in directions || task(it, skill, byCard[it.id].orEmpty()) != null }
-                .distinctBy { it.word }.take(5).map { it.id }.toList()
+                .distinctBy { it.word to if (skill == WordPracticeSkill.Pronunciation) it.reading else "" }
+                .take(5).map { it.id }.toList()
         }
         val (introduced, fresh) = cards.partition { it.introducedAt != 0L }
+        if (skill == WordPracticeSkill.Pronunciation) {
+            // Always include unintroduced cards once earlier words have been practised.
+            return pick(cards).toLongArray()
+        }
         return pick(introduced).ifEmpty { pick(fresh) }.toLongArray()
     }
 
@@ -100,7 +105,7 @@ internal object SkillPractice {
                 if (card.word in exclude || card.introducedAt == 0L || card.successfulReviews < 2 ||
                     card.nextReviewAt <= now || card.word.length > 64) continue
                 val history = CardHistory.read(card.practiceResults)
-                if (history.any { now - it.time in 0 until 10 * MINUTE }) continue
+                if (history.any { it.skill != WordPracticeSkill.DelayedPronunciation.name && now - it.time in 0 until 10 * MINUTE }) continue
                 val recognition = history.firstOrNull { it.skill == ReviewMode.RECOGNITION.name }
                 if (recognition?.correct == false) continue
                 val counts = WordPractice.read(card.practiceResults)

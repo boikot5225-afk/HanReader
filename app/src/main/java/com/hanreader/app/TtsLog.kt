@@ -16,7 +16,7 @@ import java.util.concurrent.Executors
 /**
  * A journal of speech events (the voice engine, recordings, the player, audio focus, the screen),
  * kept on the phone so a hang can be traced after the fact, even if the app was closed since.
- * Sentences appear only as their first characters; nothing leaves the phone unless the reader sends it.
+ * Only sentence lengths are logged. Older quoted events are excluded on load.
  */
 object TtsLog {
     internal const val MAX_LINES = 5000
@@ -28,53 +28,57 @@ object TtsLog {
     private var appended = 0
     private val time = ThreadLocal.withInitial { SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.ROOT) }
 
-    fun install(context: Context) = install(File(context.applicationContext.filesDir, FILE_NAME))
+    fun install(context: Context) {
+        val app = context.applicationContext
+        // Older releases reused this one URI and could have left book fragments in the file.
+        install(File(app.filesDir, FILE_NAME))
+        io?.execute { runCatching { File(app.cacheDir, "shared/amauta-tts-log.txt").delete() } }
+    }
 
-    internal fun install(target: File) {
-        val executor = synchronized(lock) {
-            lines.clear()
-            appended = 0
-            file = target
-            io ?: Executors.newSingleThreadExecutor { Thread(it, "tts-log").apply { isDaemon = true } }.also { io = it }
-        }
+    private val dated = Regex("""^\d\d-\d\d \d\d:\d\d:\d\d\.\d{3} \[[A-Z]+] """)
+    private var generation = 0L
+
+    internal fun install(target: File) = synchronized(lock) {
+        val start = ++generation
+        lines.clear()
+        appended = 0
+        file = target
+        val executor = io ?: Executors.newSingleThreadExecutor {
+            Thread(it, "tts-log").apply { isDaemon = true }
+        }.also { io = it }
         executor.execute {
-            val saved = runCatching { if (target.exists()) target.readLines().takeLast(MAX_LINES) else emptyList() }.getOrDefault(emptyList())
+            val saved = runCatching { if (target.exists()) target.readLines() else emptyList() }.getOrDefault(emptyList())
+            // Drop the entire event. A quote, newline or carriage return can be part of a book.
+            val safe = saved.filter { dated.containsMatchIn(it) && '«' !in it && '»' !in it }.takeLast(MAX_LINES)
+            if (safe.size != saved.size) runCatching {
+                target.writeText(safe.joinToString("\n", postfix = if (safe.isEmpty()) "" else "\n"))
+            }
             synchronized(lock) {
-                if (file !== target) return@synchronized
-                saved.asReversed().forEach { lines.addFirst(it) }
-                while (lines.size > MAX_LINES) lines.removeFirst()
+                if (generation == start) {
+                    safe.asReversed().forEach { lines.addFirst(it) }
+                    while (lines.size > MAX_LINES) lines.removeFirst()
+                }
             }
         }
     }
 
-    /** One event; [tag] says where it comes from (RA: reading aloud, SPK: cards, FOCUS, SCREEN...). */
+    /** Submit in memory order so that clearing cannot race a queued rewrite or initial load. */
     fun add(tag: String, event: String) {
-        val line = "${time.get()!!.format(Date())} [$tag] ${event.replace('\n', ' ')}"
-        val target: File
-        val executor: ExecutorService
-        val rewrite: List<String>?
+        if ('«' in event || '»' in event) return
+        val message = event.replace('\n', ' ').replace('\r', ' ')
+        val line = "${time.get()!!.format(Date())} [$tag] $message"
         synchronized(lock) {
             lines.addLast(line)
             while (lines.size > MAX_LINES) lines.removeFirst()
-            target = file ?: return
-            executor = io ?: return
-            appended++
-            // The file is cut back to the last lines now and then, so it does not grow without end.
-            rewrite = if (appended >= MAX_LINES / 2) { appended = 0; lines.toList() } else null
-        }
-        executor.execute {
-            runCatching {
-                if (rewrite != null) target.writeText(rewrite.joinToString("\n", postfix = "\n"))
-                else target.appendText(line + "\n")
+            val target = file ?: return
+            val rewrite = if (++appended >= MAX_LINES / 2) { appended = 0; lines.toList() } else null
+            io?.execute {
+                runCatching {
+                    if (rewrite != null) target.writeText(rewrite.joinToString("\n", postfix = "\n"))
+                    else target.appendText(line + "\n")
+                }
             }
         }
-    }
-
-    /** The first characters of a sentence: enough to recognise it, not the book's text. */
-    fun snippet(text: String?): String {
-        text ?: return "∅"
-        val cut = text.take(12)
-        return "«$cut${if (text.length > cut.length) "…" else ""}» (${text.length})"
     }
 
     fun lines(): List<String> = synchronized(lock) { lines.toList() }
@@ -110,15 +114,13 @@ object TtsLog {
     }
 
     fun clear() {
-        val target: File?
-        val executor: ExecutorService?
         synchronized(lock) {
+            generation++
             lines.clear()
             appended = 0
-            target = file
-            executor = io
+            val target = file
+            io?.execute { runCatching { target?.delete() } }
         }
-        executor?.execute { runCatching { target?.delete() } }
     }
 
     /** Names of [TextToSpeech] error codes, as the engine reports them. */

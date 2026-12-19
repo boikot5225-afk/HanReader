@@ -53,7 +53,7 @@ class ReadingExamplesTest {
         assertEquals(1, db.cardDao().allCards().size)
         assertEquals(examples[1], ExampleSelection.choose(card.copy(successfulReviews = 1), ReviewMode.RECOGNITION, examples))
         val copy = BackupFormat.decode(BackupFormat.encode(Backup(1, listOf(card), examples, emptyList())))
-        assertEquals(examples.map { it.copy(id = 0) }, copy.examples)
+        assertEquals(examples, copy.examples)
         db.wordHistoryDao().clearAll()
         assertEquals(examples, db.cardDao().examplesFor(card.id))
     }

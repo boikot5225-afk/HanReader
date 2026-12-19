@@ -71,7 +71,7 @@ fun VoiceDialog(onDismiss: () -> Unit, onChanged: () -> Unit = {}, onPreview: ()
             val audio = withContext(Dispatchers.IO) {
                 Kokoro.audio(app, voice, Kokoro.sample(language)) { isActive }
             }
-            if (withTimeoutOrNull(20_000L) { playSample(audio) { playing = true } } != true)
+            if (withTimeoutOrNull(20_000L) { playKokoroAudio(audio) { playing = true } } != true)
                 status = "Не удалось воспроизвести образец"
         } catch (e: CancellationException) {
             throw e
@@ -86,7 +86,7 @@ fun VoiceDialog(onDismiss: () -> Unit, onChanged: () -> Unit = {}, onPreview: ()
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Книга и аудирование · " + Kokoro.Choice(mode, selected).bookLabel(),
                     style = MaterialTheme.typography.titleSmall)
-                Text("Словарь и карточки · Android", style = MaterialTheme.typography.bodyMedium)
+                Text("Словарь и карточки · " + Kokoro.Choice(mode, selected).bookLabel(), style = MaterialTheme.typography.bodyMedium)
                 FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     for (option in Kokoro.Mode.entries) {
                         FilterChip(selected = mode == option,
@@ -102,7 +102,7 @@ fun VoiceDialog(onDismiss: () -> Unit, onChanged: () -> Unit = {}, onPreview: ()
                 }, style = MaterialTheme.typography.bodySmall)
                 if (!paired) Text("Для Kokoro подключи телефон в настройках «Сервер Amauta».")
                 if (mode != Kokoro.Mode.ANDROID && paired) {
-                    Text("На amauta.saintjust.space отправляется текущее и до двух следующих предложений. «Слушать» использует пробную фразу и не меняет выбор.",
+                    Text("В словаре и карточках на amauta.saintjust.space отправляется озвучиваемое слово или пример, в том числе при автоозвучке. В книге — текущее и до двух следующих предложений. «Слушать» использует пробную фразу и не меняет выбор.",
                         style = MaterialTheme.typography.bodySmall)
                     for (voice in voices) {
                         val accent = when (voice.first()) { 'a' -> "США"; 'b' -> "Британия"; else -> "Kokoro" }
@@ -155,7 +155,8 @@ fun VoiceDialog(onDismiss: () -> Unit, onChanged: () -> Unit = {}, onPreview: ()
 }
 
 // Keep the sample in memory. Leaving the dialog releases the player even mid-prepare.
-private suspend fun playSample(bytes: ByteArray, onStart: () -> Unit): Boolean {
+internal suspend fun playKokoroAudio(bytes: ByteArray, rate: Float = 1f, onStart: () -> Unit = {}): Boolean {
+    val playback = kotlin.coroutines.coroutineContext
     val player = MediaPlayer()
     val result = CompletableDeferred<Boolean>()
     try {
@@ -174,7 +175,12 @@ private suspend fun playSample(bytes: ByteArray, onStart: () -> Unit): Boolean {
         player.setOnErrorListener { _, _, _ -> result.complete(false); true }
         player.setOnCompletionListener { result.complete(true) }
         player.setOnPreparedListener {
-            runCatching { it.start(); onStart() }.onFailure { result.complete(false) }
+            if (!playback.isActive) return@setOnPreparedListener
+            runCatching {
+                it.start()
+                if (rate != 1f) it.playbackParams = it.playbackParams.setSpeed(rate)
+                onStart()
+            }.onFailure { result.complete(false) }
         }
         player.prepareAsync()
         return result.await()

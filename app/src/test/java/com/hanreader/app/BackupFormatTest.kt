@@ -88,6 +88,31 @@ class BackupFormatTest {
     )
     private val settings = listOf(LearningSettings("zh-CN", 20, AutoSpeechMode.BOTH, 0.8f))
 
+    @Test fun missingOrUnrelatedExampleLinksNeverPointAtReplacementRows() {
+        val old = card.copy(practiceResults = SkillPractice.rate("", WordPracticeSkill.Cloze,
+            RecallGrade.AGAIN, 1, 5000, 12))
+        val other = card.copy(id = 9, translation = "в конце концов")
+        for (rows in listOf(examples, listOf(examples.first().copy(id = 12, cardId = 9)),
+            listOf(examples.first().copy(id = 7)))) {
+            val encoded = BackupFormat.encode(Backup(2L, listOf(old, other), rows, settings))
+            val restored = BackupFormat.decode(encoded).cards.first()
+            val answer = CardHistory.read(old.practiceResults).single()
+            assertEquals(answer.copy(exampleId = 0), CardHistory.read(restored.practiceResults).single())
+            assertEquals(WordPractice.read(old.practiceResults), WordPractice.read(restored.practiceResults))
+        }
+    }
+
+    @Test fun malformedExampleNumbersAreRejectedBeforeRestoring() {
+        val json = BackupFormat.encode(Backup(1L, listOf(card),
+            listOf(examples.first().copy(id = 7), examples.last().copy(id = 12)), settings))
+        for (bad in listOf(7, 0, -1, "5", 1.5, Long.MAX_VALUE, null)) {
+            val doc = org.json.JSONObject(json)
+            val row = doc.getJSONArray("examples").getJSONObject(1)
+            if (bad == null) row.remove("id") else row.put("id", bad)
+            assertThrows(BackupFormatException::class.java) { BackupFormat.decode(doc.toString()) }
+        }
+    }
+
     @Test fun roundTripKeepsProgressExamplesAndSettings() {
         val restored = BackupFormat.decode(BackupFormat.encode(Backup(42L, listOf(card), examples, settings)))
         assertEquals(42L, restored.exportedAt)

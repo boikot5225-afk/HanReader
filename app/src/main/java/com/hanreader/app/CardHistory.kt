@@ -40,6 +40,23 @@ internal object CardHistory {
         return json.put(KEY, rows).toString()
     }
 
+    /** Keep history and all counters even when a deleted or legacy example cannot be identified. */
+    fun retainExampleLinks(card: WordCard, owners: Map<Long, Long>): WordCard {
+        if (KEY !in card.practiceResults) return card
+        val json = runCatching { JSONObject(card.practiceResults) }.getOrNull() ?: return card
+        val rows = json.optJSONArray(KEY) ?: return card
+        var changed = false
+        for (i in 0 until rows.length()) {
+            val row = rows.optJSONArray(i) ?: continue
+            val id = row.optLong(5)
+            if (id != 0L && owners[id] != card.id) {
+                row.put(5, 0L)
+                changed = true
+            }
+        }
+        return if (changed) card.copy(practiceResults = json.toString()) else card
+    }
+
     fun read(value: String): List<CardAnswer> {
         if (KEY !in value) return emptyList()
         val rows = runCatching { JSONObject(value).optJSONArray(KEY) }.getOrNull() ?: return emptyList()
@@ -56,7 +73,8 @@ internal object CardHistory {
     }
 
     // Evaluate skills independently. Never infer a recent failure from lifetime counters.
-    fun difficulties(value: String): Map<String, Int> = read(value).groupBy { it.skill }.mapValues { (_, rows) ->
+    fun difficulties(value: String): Map<String, Int> = read(value)
+        .filterNot { it.skill == WordPracticeSkill.DelayedPronunciation.name }.groupBy { it.skill }.mapValues { (_, rows) ->
         val recent = rows.takeWhile { !it.known }.take(WINDOW)
         val misses = recent.count { !it.correct && it.grade != RecallGrade.HELPED }
         if (recent.take(RECOVERY).all { it.correct }) 0 else misses

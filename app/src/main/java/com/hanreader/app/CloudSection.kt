@@ -98,14 +98,16 @@ internal fun CloudSection(vm: LexiconViewModel, enabled: Boolean, onBusy: (Boole
                         busy=true
                         status="Загрузка и проверка…"
                         scope.launch {
+                            var pending: Backup? = null
                             try {
                                 val (client,backup) = withContext(Dispatchers.IO) {
                                     val c = CloudSync(app)
                                     check(c.history().getLong("profile")==remote.getLong("profile"))
                                     c.schedule(false)
-                                    c to c.fetch(id)
+                                    c to c.fetch(id).also { pending = it }
                                 }
                                 auto=false
+                                pending = null // view model takes ownership, even if this screen closes
                                 vm.restoreBackup(backup) { result ->
                                     busy=false
                                     status=result.fold({
@@ -115,6 +117,7 @@ internal fun CloudSection(vm: LexiconViewModel, enabled: Boolean, onBusy: (Boole
                                 }
                             } catch (e: CancellationException) { throw e }
                             catch (_: Exception) { busy=false; auto=false; status="Не удалось проверить копию. Обнови список." }
+                            finally { pending?.let(vm::discardBackup) }
                         }
                     }
                 }) { Text("Подтвердить") } },

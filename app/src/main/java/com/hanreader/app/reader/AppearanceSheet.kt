@@ -210,7 +210,7 @@ fun AppearanceSheet(onDismiss: () -> Unit, levelText: String? = null, showChapte
         ) {
             Text("Оформление", style = MaterialTheme.typography.titleLarge)
 
-            if (onVoice != null) TextButton(onClick = onVoice) { Text("Озвучка книг · Android / Kokoro") }
+            if (onVoice != null) TextButton(onClick = onVoice) { Text("Озвучка · Android / Kokoro") }
 
             // Live preview
             var trial by remember(a) { mutableStateOf(a) }

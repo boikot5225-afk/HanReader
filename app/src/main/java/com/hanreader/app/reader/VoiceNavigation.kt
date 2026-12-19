@@ -20,7 +20,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.hanreader.app.BookEntity
@@ -168,12 +167,12 @@ internal fun RecordingNavigationDialog(nav: VoiceNavigation, onDismiss: () -> Un
 @Composable
 internal fun ReadAloudMessage(reader: ReadAloud, modifier: Modifier = Modifier) {
     if (reader.message.isBlank()) return
-    val context = LocalContext.current
+    val previewLog = com.hanreader.app.rememberTtsLogPreview()
     Snackbar(modifier, actionOnNewLine = true, action = {
         Row {
             TextButton(onClick = {
                 reader.logState("ОТЧЁТ после сообщения")
-                com.hanreader.app.shareTtsLog(context)
+                previewLog()
             }) { Text("Журнал", color = MaterialTheme.colorScheme.inversePrimary) }
             if (reader.canRetry) TextButton(onClick = reader::resume) {
                 Text("Повторить", color = MaterialTheme.colorScheme.inversePrimary)

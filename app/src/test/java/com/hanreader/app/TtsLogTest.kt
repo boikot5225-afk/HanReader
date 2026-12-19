@@ -24,4 +24,25 @@ class TtsLogTest {
         assertTrue(lines[lines.size - 2].endsWith("событие ${TtsLog.MAX_LINES + 9}"))
         assertTrue(lines.none { it.endsWith("событие 10") })
     }
+
+    @Test fun oldBookFragmentsAreRemovedFromMemoryAndDisk() {
+        val file = File(Files.createTempDirectory("tts-log").toFile(), "tts-log.txt")
+        val prefix = "12-19 10:15:19.013 [RA] "
+        file.writeText(prefix + "озвучить 1/2 «secret» (6)\n" +
+            prefix + "прямая речь 2 «x»secret» (8)\n" +
+            prefix + "заказ записи 3 «x\rsecret\ry» (10)\n" +
+            prefix + "пауза\n")
+        TtsLog.install(file)
+        TtsLog.add("RA", "длина=18")
+        TtsLog.awaitWrites()
+        assertEquals(2, TtsLog.lines().size)
+        assertTrue(TtsLog.lines().first().endsWith("пауза"))
+        assertTrue(TtsLog.lines().last().endsWith("длина=18"))
+        assertTrue(file.readLines() == TtsLog.lines())
+        TtsLog.install(file)
+        TtsLog.clear()
+        TtsLog.awaitWrites()
+        assertTrue(TtsLog.lines().isEmpty())
+        assertTrue(!file.exists())
+    }
 }

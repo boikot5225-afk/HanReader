@@ -239,8 +239,12 @@ fun DictionaryScreen(
                     )
                 )
             }
+            androidx.compose.runtime.DisposableEffect(speaker, sheetCard.id) {
+                onDispose { speaker.stop() }
+            }
             WordDetails(
                 card = sheetCard,
+                speaker = speaker,
                 contexts = contexts,
                 onReview = { review = senseItems(listOf(sheetCard), contexts) },
                 onSpeak = { speaker.speak(it, language) },
@@ -432,6 +436,7 @@ private fun WordRow(card: WordCard, shape: Shape, showDivider: Boolean, onClick:
 
 @Composable
 private fun WordDetails(
+    speaker: Speaker,
     card: WordCard,
     contexts: List<CardExample>,
     onReview: () -> Unit,
@@ -452,6 +457,8 @@ private fun WordDetails(
         }
         Text(card.translation, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Normal)
         com.hanreader.app.images.CardPictureEditor(card)
+        PracticeVoiceButton(card.word, card.reading, card.example, card.language, speaker)
+        if (speaker.message.isNotBlank()) Text(speaker.message, style = MaterialTheme.typography.bodySmall)
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             SpeakButton("Слово", { onSpeak(card.word) })
             OutlinedButton(

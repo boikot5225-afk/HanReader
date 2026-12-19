@@ -3,8 +3,6 @@ package com.hanreader.app
 import android.content.Context
 import android.os.Build
 import java.io.File
-import java.io.PrintWriter
-import java.io.StringWriter
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -32,7 +30,7 @@ object CrashLog {
             "Устройство: ${Build.MANUFACTURER} ${Build.MODEL}\n"
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
-            runCatching { write("crash", "Поток: ${thread.name}", error) }
+            runCatching { write("crash", "Поток #${thread.id}", error) }
             previous?.uncaughtException(thread, error)
         }
     }
@@ -45,9 +43,17 @@ object CrashLog {
     private fun write(kind: String, where: String, error: Throwable) {
         val d = dir ?: return
         val now = System.currentTimeMillis()
-        val trace = StringWriter().also { error.printStackTrace(PrintWriter(it)) }.toString()
+        // Throwable messages may include user text, a filename or a URL.
+        val trace = buildString {
+            for (cause in generateSequence(error) { it.cause }.take(8)) {
+                if (isNotEmpty()) append("Caused by: ")
+                appendLine(cause.javaClass.name)
+                for (frame in cause.stackTrace.take(150)) appendLine("\tat $frame")
+                if (length >= 30_000) break
+            }
+        }
         val time = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT).format(Date(now))
-        File(d, "$kind-$now.txt").writeText(
+        File.createTempFile("$kind-$now-", ".txt", d).writeText(
             header + "Время: $time\n" + (if (kind == "crash") "Тип: вылет\n" else "Тип: ошибка без вылета\n") + "$where\n\n" + trace.take(30_000)
         )
         d.listFiles()?.sortedByDescending { it.lastModified() }?.drop(MAX_FILES)?.forEach { it.delete() }
@@ -61,8 +67,33 @@ object CrashLog {
     /** True if the app crashed (not just an error) since the reports were last cleared. */
     fun hasCrash(context: Context): Boolean = reports(context).any { it.name.startsWith("crash-") }
 
-    /** All reports as one text, for sending. */
-    fun text(context: Context): String = reports(context).joinToString("\n\n========\n\n") { it.readText() }
+    /** Older exception messages can contain quoted passages or filenames. Never export them. */
+    private val exception = Regex("""^((?:Caused by: |Suppressed: )?[\w$]+(?:\.[\w$]+)+)(?::.*)?$""")
+    private val frame = Regex("""^\s*at [\w.$/<>-]+\([^()]*\)$""")
+
+    private fun report(file: File): String = buildString {
+        val rows = file.readLines()
+        rows.take(5).forEach { appendLine(it) }
+        val operation = rows.getOrNull(5)
+        if (operation != null && !operation.startsWith("Поток:")) appendLine(operation)
+        appendLine()
+        for ((index, row) in rows.drop(7).withIndex()) {
+            if (frame.matches(row)) appendLine(row)
+            else if (index == 0 || row.startsWith("Caused by: ") || row.startsWith("Suppressed: ")) {
+                exception.matchEntire(row)?.let { appendLine(it.groupValues[1]) }
+            }
+        }
+    }
+
+    fun text(context: Context): String = reports(context).mapNotNull { file ->
+        runCatching { report(file) }.getOrNull()
+    }.joinToString("\n\n========\n\n")
+
+    fun markSeen(pending: List<File>) {
+        pending.filter { it.name.startsWith("crash-") }.forEach { file ->
+            file.renameTo(File(file.parentFile, "seen-" + file.name))
+        }
+    }
 
     fun clear(context: Context) {
         reports(context).forEach { it.delete() }
