@@ -38,6 +38,7 @@ data class Backup(
     /** The same for Japanese kanji and kana, kept apart from the hanzi. Null in older copies. */
     val kanji: com.hanreader.app.writing.HanziBackup? = null,
     internal val stagingDir: java.io.File? = null,
+    internal val appearanceJson: String? = null,
 )
 
 /** Books with their reading positions, bookmarks, highlights and «Не учить» marks. */
@@ -75,6 +76,7 @@ object BackupFormat {
         root.put("format", FORMAT)
         root.put("version", VERSION)
         root.put("exportedAt", backup.exportedAt)
+        backup.appearanceJson?.let { root.put("readerAppearance", it) }
         root.put("cards", JSONArray().apply {
             backup.cards.forEach { c ->
                 put(JSONObject().apply {
@@ -368,7 +370,7 @@ object BackupFormat {
             val hanzi = writing("hanzi")
             val kanji = writing("kanji")
             return Backup(root.optLong("exportedAt", 0L), cards, examples, settings, known, names, sources, library, meanings, splits, activity,
-                aiChecks = checks, wordHistory = history, hanzi = hanzi, kanji = kanji)
+                aiChecks = checks, wordHistory = history, hanzi = hanzi, kanji = kanji, appearanceJson = root.optString("readerAppearance").takeIf { it.isNotEmpty() })
         } catch (e: JSONException) {
             throw BackupFormatException("Файл копии повреждён: " + (e.message ?: "неверная структура"))
         }

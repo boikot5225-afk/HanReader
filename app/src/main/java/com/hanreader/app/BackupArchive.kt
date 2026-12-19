@@ -70,7 +70,7 @@ object BackupArchive {
         ZipOutputStream(out.buffered()).use { zip ->
             fun add(name: String, source: File, limit: Long) {
                 if (!source.isFile || source.length() == 0L) invalid("В библиотеке отсутствует файл.")
-                zip.putNextEntry(ZipEntry(name))
+                zip.putNextEntry(ZipEntry(name).apply { if (backup.exportedAt == 0L) time = 946684800000L })
                 source.inputStream().use { budget.copy(it, zip, limit) }
                 zip.closeEntry()
             }
@@ -83,7 +83,7 @@ object BackupArchive {
                 if (f.isFile) add(IMAGES + f.name, f, limits.image)
             }
             // An incomplete export must never look like a valid backup without its pictures.
-            zip.putNextEntry(ZipEntry(JSON))
+            zip.putNextEntry(ZipEntry(JSON).apply { if (backup.exportedAt == 0L) time = 946684800000L })
             budget.copy(BackupFormat.encode(backup).byteInputStream(), zip, limits.json)
             zip.closeEntry()
         }

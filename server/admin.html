@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Amauta · Личный кабинет</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f2ea;color:#213631;font:16px/1.55 system-ui}
+main,header div{max-width:900px;padding:18px 5%;margin:auto}header{background:#183d38;color:#fffbef}
+header div{display:flex;align-items:center;gap:12px}strong{font:30px Georgia}header small{margin-left:auto}
+h1,h2{font:normal 32px/1.2 Georgia;margin:10px 0}h2{font-size:23px}
+section,details{border:1px solid #dadacf;border-radius:15px;background:#fffdf8;padding:20px;margin:15px 0;overflow-wrap:anywhere}
+summary{cursor:pointer;font-weight:bold}label,small,p{display:block;color:#586660;font-size:14px}header small{color:#cee0ce}
+button,input,select{font:inherit;padding:10px 14px;border:1px solid #c4cbbf;border-radius:9px;margin:5px 5px 5px 0;background:white;color:inherit;max-width:100%}
+input{width:100%}button{cursor:pointer;color:#205047;background:#f4f6f1}button:hover,button.primary{background:#205047;color:white}
+button:disabled{opacity:.55}output{display:block;color:#983820;position:sticky;top:0;background:#f6f2ea;overflow-wrap:anywhere;font-weight:600;z-index:1}
+output:not(:empty){padding:12px 0}#auth{max-width:480px;margin:20px auto}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px}
+.stat{padding:12px;border-radius:10px;background:#f5f1e8}
+</style>
+<header><div><strong>Amauta</strong> Reader <small>Личный кабинет</small></div></header>
+<main>
+<output id="notice" role="status"></output>
+<section id="auth"><h1>Вход в Amauta</h1>
+<p id="hint">Проверка подключения…</p>
+<form id="signin">
+<label>Электронная почта<input type="email" id="email" autocomplete="email" required></label>
+<button type="button" id="send" hidden>Получить код на почту</button>
+<label>Код входа<input id="code" autocomplete="one-time-code" required maxlength="12"></label>
+<label>Приглашение при первом входе<input id="invite" maxlength="24" autocomplete="off"></label>
+<label>Код аутентификатора владельца<input id="otp" inputmode="numeric" maxlength="6" autocomplete="off"></label>
+<button class="primary">Войти</button></form><div id="google"></div>
+<p>Сеанс действует 20 минут. На общем устройстве выйди из кабинета после работы.</p></section>
+<div id="panel" hidden></div>
+</main>
+<script>
+"use strict";
+const $=id=>document.getElementById(id), panel=$("panel");
+let token="", settings, timer;
+const say=text=>$("notice").textContent=text;
+function clearSession(){token="";clearTimeout(timer);panel.replaceChildren();panel.hidden=true;$("auth").hidden=false;$("signin").reset();say("")}
+async function safely(fn,button){
+  if(button)button.disabled=true;
+  try{say("");await fn()}catch(e){say(e.message||"Нет связи с сервером")}
+  finally{if(button)button.disabled=false}
+}
+async function api(path,data){
+  const headers={"Content-Type":"application/json"};
+  if(token)headers.Authorization="Bearer "+token;
+  const r=await fetch("/v1/"+path,{headers,method:data?"POST":"GET",body:JSON.stringify(data),cache:"no-store",redirect:"error",credentials:"omit"});
+  if(!r.ok){
+    if(r.status===401 && token){clearSession();throw Error("Сеанс закончился. Войди снова.")}
+    throw Error(({401:"Проверь код, приглашение и второй фактор.",403:"Доступ закрыт.",422:"Проверь введённые данные.",429:"Достигнут лимит. Проверь число подключённых устройств.",503:"Способ входа пока не настроен."})[r.status]||"Ошибка сервера "+r.status)
+  }
+  return r.json()
+}
+function add(parent,tag,text="",cls=""){
+  const el=document.createElement(tag);el.textContent=text;el.className=cls;parent.append(el);return el
+}
+function button(parent,title,fn,cls=""){
+  const b=add(parent,"button",title,cls);b.onclick=()=>safely(fn,b);return b
+}
+function field(parent,title,type="text"){
+  const input=add(add(parent,"label",title),"input");input.type=type;return input
+}
+const metrics={devices:"Устройства",tokens:"Токены",speech_ms:"Озвучка, мс",images:"Картинки",requests:"Запросы",storage:"Место, байт"};
+function stats(target,user){
+  const grid=add(target,"div","","grid");
+  const used={...user.used,storage:user.storage,devices:user.devices.filter(d=>d.kind==="device").length};
+  for(const [key,label] of Object.entries(metrics)){
+    const cell=add(grid,"div","","stat");add(cell,"small",label);
+    add(cell,"div",(used[key]||0).toLocaleString("ru")+" / "+(user.limits[key]?.toLocaleString("ru")??"∞"))
+  }
+  add(target,"p","Расход за сутки по UTC. Место и устройства учитываются постоянно. Версия в облаке №"+user.revision)
+}
+function sessions(target,user,current){
+  for(const d of user.devices){
+    const row=add(target,"div",(d.kind==="web"?"Браузер":"Телефон")+" №"+d.id+" · "+new Date(d.created).toLocaleString("ru")+" ");
+    if(d.id===current)add(row,"small","Этот сеанс");
+    else button(row,"Отключить",async()=>{if(confirm("Отозвать доступ №"+d.id+"?")){await api("revoke",{device:d.id});await refresh()}})
+  }
+}
+async function manage(action,values){await api("manage",{action,...values});await refresh()}
+async function refresh(){
+  const me=await api("me"),owner=me.role==="owner";
+  const data=owner?await api("users"):null;
+  settings=await api("cloud");
+  panel.replaceChildren();$("auth").hidden=true;panel.hidden=false;
+  const home=add(panel,"section");
+  add(home,"h1",owner?"Владелец":"Мой профиль");
+  add(home,"p",me.email+" · №"+me.id+" · "+me.role);
+  stats(home,me);
+  button(home,"Подключить телефон",async()=>{
+    const result=await api("code",{});
+    say("Код подключения на 10 минут · "+result.code+" · введи в настройках Amauta на телефоне.")
+  },"primary");
+  button(home,"Обновить",refresh);
+  button(home,"Выйти",async()=>{try{await api("logout",{})}finally{clearSession()}});
+  add(home,"h2","Активные сеансы");sessions(home,me,me.current);
+  button(home,"Завершить остальные сеансы",async()=>{
+    if(confirm("Отключить все телефоны и другие браузеры?")){await api("disconnect",{});await refresh()}
+  });
+  if(me.storage || me.revision)button(home,"Удалить облачные копии",async()=>{
+    const email=prompt("Все версии будут удалены, остальные сеансы отключены. Данные телефона сохранятся. Для подтверждения введи почту.");
+    if(email===null)return;
+    if(email!==me.email)throw Error("Адрес не совпадает.");
+    await api("erase",{email,revision:me.revision});await refresh();say("Облачные копии удалены.")
+  });
+  if(!owner)return;
+  const admin=add(panel,"section");
+  add(admin,"h2","Управление сервером");
+  add(admin,"p","Диск свободен на "+(data.free/1073741824).toFixed(1)+" ГБ · нагрузка за минуту "+data.load[0].toFixed(2)+" · задач Kokoro "+data.voice_queue);
+  button(admin,settings.open?"Закрыть регистрацию":"Открыть регистрацию",async()=>{
+    if(confirm(settings.open?"Требовать приглашение для новых пользователей?":"Разрешить регистрацию без приглашения?"))await manage("registration",{open:!settings.open})
+  });
+  const email=field(admin,"Почта нового читателя","email");
+  button(admin,"Получить приглашение",async()=>say("Передай лично приглашённому код на 7 дней · "+(await api("manage",{action:"invite",email:email.value})).invite));
+  add(admin,"p","Приглашение привязано к почте. Для входа читателю потребуется подтверждение адреса.");
+  add(panel,"h2","Профили · "+data.users.length);
+  for(const user of data.users){
+    const id=user.id, box=add(panel,"details");
+    add(box,"summary",user.email+" · "+user.role+(user.blocked?" · заблокирован":""));
+    stats(box,user);
+    if(user.role!=="legacy")button(box,user.requested?"Копия запрошена":"Запросить копию",()=>manage("backup",{id})).disabled=user.requested;
+    if(user.role==="owner")continue;
+    sessions(box,user,me.current);
+    button(box,user.blocked?"Разблокировать":"Заблокировать",async()=>{
+      if(confirm("Изменить доступ для "+user.email+"?"))await manage("block",{id,blocked:!user.blocked})
+    });
+    if(user.role==="legacy")continue;
+    add(box,"h2","Тариф и исключения");
+    const role=add(box,"select");
+    for(const name of ["user","premium"])add(role,"option",name).value=name;
+    role.value=user.role;
+    add(box,"p","Пустые поля используют тариф. Ноль запрещает расход. При уменьшении числа устройств более новые подключения будут отозваны.");
+    const grid=add(box,"div","","grid"),fields={};
+    for(const [key,label] of Object.entries(metrics)){
+      const input=field(grid,label,"number");input.min=0;input.step=1;input.value=user.overrides[key]??"";fields[key]=input
+    }
+    button(box,"Сохранить лимиты",async()=>{
+      const limits={};
+      for(const [key,input] of Object.entries(fields)){
+        if(!input.checkValidity())throw Error("Нужны целые неотрицательные значения.");
+        if(input.value!=="")limits[key]=Number(input.value)
+      }
+      if(confirm("Сохранить тариф и лимиты для "+user.email+"?"))await manage("plan",{id,role:role.value,limits})
+    })
+  }
+}
+async function login(google){
+  const data={email:$("email").value,code:$("code").value.trim().toUpperCase(),invite:$("invite").value.trim().toUpperCase(),otp:$("otp").value.trim(),google};
+  token=(await api("login",data)).token;
+  $("signin").reset();timer=setTimeout(clearSession,1200000);await refresh()
+}
+$("send").onclick=()=>safely(async()=>{await api("email",{email:$("email").value});say("Проверь почту. Код действует 10 минут.")},$("send"));
+$("signin").onsubmit=e=>{e.preventDefault();safely(()=>login(),e.submitter)};
+window.addEventListener("pagehide",clearSession);
+safely(async()=>{
+  settings=await api("cloud");
+  $("hint").textContent=(settings.open?"Регистрация открыта. ":"Новые профили только по приглашению. ")+(settings.email?"":"Почтовая отправка отключена. Владелец может получить код в консоли VPS.");
+  $("send").hidden=!settings.email;
+  if(settings.google){
+    const script=add(document.head,"script");
+    script.onload=()=>{google.accounts.id.initialize({client_id:settings.google,callback:r=>safely(()=>login(r.credential))});google.accounts.id.renderButton($("google"),{theme:"outline",size:"large"})};
+    script.src="https://accounts.google.com/gsi/client"
+  }
+});
+</script>
+</html>

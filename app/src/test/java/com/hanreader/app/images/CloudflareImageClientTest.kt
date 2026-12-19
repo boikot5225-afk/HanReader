@@ -41,6 +41,20 @@ class CloudflareImageClientTest {
         return server
     }
 
+    @Test fun serverRouteNeverForwardsPersonalAccount() = runBlocking {
+        val seen = mutableListOf<String>()
+        val body = JSONObject().put("success",true).put("result",JSONObject()
+            .put("image",Base64.getEncoder().encodeToString(jpeg)).put("translated_text","river")).toString()
+        serve(200,body,seen).use { http ->
+            val client = CloudflareImageClient("http://127.0.0.1:${http.localPort}/v1",true)
+            assertArrayEquals(jpeg,client.generate("personal-account","device-token","river",0))
+            assertEquals("river",client.translate("personal-account","device-token","river"))
+            assertTrue(seen[0].startsWith("POST /v1/image "))
+            assertTrue(seen[1].startsWith("POST /v1/translate "))
+            assertTrue(seen.all { "Bearer device-token" in it && "personal-account" !in it })
+        }
+    }
+
     @Test fun drawsWithTheAccountTokenAndPromptAndExplainsFailures() = runBlocking {
         val account = "0123456789abcdef0123456789abcdef"
         val seen = mutableListOf<String>()

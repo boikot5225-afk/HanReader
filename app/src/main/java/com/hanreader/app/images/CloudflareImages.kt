@@ -12,15 +12,16 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /** Cloudflare Workers AI account for card pictures; the token lives in its own encrypted file. */
-data class ImageConfig(val accountId: String = "", val hasToken: Boolean = false) {
-    val ready get() = accountId.isNotEmpty() && hasToken
+data class ImageConfig(val accountId: String = "", val hasToken: Boolean = false, val viaServer: Boolean = false) {
+    val ready get() = viaServer || accountId.isNotEmpty() && hasToken
 }
 
 class ImageSettings(context: Context, val vault: AiKeyVault = AiKeyVault(context, "cloudflare-token.aes", "amauta.cloudflare.v1")) {
     private val prefs = context.getSharedPreferences("card_images", Context.MODE_PRIVATE)
-    private fun load() = ImageConfig(prefs.getString("account", "").orEmpty(), vault.exists())
+    private fun load() = ImageConfig(prefs.getString("account", "").orEmpty(), vault.exists(), prefs.getBoolean("server", false))
     private val _config = MutableStateFlow(load())
     val config = _config.asStateFlow()
+    fun useServer(enabled: Boolean) { prefs.edit().putBoolean("server", enabled).apply(); refresh() }
     fun setAccount(id: String) {
         require(id.isEmpty() || validAccount(id))
         prefs.edit().putString("account", id).apply()
@@ -45,7 +46,7 @@ interface ImageClient {
  * FLUX.1 [schnell] on Cloudflare Workers AI: `POST …/accounts/{id}/ai/run/@cf/black-forest-labs/flux-1-schnell`
  * with `{prompt, steps}`; the answer is `{"result":{"image":"<base64 JPEG>"},"success":true}`.
  */
-class CloudflareImageClient(private val base: String = "https://api.cloudflare.com/client/v4") : ImageClient {
+class CloudflareImageClient(private val base: String = "https://api.cloudflare.com/client/v4", private val viaServer: Boolean = false) : ImageClient {
     override suspend fun generate(account: String, token: String, prompt: String, seed: Int): ByteArray =
         // Only the documented fields: an unknown one (seed) makes the model refuse the request with 400.
         parse(post(account, token, MODEL, JSONObject().put("prompt", prompt.take(MAX_PROMPT)).put("steps", STEPS)))
@@ -59,8 +60,9 @@ class CloudflareImageClient(private val base: String = "https://api.cloudflare.c
     }
 
     private suspend fun post(account: String, token: String, model: String, body: JSONObject): String = withContext(Dispatchers.IO) {
-        require(ImageSettings.validAccount(account))
-        val connection = URL("$base/accounts/$account/ai/run/$model").openConnection() as HttpURLConnection
+        if (!viaServer) require(ImageSettings.validAccount(account))
+        val url = if (viaServer) base + (if (model == MODEL) "/image" else "/translate") else "$base/accounts/$account/ai/run/$model"
+        val connection = URL(url).openConnection() as HttpURLConnection
         try {
             connection.requestMethod = "POST"
             connection.instanceFollowRedirects = false
@@ -74,9 +76,10 @@ class CloudflareImageClient(private val base: String = "https://api.cloudflare.c
             if (status != 200) {
                 val reason = connection.errorStream?.use { errorMessage(String(it.readLimited(64_000), Charsets.UTF_8)) }
                 throw ImageFailure(status, when (status) {
-                    401, 403 -> "Cloudflare не принял токен. Нужен API-токен с правом Workers AI и верный Account ID."
+                    401, 403 -> if (viaServer) "Подключи устройство через личный кабинет Amauta." else "Cloudflare не принял токен. Нужен API-токен с правом Workers AI и верный Account ID."
                     404 -> "Cloudflare не нашёл аккаунт или модель. Проверь Account ID."
-                    429 -> "Лимит Cloudflare исчерпан. Бесплатные нейроны обновятся завтра."
+                    429 -> if (viaServer) "Проверь лимиты картинок и запросов в кабинете Amauta." else "Лимит Cloudflare исчерпан. Бесплатные нейроны обновятся завтра."
+                    503 -> if (viaServer) "Проверь настройку Cloudflare на сервере Amauta." else "Cloudflare временно недоступен."
                     400, 422 -> "Cloudflare отклонил запрос картинки."
                     else -> "Cloudflare временно недоступен (HTTP $status)."
                 } + (reason?.let { " Ответ Cloudflare: $it" } ?: ""))

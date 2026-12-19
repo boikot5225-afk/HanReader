@@ -86,7 +86,8 @@ class CardPictures private constructor(context: Context, private val client: Ima
             try {
                 val c = settings.config.value
                 if (!c.ready) throw AiFailure("Подключи Cloudflare: Account ID и токен в настройках картинок.")
-                val token = withContext(Dispatchers.IO) { settings.vault.read() } ?: throw AiFailure("Токен Cloudflare отсутствует.")
+                val token = withContext(Dispatchers.IO) { if (c.viaServer) com.hanreader.app.ai.AmautaDevice.token(app) else settings.vault.read() } ?: throw AiFailure(if (c.viaServer) "Подключи устройство к Amauta." else "Токен Cloudflare отсутствует.")
+                val client = if (c.viaServer) CloudflareImageClient(com.hanreader.app.ai.AmautaDevice.BASE, true) else this@CardPictures.client
                 val ai = ContextAi.get(app)
                 val aiOn = ai.settings.config.value.let { it.enabled && it.consent && it.hasKey }
                 // Without DeepSeek the meaning itself, in English; a picture of nothing in particular is worse than none.

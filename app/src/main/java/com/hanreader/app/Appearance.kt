@@ -307,6 +307,8 @@ object AppearanceStore {
         publish(preferences.read())
     }
 
+    internal fun reload(context: Context) = publish(AppearancePreferences(context).read())
+
     private fun publish(value: Appearance) {
         state.value = value
         reading.value = value.pinyinMode

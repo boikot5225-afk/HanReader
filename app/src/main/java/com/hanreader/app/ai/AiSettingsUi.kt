@@ -87,7 +87,7 @@ fun AiSettingsDialog(onClose: () -> Unit) {
                     }
                 }) { Text("Отключить устройство") }
             } else {
-                Text("Введи одноразовый код с VPS. Код действует 10 минут. При подключении старые ключи DeepSeek и Kokoro удалятся с телефона.")
+                Text("Введи код из личного кабинета amauta.saintjust.space/admin. Код действует 10 минут. При подключении старые ключи DeepSeek и Kokoro удалятся с телефона.")
                 OutlinedTextField(secret, { secret = it.trim().uppercase() }, label = { Text("Одноразовый код") },
                     enabled = !saving, visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password),
@@ -105,7 +105,7 @@ fun AiSettingsDialog(onClose: () -> Unit) {
             HorizontalDivider()
             Text("Контекстный ИИ", style = MaterialTheme.typography.titleMedium)
             Text("Сервер Amauta получит фрагменты книг и статей и передаст их в DeepSeek. При объяснении английского текста из книги добавляется до 700 символов из каждого соседнего абзаца. Запросы оплачиваются с баланса владельца сервера.")
-            Text("Дневной лимит действует и для генерации текстов в библиотеке.", style = MaterialTheme.typography.bodySmall)
+            if (!ai.settings.owner) Text("Дневной лимит действует и для генерации текстов в библиотеке.", style = MaterialTheme.typography.bodySmall)
             Row {
                 Checkbox(c.consent, enabled = c.hasKey && !saving, onCheckedChange = { ai.settings.update(c.copy(consent = it, enabled = c.enabled && it)) })
                 Text("Согласен передавать фрагменты и оплачивать запросы", Modifier.weight(1f))
@@ -189,8 +189,8 @@ fun AiSettingsDialog(onClose: () -> Unit) {
                     })
                 }
             }
-            OutlinedTextField(limit, { limit = it }, label = { Text("Лимит запросов в день (1–${AiSettings.MAX_LIMIT})") }, singleLine = true)
-            TextButton(enabled = model in AiSettings.MODELS && (limit.toIntOrNull() ?: 0) in 1..AiSettings.MAX_LIMIT,
+            if (ai.settings.owner) Text("Владелец · без дневных ограничений Amauta") else OutlinedTextField(limit, { limit = it }, label = { Text("Лимит запросов в день (1–${AiSettings.MAX_LIMIT})") }, singleLine = true)
+            TextButton(enabled = model in AiSettings.MODELS && (ai.settings.owner || (limit.toIntOrNull() ?: 0) in 1..AiSettings.MAX_LIMIT),
                 onClick = { ai.settings.update(c.copy(model = model, limit = limit.toInt())); localMessage = "Настройки сохранены." }) { Text("Сохранить модель и лимит") }
             Row {
                 Switch(c.shareBookInfo, onCheckedChange = { ai.settings.update(c.copy(shareBookInfo = it)) })
@@ -243,7 +243,7 @@ private fun DailyAiUsage(usage: AiUsage, limit: Int) {
     var expanded by remember { mutableStateOf(false) }
     val estimate = usage.estimate(flash, pro)
     Text("Сегодня на устройстве", style = MaterialTheme.typography.titleMedium)
-    Text("Запросов ${usage.requests} из $limit · осталось ${(limit - usage.requests).coerceAtLeast(0)}")
+    if (limit == Int.MAX_VALUE) Text("Запросов ${usage.requests} · без лимита") else Text("Запросов ${usage.requests} из $limit · осталось ${(limit - usage.requests).coerceAtLeast(0)}")
     Text("Токенов ${usage.tokens} · Flash ${usage.flash} · Pro ${usage.pro}")
     if (usage.unclassified > 0) Text("Без указания модели — ${usage.unclassified} токенов.")
     if (usage.unknown > 0) Text("Запросы с неизвестным расходом — ${usage.unknown}.")

@@ -25,7 +25,8 @@ object AmautaDevice {
         try {
             // A previous standalone voice selection does not opt in a new device.
             check(context.getSharedPreferences("kokoro", Context.MODE_PRIVATE).edit().clear().commit())
-            settings.resetPermission(response.getLong("device_id"))
+            check(context.getSharedPreferences("cloud48", 0).edit().clear().commit())
+            settings.resetPermission(response.getLong("device_id"),response.optString("role")=="owner")
             settings.vault.save(token)
         } catch (e: Exception) {
             runCatching { post("unpair", JSONObject(), token) }

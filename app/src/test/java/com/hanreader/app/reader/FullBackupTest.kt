@@ -126,6 +126,34 @@ class FullBackupTest {
         assertEquals(runBlocking { db.cardDao().allCards().size }, exported!!.getOrThrow())
         ZipFile(out).use { z -> assertTrue(z.entries().toList().map { it.name }.containsAll(listOf("backup.json", "books/" + runBlocking { db.bookDao().get(bookId)!!.fileName }))) }
 
+        // Optional local-only integration test. Two fresh devices, one disposable PostgreSQL profile.
+        val cloud = System.getenv("AMAUTA_TEST_LOOPBACK")?.let { endpoint ->
+            require(endpoint.startsWith("http://127.0.0.1:"))
+            val first = com.hanreader.app.CloudSync(app, System.getenv("AMAUTA_TEST_FIRST"), endpoint)
+            val second = com.hanreader.app.CloudSync(app, System.getenv("AMAUTA_TEST_SECOND"), endpoint)
+            runBlocking(kotlinx.coroutines.Dispatchers.IO) {
+                assertEquals(1L, first.push(0))
+                assertEquals(1L, second.history().getLong("revision"))
+                assertTrue(runCatching { second.push(0) }.isFailure)
+                val appearance = app.getSharedPreferences("reader_appearance",0)
+                val old = appearance.getString("ADAPTIVE.pinyin",null)
+                appearance.edit().putString("ADAPTIVE.pinyin","OFF").commit()
+                assertEquals(2L,second.push(1))
+                // Simulate an independent handset by restoring its previous sync cursor.
+                first.record(1)
+                first.schedule(true,true)
+                appearance.edit().putString("ADAPTIVE.pinyin","ALL").commit()
+                assertTrue(runCatching { first.synchronize() }.isFailure)
+                assertEquals("ALL",appearance.getString("ADAPTIVE.pinyin",null))
+                assertEquals(1L,first.revision)
+                appearance.edit().putString("ADAPTIVE.pinyin",old).commit()
+                first.synchronize()
+                assertEquals(2L,first.revision)
+                assertEquals("OFF",appearance.getString("ADAPTIVE.pinyin",null))
+                first.schedule(false)
+                second.fetch(1)
+            }
+        }
         // Lose everything: the book (with its bookmarks and highlights), the marks.
         val fileName = runBlocking { db.bookDao().get(bookId)!!.fileName }
         runBlocking { db.bookDao().delete(bookId); db.knownWordDao().removeAll(); db.statsDao().clearDays() }
@@ -138,7 +166,7 @@ class FullBackupTest {
         var read: Result<Backup>? = null
         lexicon.readBackup(Uri.fromFile(out)) { read = it }
         waitFor { read != null }
-        val backup = read!!.getOrThrow()
+        val backup = cloud ?: read!!.getOrThrow()
         assertEquals(1, backup.library!!.books.size)
         assertEquals(historyBefore.copy(enabled = false), backup.wordHistory)
         var restored: Result<Unit>? = null

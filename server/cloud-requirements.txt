@@ -1,0 +1,6 @@
+fastapi==0.141.1
+uvicorn==0.52.1
+pyotp==2.12.5
+PyJWT[crypto]==2.13.0
+cryptography==50.0.0
+psycopg[binary]==3.3.10

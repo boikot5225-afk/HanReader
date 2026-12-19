@@ -38,6 +38,7 @@ fun BackupSection(vm: LexiconViewModel) {
     var status by rememberSaveable { mutableStateOf("") }
     var failed by rememberSaveable { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
+    var cloudBusy by remember { mutableStateOf(false) }
     var pending by remember { mutableStateOf<Backup?>(null) }
 
     val exportLauncher = rememberLauncherForActivityResult(
@@ -80,17 +81,18 @@ fun BackupSection(vm: LexiconViewModel) {
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        CloudSection(vm, !busy && pending == null) { cloudBusy = it }
         Overline("Резервная копия")
         Text(
             "Всё в одном файле: книги и место чтения, слова и прогресс, прогресс письма по иероглифам, история встреч, закладки, заметки, свои переводы, ИИ-исправления и выполненные проверки. Ключ DeepSeek в копию не входит. Сохраняй копию перед переустановкой или сменой телефона.",
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             style = MaterialTheme.typography.bodySmall
         )
-        BackupButton(LexiconIcons.Download, "Сохранить копию в файл", enabled = !busy) {
+        BackupButton(LexiconIcons.Download, "Сохранить копию в файл", enabled = !busy && !cloudBusy) {
             val day = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(Date())
             exportLauncher.launch("hanreader-backup-$day.zip")
         }
-        BackupButton(LexiconIcons.Paste, "Восстановить из файла", enabled = !busy) {
+        BackupButton(LexiconIcons.Paste, "Восстановить из файла", enabled = !busy && !cloudBusy) {
             importLauncher.launch(arrayOf("application/zip", "application/json", "application/octet-stream", "text/*"))
         }
         if (status.isNotEmpty()) {

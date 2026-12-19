@@ -28,6 +28,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        readerStarted = true
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         AppearanceStore.load(this)

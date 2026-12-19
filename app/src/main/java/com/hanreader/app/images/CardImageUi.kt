@@ -92,6 +92,11 @@ fun CardImageSettingsDialog(onClose: () -> Unit) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("Картинки к карточкам", style = MaterialTheme.typography.titleLarge)
+            Text("Через Amauta описание картинки или значение слова передаётся на сервер и в Cloudflare. Личный ключ не нужен.")
+            TextButton(onClick = { settings.useServer(!c.viaServer); message = null; token = "" }) {
+                Text(if (c.viaServer) "✓ Сервер Amauta · перейти на личный ключ" else "Использовать сервер Amauta")
+            }
+            if (!c.viaServer) {
             Text("Рисует FLUX.1 [schnell] в Cloudflare Workers AI. Бесплатно — около 10 000 нейронов в день (примерно 150 картинок), " +
                 "дальше по тарифу Cloudflare. В Cloudflare уходит только описание картинки: с включённым DeepSeek он сам пишет " +
                 "его по-английски из слова, значения и предложения.")
@@ -118,6 +123,7 @@ fun CardImageSettingsDialog(onClose: () -> Unit) {
                 }) { Text("Удалить токен") }
             }
             if (account.isNotEmpty() && !ImageSettings.validAccount(account)) Text("Account ID — 32 латинские буквы и цифры.", color = MaterialTheme.colorScheme.error)
+            }
             Text(if (c.ready) "Готово: на карточках доступна кнопка «Нарисовать картинку»." else "Нужны и Account ID, и токен.",
                 style = MaterialTheme.typography.bodySmall)
             message?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }

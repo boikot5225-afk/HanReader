@@ -132,32 +132,7 @@ class LexiconViewModel(app: Application) : AndroidViewModel(app) {
         val app = getApplication<Application>()
         viewModelScope.launch {
             onDone(runCatching {
-                val db = LexiconDatabase.get(app)
-                val backup = db.withTransaction { Backup(
-                    exportedAt = System.currentTimeMillis(),
-                    cards = dao.allCards(),
-                    examples = dao.allExamples(),
-                    settings = com.hanreader.app.lang.Languages.ALL.map { settingsStore.load(it.tag) },
-                    knownWords = knownDao.all(),
-                    userNames = db.userNameDao().all(),
-                    sources = dao.allSources(),
-                    library = LibraryBackup(
-                        books = db.bookDao().all(),
-                        bookmarks = db.bookmarkDao().all(),
-                        highlights = db.highlightDao().all(),
-                        ignored = db.bookDao().allIgnored(),
-                        progress = db.statsDao().allProgress(),
-                        languages = db.bookDao().all().associate { it.id to com.hanreader.app.lang.BookLanguages.of(getApplication(), it.id) }
-                            .filterValues { it != com.hanreader.app.lang.Languages.CHINESE.tag }
-                    ),
-                    userMeanings = db.userMeaningDao().all(),
-                    userSplits = db.userSplitDao().all().map { it.word },
-                    activity = db.statsDao().allDays(),
-                    aiChecks = db.aiCheckDao().forBackup(),
-                    wordHistory = db.wordHistoryDao().snapshot().copy(enabled = app.getSharedPreferences("word-history", 0).getBoolean("enabled", true)),
-                    hanzi = com.hanreader.app.writing.HanziProgressStore(app).export(),
-                    kanji = com.hanreader.app.writing.HanziProgressStore(app, com.hanreader.app.writing.WritingScript.JAPANESE).export(),
-                ) }
+                val backup = snapshot(app, System.currentTimeMillis())
                 withContext(Dispatchers.IO) {
                     val stream = app.contentResolver.openOutputStream(uri, "wt")
                         ?: error("Не удалось открыть файл для записи")
@@ -191,45 +166,7 @@ class LexiconViewModel(app: Application) : AndroidViewModel(app) {
     fun restoreBackup(backup: Backup, onDone: (Result<Unit>) -> Unit) {
         viewModelScope.launch {
             onDone(runCatching {
-                val db = LexiconDatabase.get(getApplication())
-                withContext(Dispatchers.Default) { WordHistoryBackupFormat.validate(backup.wordHistory, backup.library) }
-                RestoreSession.apply(getApplication(), backup) {
-                    dao.replaceAll(backup.cards, backup.examples)
-                    backup.sources?.let { dao.insertSourcesStrict(it) }
-                    backup.library?.let { lib ->
-                        val books = db.bookDao()
-                        books.deleteAll()
-                        // Word counts are rebuilt by the next analysis; «Не учить» marks survive it.
-                        books.insertAllStrict(lib.books.map { it.copy(analyzedTokens = 0) })
-                        db.bookmarkDao().insertAllStrict(lib.bookmarks)
-                        db.highlightDao().insertAllStrict(lib.highlights)
-                        lib.ignored.chunked(2_000).forEach { books.insertWords(it) }
-                        db.statsDao().putProgressAll(lib.progress)
-                        // Deleting books cascades old checks. Restore every state and the exact
-                        // ids/hashes so reopening the same context never spends tokens again.
-                        backup.aiChecks?.let { db.aiCheckDao().restore(it) }
-                    }
-                    backup.wordHistory?.let { db.wordHistoryDao().replaceAll(it) }
-                    backup.userSplits?.let { list ->
-                        db.userSplitDao().removeAll()
-                        db.userSplitDao().putAll(list.map { com.hanreader.app.UserSplit(it) })
-                    }
-                    backup.userMeanings?.let { list ->
-                        db.userMeaningDao().removeAll()
-                        db.userMeaningDao().putAll(list)
-                    }
-                    backup.activity?.let { days ->
-                        db.statsDao().clearDays()
-                        db.statsDao().putDays(days)
-                    }
-                    backup.knownWords?.let { knownDao.replaceAll(it) }
-                    backup.userNames?.let { names ->
-                        val dao = LexiconDatabase.get(getApplication()).userNameDao()
-                        dao.removeAll()
-                        dao.putAll(names)
-                    }
-                }
-                withContext(Dispatchers.IO) { backup.stagingDir?.deleteRecursively() }
+                restoreSnapshot(getApplication(), backup)
                 preferences.value = settingsStore.load(selection.value)
             })
         }
@@ -298,4 +235,83 @@ class LexiconViewModel(app: Application) : AndroidViewModel(app) {
             withContext(Dispatchers.IO) { com.hanreader.app.images.CardImageStore.get(getApplication()).delete(id) }
         }
     }
+}
+
+internal suspend fun snapshot(app: Application, date: Long): Backup {
+    val db = LexiconDatabase.get(app)
+    val dao = db.cardDao()
+    val knownDao = db.knownWordDao()
+    val settingsStore = LearningSettingsStore(app)
+    return db.withTransaction { Backup(
+        exportedAt = date,
+        cards = dao.allCards(),
+        examples = dao.allExamples(),
+        settings = com.hanreader.app.lang.Languages.ALL.map { settingsStore.load(it.tag) },
+        knownWords = knownDao.all(),
+        userNames = db.userNameDao().all(),
+        sources = dao.allSources(),
+        library = LibraryBackup(
+            books = db.bookDao().all(),
+            bookmarks = db.bookmarkDao().all(),
+            highlights = db.highlightDao().all(),
+            ignored = db.bookDao().allIgnored(),
+            progress = db.statsDao().allProgress(),
+            languages = db.bookDao().all().associate { it.id to com.hanreader.app.lang.BookLanguages.of(app, it.id) }
+                .filterValues { it != com.hanreader.app.lang.Languages.CHINESE.tag }
+        ),
+        userMeanings = db.userMeaningDao().all(),
+        userSplits = db.userSplitDao().all().map { it.word },
+        activity = db.statsDao().allDays(),
+        aiChecks = db.aiCheckDao().forBackup(),
+        wordHistory = db.wordHistoryDao().snapshot().copy(enabled = app.getSharedPreferences("word-history", 0).getBoolean("enabled", true)),
+        hanzi = com.hanreader.app.writing.HanziProgressStore(app).export(),
+        kanji = com.hanreader.app.writing.HanziProgressStore(app, com.hanreader.app.writing.WritingScript.JAPANESE).export(),
+    ) }
+}
+
+internal suspend fun restoreSnapshot(app: Application, backup: Backup, guard: suspend () -> Unit = {}) {
+    val dao = LexiconDatabase.get(app).cardDao()
+    val knownDao = LexiconDatabase.get(app).knownWordDao()
+    val db = LexiconDatabase.get(app)
+    withContext(Dispatchers.Default) { WordHistoryBackupFormat.validate(backup.wordHistory, backup.library) }
+    if (backup.appearanceJson != null) validateAppearance(backup.appearanceJson)
+    RestoreSession.apply(app, backup) {
+        guard()
+        dao.replaceAll(backup.cards, backup.examples)
+        backup.sources?.let { dao.insertSourcesStrict(it) }
+        backup.library?.let { lib ->
+            val books = db.bookDao()
+            books.deleteAll()
+            // Word counts are rebuilt by the next analysis; «Не учить» marks survive it.
+            books.insertAllStrict(lib.books.map { it.copy(analyzedTokens = 0) })
+            db.bookmarkDao().insertAllStrict(lib.bookmarks)
+            db.highlightDao().insertAllStrict(lib.highlights)
+            lib.ignored.chunked(2_000).forEach { books.insertWords(it) }
+            db.statsDao().putProgressAll(lib.progress)
+            // Deleting books cascades old checks. Restore every state and the exact
+            // ids/hashes so reopening the same context never spends tokens again.
+            backup.aiChecks?.let { db.aiCheckDao().restore(it) }
+        }
+        backup.wordHistory?.let { db.wordHistoryDao().replaceAll(it) }
+        backup.userSplits?.let { list ->
+            db.userSplitDao().removeAll()
+            db.userSplitDao().putAll(list.map { com.hanreader.app.UserSplit(it) })
+        }
+        backup.userMeanings?.let { list ->
+            db.userMeaningDao().removeAll()
+            db.userMeaningDao().putAll(list)
+        }
+        backup.activity?.let { days ->
+            db.statsDao().clearDays()
+            db.statsDao().putDays(days)
+        }
+        backup.knownWords?.let { knownDao.replaceAll(it) }
+        backup.userNames?.let { names ->
+            val dao = LexiconDatabase.get(app).userNameDao()
+            dao.removeAll()
+            dao.putAll(names)
+        }
+    }
+    withContext(Dispatchers.IO) { backup.stagingDir?.deleteRecursively() }
+    if (backup.appearanceJson != null) AppearanceStore.reload(app)
 }
