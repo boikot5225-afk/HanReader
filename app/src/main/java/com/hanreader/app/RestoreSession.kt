@@ -131,6 +131,7 @@ internal object RestoreSession {
                         }
                     }
                     remember("word-history")
+                    if (backup.transferJson != null) remember(com.hanreader.app.reader.TransferStore.NAME)
                     if (backup.appearanceJson != null) remember("reader_appearance")
                     remember("lexicon_learning_settings")
                     val state = JSONObject().put("token", token).put("dirs", dirs).put("prefs", prefs)
@@ -152,6 +153,7 @@ internal object RestoreSession {
                         backup.wordHistory?.let {
                             check(context.getSharedPreferences("word-history", 0).edit().putBoolean("enabled", it.enabled).commit())
                         }
+                        backup.transferJson?.let { com.hanreader.app.reader.TransferStore.restore(context, it) }
                         backup.appearanceJson?.let { restoreAppearance(context, it) }
                         val settings = LearningSettingsStore(context)
                         backup.settings.filter { s -> Languages.ALL.any { it.tag == s.language } }

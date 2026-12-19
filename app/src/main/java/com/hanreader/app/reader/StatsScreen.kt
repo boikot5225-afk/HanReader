@@ -80,6 +80,7 @@ fun StatsScreen(vm: ReaderViewModel, onClose: () -> Unit) {
                     StatTile("Повторения", "${todayRow.reviews}", "сегодня", Modifier.weight(1f))
                 }
             }
+            item { OutcomesPanel(STUDY_LANGUAGE) }
             item { DailyVocabulary(vm, today, known, cards) }
             item { InputTotal(days.sumOf { it.readChars.toLong() }) }
             item {
@@ -103,7 +104,7 @@ fun StatsScreen(vm: ReaderViewModel, onClose: () -> Unit) {
             val perBook = progress.groupBy { it.bookId }
             val books = library.filter { it.id in perBook }
             if (books.isNotEmpty()) {
-                item { Overline("Понимание книг", Modifier.padding(top = 8.dp)) }
+                item { Overline("Доля знакомых слов в книгах", Modifier.padding(top = 8.dp)) }
                 books.forEach { book ->
                     val rows = perBook.getValue(book.id)
                     val first = rows.first()

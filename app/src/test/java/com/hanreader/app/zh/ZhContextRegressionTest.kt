@@ -9,6 +9,56 @@ import java.io.File
 
 /** Original synthetic examples; no complete book or quoted prose is required by CI. */
 class ZhContextRegressionTest {
+    @Test fun surnameDoesNotChangeTheSeason() {
+        for (s in listOf("夏家的孩子来了。", "他是夏三爷。", "夏先生在家。")) {
+            assertEquals(s, "Ся (фамилия)", sense(token(s, "夏")))
+        }
+        assertEquals("начало лета", sense(token("夏初天气暖和。", "夏初")))
+        assertEquals("лето", sense(token("我爱夏，也爱冬。", "夏")))
+    }
+
+    @Test fun publishNeedsACompleteWordAndRespectsManualSplits() {
+        val s = "他在会上公表了。"
+        val t = token(s, "公表")
+        assertEquals("обнародовать", sense(t))
+        assertEquals("gōngbiǎo", t.pinyin)
+        assertEquals(t.text, s.substring(t.start, t.end))
+        assertFalse(engine.chapter(listOf(s), TextOptions(blocked = setOf("公表")))(s).tokens.any { it.text == "公表" })
+        assertFalse(engine.chapter(listOf("外公表示同意。"), TextOptions())("外公表示同意。").tokens.any { it.text == "公表" })
+        assertEquals("выражать", sense(token("他向大家表敬意。", "表")))
+    }
+
+    @Test fun drivingNeedsAVehicleOrAnExplicitDriverInTheSameClause() {
+        assertEquals("вести машину", engine.glossShort(token("周末我开车去郊外。", "开车")))
+        for (text in listOf("我父亲以前开公共汽车。", "回家的路上，小张坐在后面，车是小王开的。", "车是他开的。")) {
+            val drive = token(text, "开")
+            assertEquals(text, "kāi", drive.pinyin)
+            assertEquals(text, "водить", engine.glossShort(drive))
+            assertEquals(text, "водить", sense(drive))
+        }
+        for (text in listOf("他在上海开了一家餐厅。", "车门是他开的。", "车是我的。门是他开的。")) {
+            assertEquals(text, "открывать", engine.glossShort(token(text, "开")))
+        }
+    }
+
+    @Test fun establishmentClassifierLeavesFamilyAlone() {
+        for (text in listOf("他们打算在河边开一家书店。", "他在上海开了一家餐厅。")) {
+            assertEquals(text, "одно (о заведении)", sense(token(text, "一家")))
+        }
+        assertNull(token("我们一家在家吃饭。", "一家").contextMeaning)
+    }
+
+    @Test fun plansAndEventTimeDoNotChangeTheDefaultVerbOrLocation() {
+        assertEquals("планы", sense(token("你有什么打算？", "打算")))
+        for (text in listOf("我打算明年去北京。", "他们打算在河边开一家书店。", "她打算毕业后去医院工作。")) {
+            assertEquals(text, "планировать", engine.glossShort(token(text, "打算")))
+        }
+        for (text in listOf("她打算毕业后去医院工作。", "最后一位客人离开后，店主才关门。")) {
+            assertEquals(text, "после", sense(token(text, "后")))
+        }
+        assertNull(token("他站在树后。", "后").contextMeaning)
+    }
+
     @Test fun pastExperienceAndSecurityScreeningUseDifferentGuo() {
         val seen = token("我见过这位保安。", "过")
         assertEquals("guo", seen.pinyin)

@@ -16,6 +16,74 @@ class EsContextRegressionTest {
         val a = engine.cardAnalyses(tokens, text, i, i).first()
         return a.entry.lemma to engine.senses(a.entry).first()
     }
+
+    @Test fun anAssignedTurnIsNeitherTouchNorMusic() {
+        for (text in listOf("Hoy me toca lavar los platos.", "Hoy te toca a ti.", "Le toca hablar a la directora.")) {
+            assertEquals(text, "tocar" to "наступать (об очереди)", card(text, "toca"))
+        }
+        assertEquals("играть на инструменте", card("Marta toca la guitarra.", "toca").second)
+        assertNotEquals("наступать (об очереди)", card("Me toca la mano.", "toca").second)
+    }
+
+    @Test fun meetingRequiresAPersonAndKeepsTheWholePhraseOnTap() {
+        val meaning = "договориться о встрече"
+        for ((text, verb) in listOf(
+            "He quedado con Ana para tomar un café." to "quedado",
+            "Quedamos con los vecinos para jugar al tenis." to "Quedamos",
+            "Luis ha quedado con su hermana a las seis y con Pedro a las ocho." to "quedado",
+            "Quedé con ella ayer." to "Quedé"
+        )) {
+            val tokens = engine.chapter(listOf(text), TextOptions())(text).tokens
+            val i = tokens.indexOfFirst { it.text == verb }
+            assertEquals(text, i..(i + 2), engine.phraseAt(tokens, text, i + 2))
+            assertEquals("quedar con", tokens[i].pinyin)
+            assertEquals(EsEngine.IN_PHRASE, tokens[i + 2].pinyin)
+            assertEquals(meaning, engine.glossShort(verb, tokens[i].pinyin))
+            assertEquals(meaning, engine.cardAnalyses(tokens, text, i, i + 2).first().entry.ru.first())
+            assertEquals("quedar con" to meaning, card(text, verb))
+        }
+        assertEquals("оставаться", card("Me quedan dos euros.", "quedan").second)
+        assertNotEquals(meaning, card("Me he quedado con su hermana.", "quedado").second)
+        assertNotEquals(meaning, card("Se quedó con la maleta.", "quedó").second)
+        assertNotEquals(meaning, card("El vaso quedó con una grieta.", "quedó").second)
+        assertNotEquals(meaning, card("Quedamos. Con Ana no hablé.", "Quedamos").second)
+    }
+
+    @Test fun durationRequiresATimeUnitAndAnActualGerund() {
+        val meaning = "уже (о длительности)"
+        for ((text, verb) in listOf(
+            "Llevo dos años estudiando chino." to "Llevo",
+            "Los niños llevan media hora jugando." to "llevan",
+            "Cuando llegó el autobús, Marta llevaba veinte minutos esperando." to "llevaba",
+            "Llevan 3 meses trabajando." to "Llevan"
+        )) assertEquals(text, "llevar" to meaning, card(text, verb))
+        assertEquals("носить", card("Marta llevaba una maleta.", "llevaba").second)
+        assertNotEquals(meaning, card("Llevo dos maletas esperando el tren.", "Llevo").second)
+        assertNotEquals(meaning, card("Llevo dos años. Estudiando aprendí mucho.", "Llevo").second)
+        assertNotEquals(meaning, card("Llevo media hora, Fernando.", "Llevo").second)
+    }
+
+    @Test fun ordinaryNegationDoesNotStartACardGameExpression() {
+        val text = "No quiero volver a discutir."
+        val tokens = engine.inContext(engine.tokenize(text), text)
+        assertEquals("не", engine.glossShort("No", tokens.first().pinyin))
+        assertEquals("querer" to "хотеть", card(text, "quiero"))
+        assertEquals("снова", engine.glossShort("volver", tokens.first { it.text == "volver" }.pinyin))
+        assertEquals("volver a" to "снова сделать", card(text, "volver"))
+        assertEquals("возвращаться", card("Julia volvió a Madrid.", "volvió").second)
+    }
+
+    @Test fun givenNamesDoNotReplaceLowerCaseNounsInCache() {
+        repeat(2) {
+            assertEquals("Марта", card("Marta llevaba una maleta.", "Marta").second)
+            assertEquals("Луис", card("Luis ha quedado con Ana.", "Luis").second)
+            assertTrue(engine.isName("Marta"))
+            assertTrue(engine.isName("Luis"))
+            assertFalse(engine.isName("marta"))
+            assertEquals("куница", card("Una marta cruzó el camino.", "marta").second)
+            assertEquals("луидор", card("Un luis de oro.", "luis").second)
+        }
+    }
     @Test fun progressiveEstarKeepsBothWordsAndLeavesLocationsAlone() {
         val text = "Ana está hablando y Luis está en casa."
         val tokens = engine.chapter(listOf(text), TextOptions())(text).tokens

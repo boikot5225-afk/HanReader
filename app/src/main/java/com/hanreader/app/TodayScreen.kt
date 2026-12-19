@@ -89,6 +89,7 @@ fun TodayScreen(
             Overline(date)
             Text("Сегодня", style = MaterialTheme.typography.headlineLarge)
         }
+        com.hanreader.app.reader.TransferEntry(settings.language, cards = cards)
         if (onWordPractice != null && cards.isNotEmpty()) {
             OutlinedButton(onClick = onWordPractice, modifier = Modifier.fillMaxWidth()) { Text("Навыки слов") }
         }

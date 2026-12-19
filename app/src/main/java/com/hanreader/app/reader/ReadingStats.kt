@@ -61,11 +61,10 @@ object ReadingStats {
     }
 
     /**
-     * How readable a text is from the share of word occurrences the reader knows (Nation: about
-     * 95-98% for comfortable reading). Null below any data.
+     * Approximate lexical coverage bands. They are never used to block a book or certify comprehension.
      */
     enum class Difficulty(val title: String) {
-        COMFORTABLE("комфортно"), WITH_HINTS("с подсказками"), HARD("трудно"), TOO_HARD("пока рано");
+        COMFORTABLE("много знакомых"), WITH_HINTS("с подсказками"), HARD("частые подсказки"), TOO_HARD("много без отметки");
 
         companion object {
             fun of(percent: Int): Difficulty = when {

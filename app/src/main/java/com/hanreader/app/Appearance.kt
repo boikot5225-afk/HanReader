@@ -274,8 +274,17 @@ data class Appearance(
     val profile: ReadingProfile? = null,
     val pinyinMode: PinyinMode = PinyinMode.ALL,
     /** Only a direct tap in the book. Range selections and notes keep the full sheet. */
-    val compactDictionary: Boolean = profile != ReadingProfile.INTENSIVE
+    val compactDictionary: Boolean = profile != ReadingProfile.INTENSIVE,
+    /** Optional exception to a known mark, only for a matching reading that needed help. */
+    val restoreFailedReading: Boolean = false
 ) {
+    /** A temporary reveal expands only the channels the reader has enabled. */
+    internal fun withTemporaryHelp() = copy(
+        gloss = if (gloss == GlossMode.OFF) GlossMode.OFF else GlossMode.UNKNOWN,
+        pinyinMode = if (pinyinMode == PinyinMode.OFF) PinyinMode.OFF else PinyinMode.ALL,
+        glossFade = false
+    )
+
     fun hanFontFor(spec: ThemeSpec): HanFont =
         if (com.hanreader.app.lang.Languages.current.readingTitle != null) hanFont?.takeIf { !it.latin } ?: spec.defaultHanFont
         else latinFont ?: spec.defaultLatinFont
@@ -378,7 +387,8 @@ internal class AppearancePreferences(context: Context) {
             tones = ToneColors.entries.firstOrNull { it.name == p.getString(prefix + "tones", null) } ?: d.tones,
             glossFade = p.getBoolean(prefix + "glossFade", d.glossFade),
             chapterSummary = p.getBoolean(prefix + "chapterSummary", d.chapterSummary),
-            compactDictionary = p.getBoolean(prefix + "compactDictionary", d.compactDictionary)
+            compactDictionary = p.getBoolean(prefix + "compactDictionary", d.compactDictionary),
+            restoreFailedReading = p.getBoolean(prefix + "restoreFailedReading", d.restoreFailedReading)
         )
     }
 
@@ -413,6 +423,7 @@ internal class AppearancePreferences(context: Context) {
             putBoolean(prefix + "glossFade", next.glossFade)
             putBoolean(prefix + "chapterSummary", next.chapterSummary)
             putBoolean(prefix + "compactDictionary", next.compactDictionary)
+            putBoolean(prefix + "restoreFailedReading", next.restoreFailedReading)
             putString("esVariant", next.esVariant.name)
             apply()
         }

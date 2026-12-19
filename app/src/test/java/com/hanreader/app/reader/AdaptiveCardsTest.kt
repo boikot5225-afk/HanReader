@@ -25,53 +25,74 @@ class AdaptiveCardsTest {
 
     private fun signals(vararg answers: CardAnswer) = adaptiveCardSignals(listOf(card(*answers)))
 
+    private val go = RToken("行", "xíng", com.hanreader.app.zh.TokenKind.HAN, 0, 1, true)
+
+    private fun decision(card: WordCard, token: RToken = go, need: Boolean = false) =
+        decideAdaptive(token, card.translation, listOf(card), adaptiveCardSignals(listOf(card)),
+            Exposure(WordFamiliarity(card.word, 3, 0, 0, 0), 1),
+            pinned = false, needsHelp = need, known = true, marked = false, knownReading = false)
+
     @Test fun explicitKnowledgeWinsOverFailedPronunciationAndStalePage() {
-        val token = RToken("行", "xíng", com.hanreader.app.zh.TokenKind.HAN, 0, 1, true)
-        val cards = listOf(card(spoken.copy(correct = false)))
-        val marked = KnownWords(setOf(token.text), emptySet())
-        val decision = decideAdaptive(token, null, cards, adaptiveCardSignals(cards), null,
-            pinned = false, needsHelp = true, known = true, marked = true, knownReading = true)
-        assertEquals(false, decision.hideReading)
-        assertEquals(false, decision.needsPronunciation)
-
-        // The chapter can still contain the word in its unknown set while the mark propagates.
-        val stale = setOf(token.text)
-        fun hidden(vocabulary: KnownWords): Boolean {
-            val matcher = KnownMatcher(vocabulary, null)
-            val filter = UnknownGlossFilter(stale, vocabulary, emptySet())
-            return filter.hidePinyin(token.text, matcher.isDirectlyKnown(token), decision.hideReading,
-                needsPronunciation = decision.needsPronunciation)
-        }
-        assertEquals(true, hidden(marked))
-        assertEquals(false, hidden(KnownWords(emptySet(), stale)))
+        val failed = decision(card(spoken.copy(correct = false)))
+        assertEquals(true, failed.failedReading)
+        assertEquals(true, hideAdaptiveReading(failed, marked = true, unknown = false, restoreFailedReading = false))
+        assertEquals(false, hideAdaptiveReading(failed, marked = true, unknown = false, restoreFailedReading = true))
+        assertEquals(true, hideAdaptiveReading(null, marked = true, unknown = false, restoreFailedReading = true))
+        val stale = decision(card(spoken, spoken.copy(time = second)))
+        assertEquals(true, stale.hideReading)
+        assertEquals(false, hideAdaptiveReading(stale, marked = true, unknown = true, restoreFailedReading = false))
     }
 
-    @Test fun savedWordsRestoreOnlyTheFailedChannel() {
-        val filter = UnknownGlossFilter(emptySet(), emptySet(), emptySet())
-        val token = RToken("行", "xíng", com.hanreader.app.zh.TokenKind.HAN, 0, 1, true)
-        fun visible(vararg candidates: WordCard): Pair<Boolean, Boolean> {
-            val cards = candidates.toList()
-            val d = decideAdaptive(token, null, cards, adaptiveCardSignals(cards), null,
-                pinned = false, needsHelp = false, known = false, marked = false, knownReading = false)
-            val meaningVisible = !filter.excludes("行", null, false, needsMeaning = d.needsMeaning)
-            val readingVisible = !filter.hidePinyin("行", false, d.hideReading,
-                needsPronunciation = d.needsPronunciation)
-            return meaningVisible to readingVisible
+    @Test fun savedAndScheduledCardsNeedPositiveEvidenceForEachChannel() {
+        fun hidden(vararg answers: CardAnswer): Pair<Boolean, Boolean> {
+            val result = decision(card(*answers).copy(intervalDays = 60))
+            return result.hide to result.hideReading
         }
-        val failed = card(meaning.copy(correct = false), spoken.copy(time = second, correct = false))
-        assertEquals(false to false, visible(base))
-        assertEquals(false to true, visible(card(spoken.copy(correct = false))))
-        assertEquals(true to false, visible(card(meaning.copy(correct = false))))
-        assertEquals(true to true, visible(failed))
-        assertEquals(false to false, visible(failed.copy(reading = "háng")))
-        assertEquals(false to false, visible(failed, base))
+        val m2 = meaning.copy(time = second)
+        val p2 = spoken.copy(time = second)
+        assertEquals(false to false, hidden())
+        assertEquals(false to false, hidden(meaning, spoken))
+        assertEquals(true to false, hidden(meaning, m2))
+        assertEquals(false to true, hidden(spoken, p2))
+        assertEquals(true to true, hidden(meaning, spoken, m2, p2))
+        assertEquals(false to true, hidden(meaning, spoken, m2, p2, m2.copy(correct = false)))
+        assertEquals(true to false, hidden(meaning, spoken, m2, p2, p2.copy(correct = false)))
+        val unknown = decision(card(meaning, spoken, m2, p2), need = true)
+        assertEquals(false, unknown.hide)
+        assertEquals(false, unknown.hideReading)
     }
 
-    @Test fun failedPracticeCannotRestoreHintsForNamesOrKnownWords() {
-        val filter = UnknownGlossFilter(emptySet(), setOf("的"), setOf("侯贵平"))
+    @Test fun optionalHelpNeedsAnActualFailureOnTheSameReading() {
+        val wrong = card(spoken.copy(correct = false))
+        val unrelated = card(meaning.copy(correct = false))
+        val listening = card(spoken.copy(skill = WordPracticeSkill.Listening.name, correct = false))
+        for (c in listOf(unrelated, listening, base, wrong.copy(reading = "háng"), wrong.copy(reading = ""))) {
+            assertEquals(true, hideAdaptiveReading(decision(c), marked = true, unknown = false,
+                restoreFailedReading = true))
+        }
+        val fresh = wrong.copy(language = "ja-JP", word = "生", reading = "なま", translation = "сырой")
+        val token = go.copy(text = "生", pinyin = "生", jaReading = "なま")
+        assertEquals(true, decision(fresh, token).failedReading)
+        assertEquals(false, decision(fresh, token.copy(jaReading = "せい")).failedReading)
+        assertEquals(false, decision(fresh, token.copy(jaReading = null)).failedReading)
+    }
+
+    @Test fun readingSelectionDoesNotDependOnTheTranslationChannel() {
+        val first = card(spoken, spoken.copy(time = second))
+        val row = base.copy(reading = "háng", translation = "ряд")
+        val cards = listOf(first, row)
+        assertEquals(first, pronunciationCardFor(go, cards, "zh-CN"))
+        assertEquals(row, pronunciationCardFor(go.copy(pinyin = "háng"), cards, "zh-CN"))
+        assertEquals(null, pronunciationCardFor(go, cards, "ja-JP"))
+        assertEquals(null, pronunciationCardFor(go, cards + base, "zh-CN"))
+        assertEquals(null, pronunciationCardFor(go.copy(pinyin = ""), cards, "zh-CN"))
+    }
+
+    @Test fun classicFilterRetainsNamesAndManualMarks() {
+        val filter = UnknownGlossFilter(setOf("的", "侯贵平"), setOf("的"), setOf("侯贵平"))
         for (word in listOf("的", "侯贵平")) {
-            assertEquals(true, filter.excludes(word, null, false, needsMeaning = true))
-            assertEquals(true, filter.hidePinyin(word, false, false, needsPronunciation = true))
+            assertEquals(true, filter.excludes(word, null, false))
+            assertEquals(true, filter.hidePinyin(word, false, false))
         }
     }
 

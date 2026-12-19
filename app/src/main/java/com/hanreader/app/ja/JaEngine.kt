@@ -43,6 +43,8 @@ class JaEngine(val dictionary: JaDictionary, tokenizer: Tokenizer, override val 
         return all.sortedBy { if (it.pos in pos) 0 else 1 }
     }
 
+    private val calendarMonth = Regex("(?:[一二三四五六七八九十]|十一|十二|[0０]?[1-9１-９]|[1１][0-2０-２])月$")
+
     fun tokens(paragraph: String): List<RToken> = text.words(paragraph).map { w ->
         val kind = when (w.kind) {
             JaWord.Kind.WORD -> TokenKind.HAN
@@ -56,6 +58,22 @@ class JaEngine(val dictionary: JaDictionary, tokenizer: Tokenizer, override val 
             word && (dictionary.contains(w.lemma) || dictionary.contains(w.surface)),
             ruby = if (word) JaText.furigana(w.surface, w.reading).map { Ruby(it.from, it.to, it.text) } else emptyList(),
             jaReading = w.reading)
+    }.let { tokens ->
+        if ("一日" !in paragraph) return@let tokens
+        val out = ArrayList<RToken>(tokens.size)
+        for (token in tokens) {
+            val prev = out.lastOrNull()
+            when {
+                token.text == "一日" && calendarMonth.containsMatchIn(paragraph.substring(maxOf(0, token.start - 3), token.start)) ->
+                    out.add(token.copy(jaReading = "ついたち", ruby = listOf(Ruby(0, 2, "ついたち"))))
+                token.text == "中" && prev?.text == "一日" && prev.jaReading == "いちにち" &&
+                    dictionary.contains("一日中") ->
+                    out[out.lastIndex] = prev.copy(text = "一日中", display = "一日中", pinyin = "一日中",
+                        end = token.end, jaReading = "いちにちじゅう", ruby = listOf(Ruby(0, 3, "いちにちじゅう")))
+                else -> out.add(token)
+            }
+        }
+        out
     }
 
     /** EPUB readings can cover part of a token or a whole name split by the tokenizer. */

@@ -100,6 +100,20 @@ class ReaderViewModel @JvmOverloads constructor(app: Application,
         return engineLoad
     }
     private val booksDir = File(app.filesDir, "books").apply { mkdirs() }
+    internal suspend fun trialText(book: BookEntity): String = withContext(Dispatchers.IO) {
+        BookFiles.open(File(booksDir, book.fileName)).use {
+            readTrialText(it, book.chapterIndex, book.blockIndex, book.charOffset)
+        }
+    }
+
+    internal fun recordListening(bookId: Long, chapter: Int, block: Int, offset: Int, understood: Boolean, repeats: Int) {
+        val active = open.value ?: return
+        if (active.entity.id != bookId || active.chapter?.index != chapter || block < 0 || offset < 0) return
+        TransferStore.change(getApplication(), lang) {
+            it.copy(totals = it.totals.listening(understood, repeats))
+        }
+    }
+
     val contextAi by lazy { aiOverride ?: com.hanreader.app.ai.ContextAi.get(app) }
 
     /** The paragraph and its words are unchanged since [fragment] was built. */

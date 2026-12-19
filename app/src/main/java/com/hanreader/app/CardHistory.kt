@@ -22,8 +22,12 @@ internal object CardHistory {
     fun rate(card: WordCard, remembered: Boolean, now: Long, mode: ReviewMode): WordCard {
         val results = if (mode == ReviewMode.RECOGNITION)
             WordPractice.recognize(card.practiceResults, remembered) else card.practiceResults
-        return ReviewSchedule.rate(card, remembered, now, mode).copy(
+        val rated = ReviewSchedule.rate(card, remembered, now, mode).copy(
             practiceResults = add(results, CardAnswer(now, mode.name, remembered)))
+        if (!remembered || mode != ReviewMode.WRITING) return rated
+        val days = CardLearning.calibratedDays(rated.writingIntervalDays,
+            read(card.practiceResults).filter { it.skill == mode.name }, now)
+        return rated.copy(writingIntervalDays = days, writingNextReviewAt = now + days * 86_400_000L)
     }
 
     fun add(value: String, answer: CardAnswer): String {

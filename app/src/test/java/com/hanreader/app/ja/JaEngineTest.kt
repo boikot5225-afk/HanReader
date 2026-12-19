@@ -20,6 +20,23 @@ class JaEngineTest {
         val engine by lazy { JaEngine(JaDictionary.read(File("src/main/assets/ja/dict.tsv").inputStream(), File("src/main/assets/ja/jlpt.tsv").inputStream()), Tokenizer()) }
     }
 
+    @Test fun firstOfMonthAndDurationKeepTheirOwnReadingsAndCards() {
+        val line = "四月一日から一日中休む。一日だけ。"
+        val tokens = engine.tokens(line)
+        assertEquals(line, tokens.joinToString("") { it.display })
+        val date = tokens.first { it.text == "一日" }
+        assertEquals("ついたち", date.jaReading)
+        assertEquals(listOf(Ruby(0, 2, "ついたち")), date.ruby)
+        assertTrue(engine.glossShort(date)!!.contains("первое"))
+        val i = tokens.indexOf(date)
+        assertEquals("ついたち", engine.cardAnalyses(tokens, line, i, i).first().entry.pronunciation)
+        val whole = tokens.single { it.text == "一日中" }
+        assertEquals("いちにちじゅう", whole.jaReading)
+        assertTrue(engine.glossShort(whole)!!.contains("день"))
+        assertEquals("いちにち", tokens.last { it.text == "一日" }.jaReading)
+        assertEquals("ついたち", engine.tokens("4月一日に行く。").first { it.text == "一日" }.jaReading)
+    }
+
     private val sentence = "彼女に食べさせられたケーキは美味しくなかった。昨日は雨が降っていた。"
 
     @Test fun aVerbKeepsItsEndingsAndFuriganaStandsOverItsKanjiOnly() {

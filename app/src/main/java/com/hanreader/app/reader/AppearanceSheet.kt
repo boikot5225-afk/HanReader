@@ -199,17 +199,26 @@ fun AppearanceSheet(onDismiss: () -> Unit, levelText: String? = null, showChapte
 
             if (showChapterTools) {
                 ReadingProfilePicker(a)
-                if (language == Languages.CHINESE) {
-                    SwitchRow("Перевод и пиньинь только над незнакомыми",
-                        a.gloss == GlossMode.UNKNOWN && a.pinyinMode == PinyinMode.UNKNOWN) { on ->
-                        AppearanceStore.update { it.copy(
-                            gloss = if (on) GlossMode.UNKNOWN else GlossMode.OFF,
-                            pinyinMode = if (on) PinyinMode.UNKNOWN else PinyinMode.OFF
-                        ) }
+                language.readingTitle?.let { reading ->
+                    Text(reading.replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.bodyLarge)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PinyinMode.entries.forEach { mode ->
+                            FilterChip(selected = a.pinyinMode == mode,
+                                onClick = { AppearanceStore.update { it.copy(pinyinMode = mode) } },
+                                label = { Text(if (mode == PinyinMode.OFF) "Выкл" else mode.title) })
+                        }
+                    }
+                    if (a.profile == ReadingProfile.ADAPTIVE && a.pinyinMode == PinyinMode.UNKNOWN) {
+                        SwitchRow("Возвращать чтение знакомого слова после ошибки", a.restoreFailedReading) { on ->
+                            AppearanceStore.update { it.copy(restoreFailedReading = on) }
+                        }
+                        Text("После ошибки или подсказки в задании на произношение снова появится только это чтение. Перевод не изменится.",
+                            style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
                     }
                 }
-                if (onRevealHints != null) {
-                    TextButton(onClick = onRevealHints) { Text("Показать все подсказки на 15 секунд") }
+                if (onRevealHints != null && (a.gloss != GlossMode.OFF ||
+                    language.readingTitle != null && a.pinyinMode != PinyinMode.OFF)) {
+                    TextButton(onClick = onRevealHints) { Text("Показать включённые подсказки на 15 секунд") }
                 }
                 SwitchRow("Краткий словарь по нажатию", a.compactDictionary) { on ->
                     AppearanceStore.update { it.copy(compactDictionary = on) }

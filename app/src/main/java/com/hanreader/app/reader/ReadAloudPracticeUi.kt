@@ -44,12 +44,16 @@ internal fun sleepMinutesLeft(reader: ReadAloud): Int? {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun ReadAloudPracticeDialog(reader: ReadAloud, onDismiss: () -> Unit, onVoice: () -> Unit) {
+internal fun ReadAloudPracticeDialog(reader: ReadAloud, onDismiss: () -> Unit, onVoice: () -> Unit,
+                                    onListening: (() -> Unit)? = null) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Настройки озвучки") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (onListening != null) TextButton(onClick = { onDismiss(); onListening() }) {
+                    Text("Аудирование без текста")
+                }
                 if (reader.estimatedTracking) Text(
                     if (reader.estimatesSpeechWords) "Голос не сообщает, какое слово звучит. Подсветка слов приблизительная."
                     else "Пока нет точных меток голоса, выделяется фрагмент целиком.",

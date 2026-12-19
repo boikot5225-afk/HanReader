@@ -9,7 +9,7 @@ class CloudSyncTest {
     @Test fun reproducibleArchiveAndSettings() {
         val dir = Files.createTempDirectory("cloudsync").toFile()
         try {
-            val appearance = """{"ADAPTIVE.pinyin":"UNKNOWN","glossFade":true,"lineSpacing":1.2,"fontSize":22}"""
+            val appearance = """{"ADAPTIVE.pinyin":"UNKNOWN","ADAPTIVE.restoreFailedReading":true,"glossFade":true,"lineSpacing":1.2,"fontSize":22}"""
             validateAppearance(appearance)
             val backup = Backup(0,emptyList(),emptyList(),emptyList(),appearanceJson=appearance)
             fun make() = ByteArrayOutputStream().also { BackupArchive.write(it,backup,dir) }.toByteArray()

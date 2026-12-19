@@ -25,6 +25,18 @@ class EnglishStorageTest {
             assertEquals("en-US", engine.info.tag)
             assertEquals("She ____ and ____.", WritingExercise.cloze("She went and goes.", "go", "en-US"))
             assertEquals("She ____ the word.", WritingExercise.cloze("She looked up the word.", "look up", "en-US"))
+            val split = WordCard(language = "en-US", word = "pick up", reading = "", translation = "забрать",
+                example = "We picked the children up.", exampleTranslation = "")
+            val gap = "We ____ the children ____."
+            assertEquals(gap, WritingExercise.cloze(split.example, split.word, split.language))
+            val task = SkillPractice.task(split, WordPracticeSkill.Cloze, emptyList())!!
+            assertEquals(gap, task.gap)
+            assertEquals("picked up", task.answer)
+            assertEquals("pick up", SkillPractice.task(split, WordPracticeSkill.Reverse, emptyList())?.answer)
+            assertNull(SkillPractice.task(split.copy(example = "We pick them up and picked them up."),
+                WordPracticeSkill.Cloze, emptyList()))
+            assertNull(WritingExercise.cloze("They run out of the building.", "run out of", "en-US"))
+            assertEquals("We ____ milk.", WritingExercise.cloze("We ran out of milk.", "run out of", "en-US"))
         } finally {
             EnEngine.release()
             Languages.current = before

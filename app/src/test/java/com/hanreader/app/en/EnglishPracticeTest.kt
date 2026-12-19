@@ -31,6 +31,59 @@ class EnglishPracticeTest {
         assertEquals("turned", next.answer)
     }
 
+    @Test fun passengerObjectIsNeverMaskedAndSenseComesFromTheSentence() {
+        val c = card.copy(word = "pick", translation = "выбирать", example = "We picked the children up.")
+        val engine = EnBookContextAuditTest.engine
+        val task = EnglishPractice.task(c, emptyList(), engine)!!
+        assertEquals("pick up", task.phrase)
+        assertEquals(listOf("picked", "up"), engine.occurrences(c.example, "pick up").map { c.example.substring(it) })
+        assertEquals("забрать, подвезти", task.phraseMeaning)
+        assertEquals("We picked the children ____.", task.gap)
+        val next = EnglishPractice.task(grade(c, RecallGrade.GOOD), emptyList(), engine)!!
+        assertEquals("We ____ the children up.", next.gap)
+        assertEquals("picked", next.answer)
+    }
+
+    @Test fun depletionCardDoesNotDrillMotionFromABuilding() {
+        val c = card.copy(word = "run out of", translation = "остаться без", example = "We run out of milk often.")
+        val engine = EnBookContextAuditTest.engine
+        assertEquals("We run ____ of milk often.", EnglishPractice.task(c, emptyList(), engine)?.gap)
+        val motion = c.copy(example = "They run out of the building.")
+        assertNull(EnglishPractice.task(motion, emptyList(), engine))
+        assertNull(EnglishPractice.task(motion, emptyList(), null))
+    }
+
+    @Test fun reviewMasksBothPartsWithoutHidingTheObject() {
+        val engine = EnBookContextAuditTest.engine
+        val line = "We picked the children up and picked them up again."
+        val prompt = WritingExercise.prompt(line, "pick up", "en-US", engine)!!
+        assertEquals("We ____ the children ____ and ____ them ____ again.", prompt.text)
+        assertEquals(listOf("picked up", "picked up"), prompt.forms)
+        val mixed = WritingExercise.prompt("Pick it up and pick up the bag.", "pick up", "en-US", engine)!!
+        assertEquals("____ it ____ and ____ the bag.", mixed.text)
+        assertEquals(listOf("Pick up", "pick up"), mixed.forms)
+    }
+
+    @Test fun reviewNeverFallsBackToLiteralMovementForADepletedSupply() {
+        val engine = EnBookContextAuditTest.engine
+        val line = "We ran out of milk."
+        val prompt = WritingExercise.prompt(line, "run out of", "en", engine)!!
+        assertEquals("We ____ milk.", prompt.text)
+        assertEquals(listOf("ran out of"), prompt.forms)
+        assertNull(WritingExercise.prompt("They run out of the building.", "run out of", "en", engine))
+        assertNull(WritingExercise.prompt("They run out of fuel.", "run out", "en", engine))
+        assertNull(WritingExercise.prompt("They run out of fuel and run out of the building.", "run out of", "en", engine))
+    }
+
+    @Test fun coldIndexAndReversePromptDoNotLeakTheAnswer() {
+        assertNull(WritingExercise.prompt("They run out of the building.", "run out of", "en", null))
+        assertNull(WritingExercise.prompt("Pick it up and pick up the bag.", "pick up", "en", null))
+        assertNull(WritingExercise.prompt("We picked the children up.", "pick up", "en", null))
+        assertEquals("We ____ the bag.", WritingExercise.prompt("We pick up the bag.", "pick up", "en", null)?.text)
+        val c = card.copy(word = "run out of", translation = "остаться без (RUN OUT OF)", example = "We run out of fuel.")
+        assertNull(SkillPractice.task(c, Reverse, emptyList()))
+    }
+
     @Test fun punctuationBoundariesAndOtherLanguagesAreRespected() {
         for (s in listOf("They took, into account.", "Take\ninto account.", "She kept accounting for it.")) {
             val term = card.copy(word = "take into account", example = s)

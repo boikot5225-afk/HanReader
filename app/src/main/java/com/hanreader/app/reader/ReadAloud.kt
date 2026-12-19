@@ -139,8 +139,9 @@ class ReadAloud internal constructor(
     private fun supportsKokoro(text: String) = Kokoro.supports(language, text)
 
     internal fun voiceChanged() {
-        if (active) offset = restartOffset()
-        clearPractice()
+        if (active) offset = if (listening == null) restartOffset() else null
+        // A voice change while answering should not drop the pending transition or replay the answer.
+        if (listening == null || pendingIndex == null) clearPractice()
         releasePlayer()
         discardClips()
         generation++
@@ -156,7 +157,7 @@ class ReadAloud internal constructor(
         }
         recordingFailed = false
         canTrackAudio = trackAudio
-        if (playing) speakCurrent()
+        if (playing && !practicePause) speakCurrent()
     }
     private val media = ReadAloudMedia(context, this)
 
@@ -226,6 +227,10 @@ class ReadAloud internal constructor(
         private set
     internal var sentenceFinished by mutableStateOf(false)
         private set
+    internal var listening by mutableStateOf<ListeningPractice?>(null)
+        private set
+    internal val mediaText: String get() = if (listening == null) current?.text.orEmpty()
+        else "Аудирование · фраза ${position + 1} из $total"
     /** The sentence being read (from 0) and how many the chapter has. */
     var position by mutableIntStateOf(0)
         private set
@@ -307,18 +312,32 @@ class ReadAloud internal constructor(
     /** Starts reading [chapter] from the beginning of the sentence holding character [char] of paragraph [block]. */
     fun startSentence(chapter: ChapterContent, block: Int, char: Int) = begin(chapter, block, char, fromWord = false)
 
-    private fun begin(chapter: ChapterContent, block: Int, char: Int, fromWord: Boolean) {
+    /** Use the chosen book voice, but don't overwrite regular repeat, pause or reading preferences. */
+    internal fun startListening(chapter: ChapterContent, block: Int, char: Int): Boolean {
+        val parts = Sentences.of(chapter, language).flatMap(Kokoro::parts)
+            .filter { s -> s.text.any { it.isLetterOrDigit() } }
+        if (parts.isEmpty()) return false
+        if (active) stop()
+        nextSpeechPageStart = null
+        val start = Sentences.startAt(parts, block, char).coerceAtMost(parts.lastIndex)
+        begin(chapter, block, char, false, ListeningPractice(parts, start))
+        return true
+    }
+
+    private fun begin(chapter: ChapterContent, block: Int, char: Int, fromWord: Boolean,
+                      practice: ListeningPractice? = null) {
         clearPractice()
+        listening = practice
         if (!active) selection = selectedVoice()
         resetFallback()
         if (chapterBlocks !== chapter.blocks) discardClips()
         canTrackAudio = trackAudio && !recordingFailed
         chapterBlocks = chapter.blocks
-        sentences = Sentences.of(chapter, language).let { lines ->
+        sentences = practice?.fragments ?: Sentences.of(chapter, language).let { lines ->
             if (remote != null) lines.flatMap(Kokoro::parts) else lines
         }
         total = sentences.size
-        index = Sentences.startAt(sentences, block, char)
+        index = practice?.position ?: Sentences.startAt(sentences, block, char)
         offset = char.takeIf { fromWord && sentences.getOrNull(index)?.block == block }
         log("старт: глава ${chapter.index}, предложение $index/$total, запись=$canTrackAudio" +
             (if (recordingFailed) " (запись отключена после сбоя)" else ""))
@@ -384,6 +403,22 @@ class ReadAloud internal constructor(
     fun next() = move(1)
     fun previous() = move(-1)
 
+    internal fun repeatListening(count: Int) {
+        val practice = listening ?: return
+        if (count !in 1..minOf(3, practice.position + 1)) return
+        practice.loopLast(count)
+        index = checkNotNull(practice.loop).first
+        replaySentence()
+    }
+
+    internal fun endListeningLoop() {
+        val practice = listening ?: return
+        practice.cancelLoop()
+        if (pendingIndex == null) return
+        if (!playing && practice.mode != ListeningMode.CHECK && !practice.atEnd) pendingIndex = practice.next
+        else afterPass()
+    }
+
     private fun move(by: Int) {
         log(if (by > 0) "следующее предложение" else "предыдущее предложение")
         if (!active || index !in sentences.indices) return
@@ -392,6 +427,8 @@ class ReadAloud internal constructor(
         clearPractice()
         resetFallback()
         index = next
+        listening?.cancelLoop()
+        listening?.enter(next)
         offset = null
         if (playing) speakCurrent() else {
             releasePlayer()
@@ -406,6 +443,7 @@ class ReadAloud internal constructor(
 
     fun stop() {
         if (active) log("стоп ${state()}")
+        listening = null
         clearPractice()
         setSleep(0)
         active = false
@@ -434,7 +472,7 @@ class ReadAloud internal constructor(
         val clip = currentClip
         if (player != null && clip != null) {
             if (playing) applySpeed(player, clip)
-        } else if (playing && currentClip == null && audible != null) {
+        } else if (playing && !practicePause && currentClip == null && audible != null) {
             // Direct speech cannot change speed mid-way: say the rest of the sentence again at the new speed.
             offset = restartOffset()
             speakCurrent()
@@ -470,6 +508,7 @@ class ReadAloud internal constructor(
         log("предложение с начала")
         resetFallback()
         clearPractice()
+        listening?.enter(index)
         offset = null
         message = ""
         if (!takeFocus()) return
@@ -518,6 +557,7 @@ class ReadAloud internal constructor(
         }
         resetFallback()
         index = next
+        listening?.enter(next)
         offset = null
         speakCurrent()
     }
@@ -551,10 +591,19 @@ class ReadAloud internal constructor(
         if (currentClip == null) generation++
         resetMarkerTiming()
         completedPasses++
+        listening?.completed()
         afterPass()
     }
 
     private fun afterPass() {
+        val practice = listening
+        if (practice != null) {
+            // End at this chapter even for continuous audio. Only an explicit play restarts it.
+            if (practice.atEnd || (practice.mode == ListeningMode.CHECK && practice.loop == null))
+                finishPractice(practice.next)
+            else waitBefore(practice.next, practice.waitSeconds)
+            return
+        }
         val again = shouldRepeat()
         val next = if (again) index else index + 1
         when {
@@ -865,6 +914,15 @@ class ReadAloud internal constructor(
 
     /** Records the next sentences ahead, one at a time, and forgets the ones left behind. */
     private fun prefetch() {
+        // Keep only the replayable excerpt. Do not send an upcoming phrase to Kokoro in practice.
+        listening?.let { practice ->
+            val keep = practice.loop ?: (index - 2)..index
+            for (clip in clips.values.toList()) {
+                if (clip !== currentClip && clip.ready && (clip.index !in keep || clip.speech != sentences[clip.index]))
+                    forget(clip)
+            }
+            return
+        }
         if (!canTrackAudio || !active || !playing || (remote == null && (!ready || currentClip?.download != null))) return
         val keep = index..(index + PREFETCH)
         for (clip in clips.values.toList()) {

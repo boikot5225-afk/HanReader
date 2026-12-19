@@ -21,6 +21,26 @@ internal object CardLearning {
     fun recent(card: WordCard) = CardHistory.read(card.practiceResults)
         .filter { it.skill == ReviewMode.RECOGNITION.name }
 
+    /** Only adapt after several spaced, explicit answers in this direction.
+     * Neither repeated taps today nor merely seeing a word count as extra successful days. */
+    fun calibratedDays(base: Int, answers: List<CardAnswer>, now: Long): Int {
+        if (base < 7) return base
+        val spaced = mutableListOf<CardAnswer>()
+        for (a in answers) {
+            if (a.known || a.time > now) break
+            if (spaced.isEmpty() || spaced.last().time - a.time >= 20 * 3600_000L) spaced.add(a)
+            if (spaced.size == 5) break
+        }
+        if (spaced.size < 3 || now - spaced.first().time < 20 * 3600_000L) return base
+        val misses = spaced.count { !it.correct || it.hints > 0 || it.grade == RecallGrade.HELPED }
+        return when {
+            misses >= 2 -> maxOf(3, base / 2)
+            spaced.size >= 4 && misses == 0 && now - spaced.first().time >= 3 * DAY &&
+                spaced.first().time - spaced.last().time >= 7 * DAY -> minOf(75, base + base / 4)
+            else -> base
+        }
+    }
+
     /** Short session retries are optional. Always persist a time-based fallback. */
     fun plan(card: WordCard, requested: RecallGrade, hints: Int, now: Long): ReviewOutcome {
         val grade = requested.withHints(hints)
@@ -28,7 +48,8 @@ internal object CardLearning {
         val recovering = recent.firstOrNull()?.correct == false
         val failedRecently = recent.firstOrNull()?.let { !it.correct && now - it.time in 0 until DAY } == true
         val consecutive = recent.takeWhile { !it.correct && now - it.time in 0 until DAY }.size
-        val normal = ReviewSchedule.rate(card, true, now, ReviewMode.RECOGNITION).intervalDays
+        val base = ReviewSchedule.rate(card, true, now, ReviewMode.RECOGNITION).intervalDays
+        val normal = calibratedDays(base, recent, now)
         val days = when (grade) {
             RecallGrade.AGAIN -> if (consecutive >= 2) 1 else 0
             RecallGrade.HELPED -> if (consecutive < 2 && (hints >= 3 || recovering || normal == 1)) 0 else 1

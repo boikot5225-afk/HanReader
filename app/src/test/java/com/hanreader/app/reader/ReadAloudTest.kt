@@ -981,6 +981,119 @@ class ReadAloudTest {
     }
 
     @Test
+    @Config(shadows = [ManualTtsShadow::class])
+    fun listeningHidesTheWordsAndRecordsOnlyAnExplicitUnaidedAnswer() {
+        val (reader, tts) = newManualReader()
+        val parts = Sentences.of(chapter)
+        val line = parts[1]
+        val reports = mutableListOf<Triple<Spoken, Boolean, Int>>()
+        val record: (Spoken, Boolean, Int) -> Unit = { s, ok, repeats -> reports.add(Triple(s, ok, repeats)) }
+        try {
+            assertTrue(reader.startListening(chapter, line.block, line.start + 1))
+            val practice = checkNotNull(reader.listening)
+            assertEquals(line, practice.current)
+            assertFalse(reader.mediaText.contains(line.text))
+            assertFalse(practice.visible)
+            practice.answer(true, record)
+            assertTrue(reports.isEmpty())
+            finishCurrent(reader, tts)
+            assertFalse(reader.playing)
+            assertTrue(practice.canAnswer)
+            reader.replaySentence()
+            assertFalse(practice.canAnswer)
+            finishCurrent(reader, tts)
+            practice.answer(false, record)
+            assertTrue(practice.visible)
+            practice.answer(true, record)
+            reader.voiceChanged()
+            reader.resume()
+            assertEquals(parts[2], practice.current)
+            assertFalse(practice.visible)
+            practice.reveal()
+            finishCurrent(reader, tts)
+            practice.answer(true, record)
+            reader.replaySentence()
+            finishCurrent(reader, tts)
+            assertFalse(practice.canAnswer)
+            assertEquals(listOf(Triple(line, false, 1)), reports)
+            reader.stop()
+            assertNull(reader.listening)
+        } finally { reader.close() }
+    }
+
+    @Test
+    @Config(shadows = [ManualTtsShadow::class])
+    fun listeningLoopsTheSelectedExcerptAndDoesNotAdvanceTheBook() {
+        val (reader, tts) = newManualReader()
+        val parts = Sentences.of(chapter)
+        val line = parts.last()
+        val looper = shadowOf(Looper.getMainLooper())
+        var ended = 0
+        reader.onChapterEnd = { ended++ }
+        try {
+            reader.changePractice(SpeechMode.SINGLE, repetitions = 5, pauseSeconds = 2, repeatPauseSeconds = 3)
+            assertTrue(reader.startListening(chapter, line.block, line.start))
+            val practice = checkNotNull(reader.listening)
+            practice.select(ListeningMode.CONTINUOUS)
+            reader.repeatListening(2)
+            assertEquals(parts[parts.lastIndex - 1], practice.current)
+            finishCurrent(reader, tts)
+            assertEquals(line, practice.current)
+            finishCurrent(reader, tts)
+            assertTrue(reader.practicePause)
+            looper.idleFor(Duration.ofSeconds(1))
+            assertEquals(parts[parts.lastIndex - 1], practice.current)
+            reader.endListeningLoop()
+            finishCurrent(reader, tts)
+            finishCurrent(reader, tts)
+            assertTrue(reader.sentenceFinished)
+            assertFalse(reader.playing)
+            assertFalse(practice.visible)
+            assertFalse(practice.canAnswer)
+            assertEquals(0, ended)
+            reader.resume()
+            assertEquals(parts.first(), practice.current)
+            assertEquals(SpeechMode.SINGLE, reader.mode)
+            assertEquals(2, reader.pauseSeconds)
+        } finally { reader.close() }
+    }
+
+    @Test
+    @Config(shadows = [ManualTtsShadow::class])
+    fun echoPausesForReadingAndDoesNotTurnSeenTextIntoAnUnaidedAnswer() {
+        val (reader, tts) = newManualReader()
+        val looper = shadowOf(Looper.getMainLooper())
+        try {
+            assertTrue(reader.startListening(chapter, 0, 0))
+            val practice = checkNotNull(reader.listening)
+            practice.select(ListeningMode.ECHO)
+            practice.setDelay(2)
+            reader.replaySentence()
+            finishCurrent(reader, tts)
+            assertTrue(practice.visible)
+            assertTrue(reader.practicePause)
+            looper.idleFor(Duration.ofMillis(1_999))
+            assertEquals(0, practice.position)
+            looper.idleFor(Duration.ofMillis(1))
+            assertEquals(1, practice.position)
+            practice.select(ListeningMode.CHECK)
+            reader.replaySentence()
+            finishCurrent(reader, tts)
+            assertFalse(practice.visible)
+            assertFalse(practice.canAnswer)
+            reader.resume()
+            reader.repeatListening(1)
+            finishCurrent(reader, tts)
+            assertFalse(practice.canAnswer)
+            reader.endListeningLoop()
+            looper.idleFor(Duration.ofSeconds(3))
+            assertFalse(reader.playing)
+            assertEquals(2, practice.position)
+            assertTrue(practice.canAnswer)
+        } finally { reader.close() }
+    }
+
+    @Test
     fun readsOnAndMovesToTheNextChapter() {
         // Old enabled server settings must not bypass Android after updating the app.
         app.getSharedPreferences("neural_voice", 0).edit().putBoolean("enabled", true)

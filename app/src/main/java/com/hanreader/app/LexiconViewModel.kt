@@ -244,6 +244,7 @@ internal suspend fun snapshot(app: Application, date: Long): Backup {
     val settingsStore = LearningSettingsStore(app)
     return db.withTransaction { Backup(
         exportedAt = date,
+        transferJson = com.hanreader.app.reader.TransferStore.export(app),
         cards = dao.allCards(),
         examples = dao.allExamples(),
         settings = com.hanreader.app.lang.Languages.ALL.map { settingsStore.load(it.tag) },

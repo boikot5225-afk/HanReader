@@ -38,7 +38,9 @@ internal object EnglishPractice {
         // Explicitly saved phrases and common frames missing from the local dictionary.
         val tokens = word.findAll(text).toList()
         val patterns = glosses.keys.filter { key == it || key in it.split(' ') }.toMutableSet()
-        if (' ' in key) patterns += key
+        // A surface match would also accept "run out of the building" for a card
+        // about depleted supplies. Require the engine's object check for this frame.
+        if (' ' in key && key != "run out of" && key != "run out") patterns += key
         for (pattern in patterns) {
             val pieces = pattern.split(' ')
             if (pieces.size !in 2..6 || pieces.any { !word.matches(it) }) continue

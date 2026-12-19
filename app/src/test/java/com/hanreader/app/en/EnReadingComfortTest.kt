@@ -12,6 +12,99 @@ class EnReadingComfortTest {
         val p=prepared(text);val i=p.tokens.indexOfFirst { it.text==word };assertTrue(word,i>=0)
         return engine.cardAnalyses(p.tokens,text,i,i).first().entry
     }
+    private fun expression(text: String, key: String, meaning: String) {
+        val tokens = prepared(text).tokens
+        assertEquals(text, tokens.joinToString("") { it.text })
+        val head = tokens.indexOfFirst { it.pinyin == key }
+        assertTrue(text, head >= 0)
+        val range = requireNotNull(engine.phraseAt(tokens, text, head)) { text }
+        assertEquals(text, key, engine.phraseKey(tokens, text, head, range.last))
+        assertEquals(text, meaning, engine.glossShort(tokens[head]))
+        for (i in range.filter { tokens[it].phraseLemma == key }) {
+            assertEquals(text, range, engine.phraseAt(tokens, text, i))
+            if (i != head) assertNull(text, engine.glossShort(tokens[i]))
+            val card = engine.cardAnalyses(tokens, text, i, i).first().entry
+            assertEquals(text, key, card.lemma)
+            assertEquals(text, meaning, engine.senses(card).first())
+        }
+        assertEquals(text, meaning, engine.senses(engine.cardAnalyses(tokens, text, head, range.last).first().entry).first())
+    }
+
+    @Test fun learningAFactDoesNotChangeFindingAnObject() {
+        for (line in listOf("I found out why the train was late.", "We need to find out who owns the bicycle.",
+            "On Monday, Mia found out that the concert had been cancelled on Friday.", "She found it out yesterday."))
+            expression(line, "find out", "узнать, выяснить")
+        assertEquals("find", entry("He found a coin outside.", "found").lemma)
+        for (line in listOf("He found a coin outside.", "The keys were found out in the garden.", "We found it out on the road."))
+            assertFalse(line, prepared(line).tokens.any { it.phraseLemma == "find out" })
+    }
+
+    @Test fun supplyAndMotionHaveDifferentBoundaries() {
+        for (line in listOf("We ran out of milk before breakfast.", "The printer has run out of paper.",
+            "The hikers still had food, but they had run out of water.", "We are running out of time."))
+            expression(line, "run out of", "остаться без, исчерпать запас")
+        val motion = prepared("She ran out of the building.").tokens
+        val verb = motion.first { it.text == "ran" }
+        assertEquals("run out", verb.phraseLemma)
+        assertTrue(engine.glossShort(verb).orEmpty().contains("выбег"))
+        assertNotEquals("run out of", motion.first { it.text == "of" }.phraseLemma)
+        for (line in listOf("We ran out, of course.", "We ran out of\nwater.", "They ran out of town."))
+            assertFalse(line, prepared(line).tokens.any { it.phraseLemma == "run out of" })
+    }
+
+    @Test fun pickUpNeedsObjectAndSituation() {
+        for (line in listOf("I picked up my sister at the airport.", "The hotel bus will pick you up at six.",
+            "Jon drove to the school. His neighbours had already picked the children up."))
+            expression(line, "pick up", "забрать, подвезти")
+        expression("She picked up Japanese in Kyoto.", "pick up", "освоить язык на практике")
+        expression("She picked up some Italian in Rome.", "pick up", "освоить язык на практике")
+        expression("She picked up the child from the floor.", "pick up", "поднять")
+        // Retain the longer dictionary idiom where one exists.
+        expression("He picked up the phone.", "pick up the phone", "брать трубку")
+        expression("She picked up her phone.", "pick up", "снять трубку")
+        for (line in listOf("He picked up Japanese coins.", "She picked up a book."))
+            assertNull(line, prepared(line).tokens.first { it.text == "picked" }.contextMeaning)
+        for (line in listOf("She picked the children, up on the hill.", "He picked the children\nup.",
+            "She picked the children up the hill.", "He picked a route up the mountain."))
+            assertFalse(line, prepared(line).tokens.any { it.phraseLemma == "pick up" })
+    }
+
+    @Test fun nounAndDeterminerKeepIndependentCards() {
+        val line = "He picked the children up."
+        val tokens = prepared(line).tokens
+        for (word in listOf("the", "children")) {
+            val i = tokens.indexOfFirst { it.text == word }
+            assertNull(tokens[i].phraseLemma)
+            assertNull(engine.phraseAt(tokens, line, i))
+            assertNotEquals("pick up", engine.cardAnalyses(tokens, line, i, i).first().entry.lemma)
+        }
+    }
+
+    @Test fun putOffAndOtherFramesRetainDistinctSenses() {
+        for (line in listOf("They put off the picnic until Sunday.", "They have put it off by two hours.",
+            "The council decided to put off the May vote for a month.",
+            "She put the meeting off for a week."))
+            expression(line, "put off", "отложить, перенести на более поздний срок")
+        expression("The smell put me off.", "put off", "оттолкнуть, отбить желание")
+        expression("They called the meeting off.", "call off", "отменить")
+        expression("He turned down the offer.", "turn down", "отклонить")
+        expression("Ella turned down a job in London.", "turn down", "отказаться от работы")
+        expression("He turned the volume down.", "turn down", "убавить громкость")
+        expression("The plane took off.", "take off", "взлететь")
+        assertNotEquals("взлететь", prepared("She took off her hat.").tokens.first { it.text == "took" }.contextMeaning)
+    }
+
+    @Test fun ordinaryComeWinsEvenInThePerfect() {
+        for (line in listOf("I have come from Prague.", "Please come tomorrow.", "They will come soon.")) {
+            val verb = prepared(line).tokens.first { it.text == "come" }
+            assertEquals(line, "come/verb", verb.pinyin)
+            assertEquals(line, "come", entry(line, "come").lemma)
+            assertTrue(line, engine.glossShort(verb).orEmpty().contains("приход"))
+        }
+        assertEquals("come", engine.lemma("come"))
+        assertTrue(engine.dictionary.analyses("cum").any { it.entry.word == "cum" })
+    }
+
     @Test fun separatedExpressionsUseAttestedLemmasAtBothEnds() {
         for ((text,key) in listOf("She turned it off." to "turn off", "He picked it up." to "pick up",
             "We called it off." to "call off", "They took it away." to "take away", "Do not give me up." to "give up")) {

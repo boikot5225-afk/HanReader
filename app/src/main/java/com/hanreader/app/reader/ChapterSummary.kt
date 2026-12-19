@@ -159,13 +159,12 @@ object ChapterSummary {
 /** «Итог главы: 12 слов и 3 выражения →» at the end of a chapter. */
 @Composable
 internal fun ChapterSummaryPlaque(items: List<SummaryItem>, modifier: Modifier = Modifier, onOpen: () -> Unit) {
-    if (items.isEmpty()) return
     val words = items.count { !it.phrase }
     val phrases = items.size - words
     val what = listOfNotNull(
         if (words > 0) "$words ${plural(words, "слово", "слова", "слов")}" else null,
         if (phrases > 0) "$phrases ${plural(phrases, "выражение", "выражения", "выражений")}" else null
-    ).joinToString(" и ")
+    ).joinToString(" и ").ifBlank { "пересказ" }
     Surface(modifier = modifier, shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.inverseSurface,
         contentColor = MaterialTheme.colorScheme.inverseOnSurface, shadowElevation = 4.dp) {
         TextButton(onClick = onOpen) { Text("Итог главы: $what →", color = MaterialTheme.colorScheme.inverseOnSurface) }
@@ -231,6 +230,9 @@ internal fun ChapterSummarySheet(
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary
                     )
                 }
+                ChapterPractice(chapter, engine.info.tag)
+                CompareContexts(engine.info.tag, (tappedAt.keys + items.map { it.key }).toList())
+                TransferEntry(engine.info.tag, focus = items.flatMap { listOf(it.key, it.shown) }.toSet() + tappedAt.keys)
                 // Read the asynchronous results in this item. A header that captures the
                 // initial empty queue can otherwise outlive the loading state of the rows.
                 val start = ChapterRecall.start(words.orEmpty(), decided)

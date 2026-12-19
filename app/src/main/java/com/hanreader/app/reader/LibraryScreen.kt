@@ -78,11 +78,16 @@ fun LibraryScreen(vm: ReaderViewModel, padding: PaddingValues, onOpen: (Long) ->
     val grid by vm.grid.collectAsState()
     val books = remember(all, sort) { vm.sorted(all, sort) }
     val analysis by vm.analysis.collectAsState()
-    // The latest share of known words in each book (its understanding, from the statistics).
+    // A previous lexical snapshot, not an estimate of actual comprehension.
     val progressRows by vm.bookProgress.collectAsState(initial = emptyList())
     val knownShare = remember(progressRows) { progressRows.groupBy { it.bookId }.mapValues { (_, r) -> r.maxBy { it.day }.percent } }
     val known by vm.knownWords.collectAsState()
     val levelMark by vm.levelMark.collectAsState()
+    var choosing by remember { mutableStateOf(false) }
+    var trial by remember { mutableStateOf<Long?>(null) }
+    if (choosing || trial != null) {
+        BookChoicePanel(vm, books, trial, onClose = { choosing = false; trial = null }, onOpen = onOpen)
+    }
     var showVoices by remember { mutableStateOf(false) }
     if (showVoices) VoiceDialog(onDismiss = { showVoices = false })
     var showLevel by remember { mutableStateOf(false) }
@@ -123,6 +128,11 @@ fun LibraryScreen(vm: ReaderViewModel, padding: PaddingValues, onOpen: (Long) ->
     ) {
         // An app with one language has nothing to switch.
         if (com.hanreader.app.lang.Languages.AVAILABLE.size > 1) item { LanguagePanel() }
+        if (books.isNotEmpty()) item {
+            androidx.compose.material3.OutlinedButton(onClick = { choosing = true }, modifier = Modifier.fillMaxWidth()) {
+                Text("Что почитать · подбор книг и отрывки")
+            }
+        }
         // Translations marked «Сомневаюсь в переводе»: shown only while there are some.
         item { DoubtsPanel() }
         item { com.hanreader.app.ai.AiSettingsSection() }
@@ -179,7 +189,7 @@ fun LibraryScreen(vm: ReaderViewModel, padding: PaddingValues, onOpen: (Long) ->
             items(books.chunked(3), key = { row -> row.first().id }) { row ->
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     row.forEach { book ->
-                        BookTile(vm, book, analysis[book.id], knownShare[book.id], Modifier.weight(1f), onOpen = { onOpen(book.id) }, onStats = { onStats(book.id) }, onLanguage = { langBook = book }, onDelete = { confirmDelete = book })
+                        BookTile(vm, book, analysis[book.id], knownShare[book.id]?.takeIf { known.isNotEmpty() && book.analyzedTokens > 0 }, Modifier.weight(1f), onOpen = { onOpen(book.id) }, onStats = { onStats(book.id) }, onLanguage = { langBook = book }, onTrial = { trial = book.id }, onDelete = { confirmDelete = book })
                     }
                     repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                 }
@@ -190,11 +200,11 @@ fun LibraryScreen(vm: ReaderViewModel, padding: PaddingValues, onOpen: (Long) ->
                     vm,
                     book,
                     progress = analysis[book.id],
-                    known = knownShare[book.id],
+                    known = knownShare[book.id]?.takeIf { known.isNotEmpty() && book.analyzedTokens > 0 },
                     onOpen = { onOpen(book.id) },
                     onStats = { onStats(book.id) },
                     onLanguage = { langBook = book },
-                    onDelete = { confirmDelete = book }
+                    onTrial = { trial = book.id }, onDelete = { confirmDelete = book }
                 )
             }
         }
@@ -282,7 +292,7 @@ private fun BookLanguageDialog(book: BookEntity, onPick: (com.hanreader.app.lang
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun BookRow(vm: ReaderViewModel, book: BookEntity, progress: Float?, known: Int?, onOpen: () -> Unit, onStats: () -> Unit, onLanguage: () -> Unit, onDelete: () -> Unit) {
+private fun BookRow(vm: ReaderViewModel, book: BookEntity, progress: Float?, known: Int?, onOpen: () -> Unit, onStats: () -> Unit, onLanguage: () -> Unit, onTrial: () -> Unit, onDelete: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     Surface(shape = RoundedCornerShape(LocalThemeSpec.current.corner), color = MaterialTheme.colorScheme.surface,
         border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
@@ -315,6 +325,7 @@ private fun BookRow(vm: ReaderViewModel, book: BookEntity, progress: Float?, kno
             }
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            DropdownMenuItem(text = { Text("Прочитать отрывок") }, onClick = { menu = false; onTrial() })
             DropdownMenuItem(text = { Text("Словарь книги") }, onClick = { menu = false; onStats() })
             if (com.hanreader.app.lang.Languages.AVAILABLE.size > 1) {
                 DropdownMenuItem(text = { Text("Язык книги: сменить") }, onClick = { menu = false; onLanguage() })
@@ -330,7 +341,7 @@ private fun readFraction(book: BookEntity) = if (book.chapterCount > 0 && book.l
 /** A book in the cover grid; long press offers the book's vocabulary and deleting. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun BookTile(vm: ReaderViewModel, book: BookEntity, progress: Float?, known: Int?, modifier: Modifier, onOpen: () -> Unit, onStats: () -> Unit, onLanguage: () -> Unit, onDelete: () -> Unit) {
+private fun BookTile(vm: ReaderViewModel, book: BookEntity, progress: Float?, known: Int?, modifier: Modifier, onOpen: () -> Unit, onStats: () -> Unit, onLanguage: () -> Unit, onTrial: () -> Unit, onDelete: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Box {
@@ -339,6 +350,7 @@ private fun BookTile(vm: ReaderViewModel, book: BookEntity, progress: Float?, kn
                 Modifier.fillMaxWidth().combinedClickable(onClick = onOpen, onLongClick = { menu = true }, onClickLabel = "Открыть", onLongClickLabel = "Действия")
             )
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                DropdownMenuItem(text = { Text("Прочитать отрывок") }, onClick = { menu = false; onTrial() })
                 DropdownMenuItem(text = { Text("Словарь книги") }, onClick = { menu = false; onStats() })
                 if (com.hanreader.app.lang.Languages.AVAILABLE.size > 1) {
                     DropdownMenuItem(text = { Text("Язык книги: сменить") }, onClick = { menu = false; onLanguage() })
@@ -363,7 +375,7 @@ private fun DifficultyLabel(percent: Int, short: Boolean = false) {
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
     Text(
-        (if (short) "" else "Для тебя: ") + "$percent% · ${d.title}",
+        (if (short) "≈" else "По словарю ≈") + "$percent% · ${d.title}",
         style = MaterialTheme.typography.bodySmall, color = color, maxLines = 1
     )
 }

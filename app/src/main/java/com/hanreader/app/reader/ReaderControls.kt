@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -22,7 +23,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
@@ -199,13 +202,15 @@ internal fun ReaderBottomPanel(
     onPrevChapter: () -> Unit,
     onNextChapter: () -> Unit,
     onToc: () -> Unit,
-    onPrepare: () -> Unit
+    onPrepare: () -> Unit,
+    onListening: (() -> Unit)? = null
 ) {
     val scheme = MaterialTheme.colorScheme
     var dragging by remember { mutableStateOf<Float?>(null) }
     Column(
         Modifier.fillMaxWidth().background(scheme.surface)
             .windowInsetsPadding(WindowInsets.systemBarsIgnoringVisibility.only(WindowInsetsSides.Bottom))
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
@@ -239,11 +244,16 @@ internal fun ReaderBottomPanel(
             TextButton(onClick = onNextChapter, enabled = chapterIndex < chapterCount - 1) { Text("Раздел →") }
         }
         if (coverage != null && coverage.total > 0) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Знакомо ${coverage.percent}% · незнакомых слов: ${coverage.unknownDistinct}", Modifier.weight(1f),
-                    style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
-                if (coverage.unknownDistinct > 0) TextButton(onClick = onPrepare) { Text("Подготовиться") }
+            Text("Знакомо ${coverage.percent}% · незнакомых слов: ${coverage.unknownDistinct}",
+                style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (onListening != null) TextButton(onClick = onListening) {
+                Icon(LexiconIcons.Headphones, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Аудирование")
             }
+            if (coverage != null && coverage.unknownDistinct > 0) TextButton(onClick = onPrepare) { Text("Подготовиться") }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(LexiconIcons.Sun, contentDescription = null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
@@ -387,12 +397,13 @@ internal fun ChapterFooter(
 
 /** Playback controls in the reader's reserved header. */
 @Composable
-internal fun ReadAloudBar(r: ReadAloud, onSeek: () -> Unit, modifier: Modifier = Modifier) {
+internal fun ReadAloudBar(r: ReadAloud, onSeek: () -> Unit, modifier: Modifier = Modifier,
+                         onListening: (() -> Unit)? = null) {
     var voiceMenu by remember { mutableStateOf(false) }
     var practiceMenu by remember { mutableStateOf(false) }
     if (voiceMenu) ReaderVoiceSettings(r) { voiceMenu = false }
     if (practiceMenu) ReadAloudPracticeDialog(r, onDismiss = { practiceMenu = false },
-        onVoice = { practiceMenu = false; voiceMenu = true })
+        onVoice = { practiceMenu = false; voiceMenu = true }, onListening = onListening)
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),

@@ -53,10 +53,43 @@ class ZhRules private constructor(
     /** A Russian sense for this occurrence, independent of its pinyin. */
     fun meaning(tokens: List<ZhToken>, i: Int): String? {
         val t = tokens[i]
-        if (t.kind != TokenKind.HAN || t.text !in senses) return null
+        if (t.kind != TokenKind.HAN || isEmpty || (t.text !in senses && t.text !in LOCAL_PATTERNS)) return null
         val prev = tokens.getOrNull(i - 1)?.takeIf { it.kind == TokenKind.HAN }?.text
         val next = tokens.getOrNull(i + 1)?.takeIf { it.kind == TokenKind.HAN }?.text
-        return first(senses[t.text], Place(prev, next, tokens, i))
+        first(senses[t.text], Place(prev, next, tokens, i))?.let { return it }
+        // Keep the dictionary reading and word boundaries. A token of another kind
+        // (including punctuation) always ends the local construction.
+        return when (t.text) {
+            "夏初" -> "начало лета"
+            "夏" -> if (XIA_TITLE.containsMatchIn(after(tokens, i))) "Ся (фамилия)" else null
+            "表" -> if (after(tokens, i).startsWith("敬意")) "выражать" else null
+            "打算" -> when {
+                prev == "什么" || prev == "何" -> "планы"
+                prev == "的" && (next == null || next == "是") -> "планы"
+                prev == "有" && (next == null || next == "吗" || next == "呢") -> "планы"
+                else -> null
+            }
+            "一家" -> if (next in ESTABLISHMENTS) "одно (о заведении)" else null
+            "后" -> if (prev in EVENTS && next !in SPATIAL_PARTS) "после" else null
+            "开" -> when {
+                next in VEHICLES && !VEHICLE_PART.containsMatchIn(after(tokens, i)) -> "водить"
+                next == "的" && driverBefore(tokens, i) -> "водить"
+                else -> null
+            }
+            else -> null
+        }
+    }
+
+    /** 车是小王开的. 小王 may be one name or two tokens. Don't infer a driver from 车 elsewhere. */
+    private fun driverBefore(tokens: List<ZhToken>, i: Int): Boolean {
+        val left = StringBuilder()
+        for (j in i - 1 downTo maxOf(0, i - 5)) {
+            val token = tokens[j]
+            if (token.kind != TokenKind.HAN || token.end != tokens[j + 1].start) break
+            left.insert(0, token.text)
+            if (DRIVER.matches(left)) return true
+        }
+        return false
     }
 
     /** Whether [word] has reading rules. */
@@ -161,6 +194,17 @@ class ZhRules private constructor(
     }
 
     companion object {
+        private val LOCAL_PATTERNS = setOf("打算", "一家", "后", "开", "夏", "夏初", "表")
+        private val XIA_TITLE = Regex("^(?:家(?:的|人|兄弟|姐妹)|先生|女士|老师|教授|医生|[一二三四五六七八九十]?(?:爷|奶奶|太太|小姐|少爷))")
+        private val ESTABLISHMENTS = setOf("书店", "餐厅", "饭店", "商店", "咖啡馆", "酒店", "公司", "医院",
+            "银行", "工厂", "超市", "餐馆", "小店", "旅馆", "店", "出版社", "药店")
+        private val EVENTS = setOf("毕业", "离开", "出发", "到达", "结束", "回家", "下班", "起床", "结婚", "退休", "出院")
+        private val SPATIAL_PARTS = setOf("面", "边", "方", "门", "院", "台", "排", "座")
+        private val VEHICLES = setOf("公共汽车", "公交车", "出租车", "汽车", "卡车", "货车", "大巴", "轿车", "小汽车", "校车")
+        private val VEHICLE_NAMES = VEHICLES.joinToString("|")
+        private val VEHICLE_PART = Regex("^(?:$VEHICLE_NAMES)的?(?:门|窗|后盖|站|厂|公司)")
+        private val DRIVER = Regex("(?:车|$VEHICLE_NAMES)是(?:我|你|他|她|谁|司机|爸爸|妈妈|[小老阿][一-龥])")
+
         val EMPTY = ZhRules(emptyMap(), emptyMap())
 
         /** The rules in use: assets/zh/context.tsv once the Chinese engine has loaded. */

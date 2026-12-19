@@ -173,9 +173,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
         if (revealHints) { delay(15_000); revealHints = false }
     }
     // Temporary local dictionary help never changes the saved profile.
-    val appearance = if (revealHints) settings.copy(
-        gloss = GlossMode.UNKNOWN, pinyinMode = PinyinMode.ALL, glossFade = false
-    ) else settings
+    val appearance = if (revealHints) settings.withTemporaryHelp() else settings
     val pinyinMode = appearance.pinyinMode
     val adaptive = appearance.profile == ReadingProfile.ADAPTIVE
     val free = appearance.profile == ReadingProfile.FREE
@@ -224,7 +222,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     LaunchedEffect(book.chapter?.index) { wikiTarget = null }
     val sheetOpen = showAppearance || showToc || showKnowledge || showPrepare || selection != null || summaryOpen != null || wikiTarget != null
     // Reading aloud: one sentence at a time, the page follows the voice.
-    val readAloud = remember(context, language) { ReadAloud(context, language = language) }
+    val readAloud = remember(context, language, book.entity.id) { ReadAloud(context, language = language) }
     DisposableEffect(readAloud) { onDispose { readAloud.close() } }
     // The journal shows whether the screen was stopped (off, another app) while reading went on.
     val readerLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
@@ -239,6 +237,23 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     val playback = remember(book.entity.id) { com.hanreader.app.media.MediaPlayback(context) }
     DisposableEffect(playback) { onDispose { playback.release() } }
     readAloud.title = book.entity.title
+    // Remove the page from composition, including its accessibility tree, history timers,
+    // page statistics and automatic translation jobs. Listening keeps the original bookmark.
+    val practice = readAloud.listening
+    if (practice != null) {
+        ImmersiveEffects(hideBars = false, keepOn = appearance.keepScreenOn || readAloud.playing,
+            brightness = appearance.brightness)
+        BackHandler { readAloud.stop() }
+        ListeningScreen(readAloud, practice,
+            onReadHere = { fragment ->
+                vm.savePosition(fragment.chapter, fragment.block, fragment.start)
+                readAloud.stop()
+            },
+            onAnswer = { fragment, understood, repeats ->
+                vm.recordListening(book.entity.id, fragment.chapter, fragment.block, fragment.start, understood, repeats)
+            })
+        return
+    }
     // A card over the text pauses the voice; closing it goes on reading.
     val speechCovered = selection != null || bookNote != null || wikiTarget != null || showKnowledge || showPrepare || summaryOpen != null
     var resumeAfterSheet by remember { mutableStateOf(false) }
@@ -407,15 +422,24 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
         val eng = engine
         if (lemmas.isEmpty() || eng == null || eng is ZhEngine) lemmas else chapterWords.filterTo(HashSet()) { eng.lemma(it) in lemmas }
     }
-    val selectivePinyin = pinyinMode == PinyinMode.UNKNOWN &&
-        com.hanreader.app.lang.Languages.current == com.hanreader.app.lang.Languages.CHINESE
+    // Outside adaptive reading the classic filter follows the vocabulary. In adaptive
+    // reading a known meaning does not establish a pronunciation in either CJK language.
+    val selectivePinyin = !adaptive && pinyinMode == PinyinMode.UNKNOWN &&
+        language == com.hanreader.app.lang.Languages.CHINESE
     val wantUnknown = appearance.markUnknown || appearance.gloss == GlossMode.UNKNOWN || selectivePinyin
-    val unknownSet = chapterWork(chapterScope, emptySet<String>(), chapterWords, knownSnapshot, known, saved, names, wantUnknown, engine) {
+    val wantReading = adaptive && showPinyin && pinyinMode == PinyinMode.UNKNOWN
+    // Both channels exclude names. Look them up once off the UI thread, including
+    // when the translation row and the unknown-word underlines are disabled.
+    val hintableWords = chapterWork(chapterScope, emptySet<String>(), chapterWords, names, wantUnknown || wantReading, engine) {
         val eng = engine
-        if (!wantUnknown || knownSnapshot == null || vocabulary == null || eng == null) emptySet()
-        else chapterWords.filterTo(HashSet()) {
-            it !in knownHere && (it !in saved || it in vocabulary.unknown) &&
-                it !in names && !VocabularyStats.isName(it, eng)
+        if (!(wantUnknown || wantReading) || eng == null) emptySet()
+        else chapterWords.filterTo(HashSet()) { it !in names && !VocabularyStats.isName(it, eng) }
+    }
+    val unknownSet = chapterWork(chapterScope, emptySet<String>(), hintableWords, knownSnapshot, known, wantUnknown) {
+        if (!wantUnknown || knownSnapshot == null || vocabulary == null) emptySet()
+        else hintableWords.filterTo(HashSet()) {
+            // Saving a card only bookmarks it for study. It never removes the word's help.
+            it in vocabulary.unknown || it !in knownHere
         }
     }
     // Words of the page whose card still shows its translation (Spanish habló: the card of hablar).
@@ -524,9 +548,10 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     // Fading translations: a word's first few appearances carry it, the later ones only the underline.
     // Counted from where reading started in this chapter (the place the book opened at), not from its start.
     val fadeFrom = remember(chapter?.index) { if (chapter != null && book.entity.chapterIndex == chapter.index) book.entity.blockIndex else 0 }
-    val glossTokens: Map<Int, Set<Int>>? = chapterWork(aiGlossScope, null, glossFor, classicFade, fadeFrom) {
+    val glossTokens: Map<Int, Set<Int>>? = chapterWork(aiGlossScope, null, glossFor, classicFade, fadeFrom, vocabulary?.unknown) {
         val g = glossFor
-        if (g == null || chapter == null || !classicFade) null else fadingGlosses(chapter, g, com.hanreader.app.Appearance.GLOSS_REPEATS, fadeFrom)
+        if (g == null || chapter == null || !classicFade) null else fadingGlosses(chapter, g,
+            com.hanreader.app.Appearance.GLOSS_REPEATS, fadeFrom, vocabulary?.unknown.orEmpty())
     }
     val pinyinFilter = remember(selectivePinyin, unknownSet, known, names) {
         if (selectivePinyin) UnknownGlossFilter(unknownSet, known, names) else null
@@ -579,19 +604,29 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     }
     // The same final decision drives both the drawn translation and exposure tracking.
     val hideKnownGloss: (Int, RToken) -> Boolean = remember(adaptivePage, hideOrdinary,
-        appearance.gloss, unknownSet, known, names, ready.units, matcher, engine, saved, knownHere) {
+        appearance.gloss, unknownSet, hintableWords, known, marked, names, ready.units, matcher, engine, localMeanings) {
         val filter = if (appearance.gloss == GlossMode.UNKNOWN) UnknownGlossFilter(unknownSet, known, names) else null
         val alphabetic = engine is com.hanreader.app.lang.AlphabeticModule
         val hide: (Int, RToken) -> Boolean = { bi, t ->
-            val excluded = if (filter == null) false else {
-                val span = ready.units["$bi:${t.start}"]
-                val expression = span ?: t.phraseLemma ?: if (alphabetic)
-                    ContextRules.key(t.pinyin).substringBefore('/').takeIf { ' ' in it } else null
-                val failed = adaptivePage?.at(bi, t)?.needsMeaning == true &&
-                    t.text in saved && t.text !in knownHere && engine?.isName(t.text) == false
-                vocabulary == null || filter.excludes(t.text, expression, span == null && matcher.isDirectlyKnown(t), failed)
+            val location = "$bi:${t.start}"
+            val span = ready.units[location]
+            val key = if (alphabetic) ContextRules.key(t.pinyin).substringBefore('/') else ""
+            val expression = span ?: t.phraseLemma ?: key.takeIf { ' ' in it }
+            // An AI span is not the first word. Its own vocabulary filter wins.
+            val decision = if (span == null) adaptivePage?.at(bi, t) else null
+            fun markedIn(words: Set<String>) = if (expression != null) expression in words
+                else t.text in words || key in words
+            when {
+                filter != null && vocabulary == null -> true
+                (expression ?: t.text) in names -> true
+                filter != null && expression == null && t.text !in hintableWords -> true
+                markedIn(vocabulary?.unknown.orEmpty()) -> false
+                filter != null && markedIn(marked) -> true
+                location in localMeanings -> false
+                decision != null -> decision.hide
+                else -> filter?.excludes(t.text, expression, span == null && matcher.isDirectlyKnown(t)) == true ||
+                    hideOrdinary(bi, t)
             }
-            excluded || (adaptivePage?.at(bi, t)?.hide ?: hideOrdinary(bi, t))
         }
         hide
     }
@@ -738,14 +773,15 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
             hidePinyinFor = if (showPinyin) hidePinyinFor else null,
             saved = if (free) emptySet() else studying,
             hideReading = if (pinyinFilter != null) {
+                { token -> pinyinFilter.hidePinyin(token.text, matcher.isDirectlyKnown(token), null) }
+            } else if (wantReading) {
                 { token ->
-                    val decision = adaptivePage?.at(i, token)
-                    val failed = vocabulary != null && decision?.needsPronunciation == true &&
-                        token.text in saved && token.text !in knownHere && engine?.isName(token.text) == false
-                    pinyinFilter.hidePinyin(token.text, matcher.isDirectlyKnown(token), decision?.hideReading, failed)
+                    val unknown = vocabulary?.unknown.orEmpty()
+                    val key = if (token.jaReading == null) token.text else ContextRules.key(token.pinyin).substringBefore('/')
+                    vocabulary == null || token.text !in hintableWords || token.text in names || hideAdaptiveReading(
+                        adaptivePage?.at(i, token), token.text in marked || key in marked,
+                        token.text in unknown || key in unknown, appearance.restoreFailedReading)
                 }
-            } else if (adaptive && pinyinMode == PinyinMode.UNKNOWN) {
-                { token -> adaptivePage?.at(i, token)?.hideReading ?: (token.text in knownHere) }
             } else null,
             selection = selection?.takeIf { it.block == i }?.let { it.first..it.last },
             colors = colors,
@@ -788,6 +824,20 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     }
 
     // ---- reading aloud: next chapter, following the voice, stopping in the background ----
+    val startListening: (() -> Unit)? = if (chapter == null || book.loading || book.error != null) null else ({
+        val spoken = readAloud.current?.takeIf { readAloud.active && it.chapter == chapter.index }
+        val visible = encounterSpans.firstOrNull()
+        val here = book.entity.takeIf { it.chapterIndex == chapter.index }
+        val block = spoken?.block ?: visible?.block ?: here?.blockIndex ?: 0
+        val char = spoken?.start ?: visible?.start ?: here?.charOffset ?: 0
+        if (playback.playing) playback.pause()
+        if (readAloud.startListening(chapter, block, char)) {
+            chrome = false
+            revealHints = false
+        } else {
+            android.widget.Toast.makeText(context, "В разделе нет текста для озвучки", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    })
     readAloud.onChapterEnd = {
         val c = chapter
         com.hanreader.app.TtsLog.add("SCREEN", "конец главы: на экране глава ${c?.index} из $chapterCount" +
@@ -881,7 +931,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
                 bars = textBars,
                 speed = speed,
                 keysEnabled = appearance.volumeKeys && !sheetOpen,
-                onSummary = if (summaryItems.isNotEmpty() && !chrome && !readAloud.active && !sheetOpen)
+                onSummary = if (appearance.chapterSummary && !chrome && !readAloud.active && !sheetOpen)
                     ({ summaryOpen = summaryItems }) else null,
                 onTapCenter = { chrome = !chrome },
                 onAnyTap = { if (chrome) { chrome = false; true } else false },
@@ -912,7 +962,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
                     }
                 },
                 footer = {
-                    if (summaryItems.isNotEmpty()) {
+                    if (appearance.chapterSummary) {
                         Box(Modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.Center) {
                             ChapterSummaryPlaque(summaryItems) { summaryOpen = summaryItems }
                         }
@@ -1002,7 +1052,8 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
                 onPrevChapter = { chapter?.let { if (it.index > 0) vm.goToChapter(it.index - 1) } },
                 onNextChapter = { chapter?.let { if (it.index < chapterCount - 1) vm.goToChapter(it.index + 1) } },
                 onToc = { showToc = true },
-                onPrepare = { showPrepare = true }
+                onPrepare = { showPrepare = true },
+                onListening = startListening
             )
         }
         val back = returnTo
@@ -1031,6 +1082,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
             ReadAloudBar(
                 readAloud,
                 onSeek = { if (!readAloud.playing) scope.launch { followSpeech(readAloud.current) } },
+                onListening = startListening,
                 modifier = Modifier.align(Alignment.TopCenter).padding(top = bars.calculateTopPadding())
                     .padding(horizontal = 8.dp).height(HEADER_H)
             )

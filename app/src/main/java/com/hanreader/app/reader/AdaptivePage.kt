@@ -246,7 +246,10 @@ internal fun adaptivePageForWords(
         val unit = keys[word.id] ?: lemma
         val at = ReadingPlace(chapter.index, bi, t.start)
         val address = "@$bi:${t.start}"
-        if (values[address] == "" || lemma in names || t.text in names) continue
+        if (lemma in names || t.text in names || engine.isName(t.text)) continue
+        // A suppressed translation (e.g. the tail of an AI span) has no bearing
+        // on the pronunciation of the printed word.
+        val suppressed = values[address] == ""
         val phrase = t.phraseLemma != null || ' ' in lemma
         // "look" and "look up" may have completely different cards and knowledge.
         val candidates = (cards[lemma] ?: cards[t.text]?.takeUnless { phrase }).orEmpty()
@@ -254,7 +257,7 @@ internal fun adaptivePageForWords(
         val requested = unit !in grants && exposure?.previouslySeen != true && requests.wants(unit, at)
         val mark = requests.markFor(unit)
         val explicit = lemma in marked || (!phrase && t.text in marked)
-        val unknownHere = mark?.not() ?: ((!phrase && t.text in unknown) || lemma in unknown)
+        val unknownHere = mark == false || (!phrase && t.text in unknown) || lemma in unknown
         val need = requested || requests.restored(unit, at) || unknownHere
         val original = glossOf(values, t, bi)
         val manual = if (manualMeanings.isEmpty()) null else {
@@ -262,7 +265,7 @@ internal fun adaptivePageForWords(
             source.bookId?.let { book ->
                 manualMeanings[ContextMeanings.here(book, chapter.index, bi, t.start)]
                     ?: manualMeanings[ContextMeanings.inBook(book, key)]
-            } ?: manualMeanings[key] ?: manualMeanings[t.text] ?: manualMeanings[lemma]
+            } ?: manualMeanings[t.text]?.takeUnless { phrase } ?: manualMeanings[key] ?: manualMeanings[lemma]
         }
         // A study hint is keyed by surface form. Do not let a card for "обвинение"
         // overwrite a locally selected "плата". Explicit edits and positional overlays win.
@@ -271,17 +274,24 @@ internal fun adaptivePageForWords(
             val chosen = t.contextMeaning ?: ContextRules.chosen(t.pinyin)
             chosen?.takeIf { exactLocalSense(t, it) && senseText(it) != senseText(study) }
         } else null
-        val extra = local ?: if (original == null && includeUnknown && !engine.isName(t.text) &&
-            (manual != null || unit != lemma || need || candidates.isNotEmpty() || phrase))
-            manual ?: engine.glossShort(t)?.takeIf { it.isNotBlank() } else null
-        val gloss = extra ?: original
+        val extra = when {
+            suppressed -> null
+            manual != null && manual != original && (includeUnknown || original != null) -> manual
+            local != null -> local
+            original == null && includeUnknown && (unit != lemma || need || candidates.isNotEmpty() || phrase) ->
+                engine.glossShort(t)?.takeIf { it.isNotBlank() }
+            else -> null
+        }
+        val gloss = if (suppressed) null else extra ?: original
         val related = adaptiveCardsForSense(t, candidates, gloss, engine.info.tag)
-        val signal = related.singleOrNull()?.let { card ->
-            signals.getOrPut(card) { adaptiveCardSignals(related) }
-        } ?: adaptiveCardSignals(related)
+        val pronunciation = pronunciationCardFor(t, candidates, engine.info.tag)
+        fun evidence(card: WordCard) = signals.getOrPut(card) { adaptiveCardSignals(listOf(card)) }
+        val meaning = related.singleOrNull()?.let { evidence(it).meaning } ?: if (related.size > 1) false else null
+        val signal = AdaptiveCardSignals(meaning, pronunciation?.let { evidence(it).pronunciation })
         if (requested && !gloss.isNullOrBlank() && ready.values != null && at.isVisible(t.end, eligible))
             grants[unit] = at
-        val pinned = manual != null || (study != null && local == null && mark != true)
+        val pinned = manual != null || (study != null && local == null && mark != true &&
+            !explicit && signal.meaning != true)
         val automatic = ready.adaptiveCorrections[address]?.takeUnless {
             pinned || "$bi:${t.start}" in ready.units ||
                 (t.text != lemma && t.text in cards && lemma in cards) ||
@@ -289,7 +299,8 @@ internal fun adaptivePageForWords(
         }
         val decision = decideAdaptive(t, gloss, related, signal, exposure,
             address in values || pinned, need, matcher.isDirectlyKnown(t), explicit,
-            t.text in knownHere && '~' !in unit, automatic, scoped = unit != lemma, markedHere = mark == true)
+            knownReading = explicit && t.text in knownHere, automatic = automatic,
+            scoped = unit != lemma, markedHere = mark == true, pronunciationCard = pronunciation)
         out.getOrPut(bi) { mutableMapOf() }[t.start] = decision.copy(extra = extra)
     }
     return AdaptivePage(out, grants)

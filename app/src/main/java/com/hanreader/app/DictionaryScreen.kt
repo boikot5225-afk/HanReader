@@ -606,6 +606,7 @@ private fun EditCardDialog(card: WordCard, vm: LexiconViewModel, onClose: () -> 
 private fun AnswerHistory(card: WordCard) {
     val answers = remember(card.practiceResults) { CardHistory.read(card.practiceResults) }
     var expanded by remember(card.id) { mutableStateOf(false) }
+    com.hanreader.app.reader.SkillProfile(card, answers)
     val hard = remember(card.practiceResults) { CardHistory.difficulties(card.practiceResults) }
     if (hard.isNotEmpty()) {
         val names = answers.distinctBy { it.skill }.filter { it.skill in hard }.joinToString { it.title }

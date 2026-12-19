@@ -64,6 +64,7 @@ class EsEngine(
     }
 
     fun entry(lemma: String): EsEntry? {
+        if (lemma == MEETING.lemma) return MEETING
         val f = dict.get(lemma) ?: return null
         fun senses(i: Int) = f.getOrNull(i).orEmpty().split(" ; ").map { it.trim() }.filter { it.isNotEmpty() }
         val pos = f.getOrNull(0).orEmpty()
@@ -84,6 +85,12 @@ class EsEngine(
     /** Every dictionary reading of [word], the most useful first (a word with a Russian meaning first). */
     fun analyses(word: String): List<EsAnalysis> {
         val w = java.text.Normalizer.normalize(word, java.text.Normalizer.Form.NFC).lowercase()
+        // The dictionary puts both readings in one noun entry. Keep the capitalised
+        // person's reading out of the lower-case cache (una marta, un luis de oro).
+        PERSONAL_NAMES[word]?.let { name ->
+            val proper = EsEntry(w, "имя", listOf(name), emptyList(), key = "$w/имя")
+            return listOf(EsAnalysis(w, proper, "")) + analyses(w)
+        }
         synchronized(cache) { cache[w] }?.let { return it }
         val self = entry(w)?.let { e -> listOf(EsAnalysis(w, e, "")) + e.alts.map { EsAnalysis(w, it, "") } }.orEmpty()
         val asForm = ArrayList<EsAnalysis>(2)
@@ -193,6 +200,36 @@ class EsEngine(
 
     private fun isInfinitive(word: String?): Boolean =
         word != null && analyses(word).any { it.entry.pos == "гл." && (it.grammar.startsWith("инфинитив") || it.entry.lemma == word.lowercase()) }
+
+    /** A neighbouring word or numeral. Don't look through punctuation or across lines. */
+    private fun nextPart(tokens: List<RToken>, i: Int): String? {
+        val space = tokens.getOrNull(i + 1) ?: return null
+        if (space.kind != TokenKind.SPACE || space.text.any { it == '\n' || it == '\r' }) return null
+        val t = tokens.getOrNull(i + 2) ?: return null
+        return t.text.takeIf { t.kind == TokenKind.HAN || (t.kind == TokenKind.OTHER && it.all(Char::isDigit)) }
+    }
+
+    /** Quedar con alguien, excluding the pronominal quedarse con algo. */
+    private fun meetingWith(tokens: List<RToken>, a: Int, b: Int): Boolean {
+        if (reflexiveBefore(tokens, a)) return false
+        val previous = tokens.getOrNull(a - 2)?.text?.lowercase()
+        if (previous in HABER && reflexiveBefore(tokens, a - 2)) return false
+        val who = nextPart(tokens, b) ?: return false
+        if (who.first().isUpperCase() || who in PERSONAL_COMPLEMENTS) return true
+        return who in DETERMINERS && nextPart(tokens, b + 2) in PEOPLE
+    }
+
+    /** Llevar + duration + gerund. Test the final word's analysis, not its ending. */
+    private fun durationBeforeGerund(tokens: List<RToken>, i: Int): Boolean {
+        val amount = nextPart(tokens, i) ?: return false
+        val unitIndex = if (amount in TIME_UNITS) i + 2 else {
+            if (amount !in TIME_AMOUNTS && !amount.all(Char::isDigit)) return false
+            if (nextPart(tokens, i + 2) !in TIME_UNITS) return false
+            i + 4
+        }
+        val action = nextPart(tokens, unitIndex) ?: return false
+        return analyses(action).any { it.entry.isVerb && it.grammar.startsWith("герундий") }
+    }
 
     /** The dictionary word of [word] (hablo → hablar); the word itself, lower-case, if unknown. */
     override fun lemma(word: String): String = analyses(word).firstOrNull()?.entry?.lemma ?: word.lowercase()
@@ -329,6 +366,20 @@ class EsEngine(
                 out[i] = t.copy(pinyin = "${v.entry.key}#действие в процессе")
                 continue
             }
+            // A dative with a task or a matching stressed pronoun. Compare "me toca la mano".
+            if (lemma == "tocar" && finiteThird(v) && before in setOf("me", "te", "le", "nos", "os", "les")) {
+                val emphasis = if (after == "a") words.getOrNull(k + 2)?.takeIf { linked(words[k+1], it) }
+                    ?.let { tokens[it].text.lowercase() } else null
+                if ((after != null && isInfinitive(after)) ||
+                    emphasis in setOf("mí", "ti", "él", "ella", "usted", "nosotros", "nosotras", "vosotros", "vosotras", "ellos", "ellas", "ustedes")) {
+                    out[i] = t.copy(pinyin = "${v.entry.key}#наступать (об очереди)")
+                    continue
+                }
+            }
+            if (lemma == "llevar" && !reflexive && " л." in v.grammar && durationBeforeGerund(tokens, i)) {
+                out[i] = t.copy(pinyin = "${v.entry.key}#уже (о длительности)")
+                continue
+            }
             val key = when {
                 gerund && dict.contains("$lemma haciendo") -> "$lemma haciendo"
                 prep != null && reflexive && dict.contains("${lemma}se $prep") -> "${lemma}se $prep"
@@ -414,6 +465,8 @@ class EsEngine(
             val lemma = an.entry.lemma
             // A reflexive pronoun before the verb: the reflexive phrase first (me di cuenta: darse cuenta).
             if ((reflexive || an.grammar.contains("+")) && dict.contains(lemma + "se" + rest)) return lemma + "se" + rest
+            if (lemma == "quedar" && rest == " con" && an.entry.isVerb &&
+                '+' !in an.grammar && meetingWith(tokens, a, b)) return MEETING.lemma
             if (dict.contains(lemma + rest)) return lemma + rest
             // The dictionary spells this idiom with an attached indirect object. In running
             // text it may precede the verb (le bajó los humos), vary (bajarles), or be omitted.
@@ -545,7 +598,7 @@ class EsEngine(
             when (t.kind) {
                 TokenKind.SPACE -> if (t.text.contains('\n')) sentenceStart = true
                 TokenKind.HAN -> {
-                    if (!sentenceStart && t.text[0].isUpperCase()) out += i..i
+                    if ((!sentenceStart && t.text[0].isUpperCase()) || t.text in PERSONAL_NAMES) out += i..i
                     sentenceStart = false
                 }
                 TokenKind.PUNCT -> if (t.text[0] in ".!?¿¡…—«\"“:;") sentenceStart = true
@@ -733,7 +786,19 @@ class EsEngine(
         /** Dictionary phrases that in running text are nearly always the plain words. */
         private val PHRASE_NOISE = setOf("al día", "de la casa", "caso de", "en masa", "de más", "y todo", "de todo", "por todo",
             "más que", "se puede", "y si", "ser como", "hacer de", "los más", "lo mismo", "la vida", "una de", "de esta",
-            "nada de", "cosa de", "ir de")
+            "nada de", "cosa de", "ir de", "no quiero")
+
+        private val MEETING = EsEntry("quedar con", "гл.", listOf("договориться о встрече"), emptyList())
+        private val PERSONAL_NAMES = mapOf("Luis" to "Луис", "Marta" to "Марта")
+        private val PERSONAL_COMPLEMENTS = setOf("él", "ella", "ellos", "ellas", "nosotros", "nosotras", "usted", "ustedes", "alguien")
+        private val PEOPLE = setOf("hermano", "hermana", "hermanos", "hermanas", "madre", "padre", "padres",
+            "amigo", "amiga", "amigos", "amigas", "vecino", "vecina", "vecinos", "vecinas", "compañero",
+            "compañera", "compañeros", "compañeras", "profesor", "profesora", "médico", "médica", "cliente", "clientes")
+        private val TIME_UNITS = setOf("segundo", "segundos", "minuto", "minutos", "hora", "horas", "día", "días",
+            "semana", "semanas", "mes", "meses", "año", "años", "tiempo", "rato")
+        private val TIME_AMOUNTS = setOf("un", "una", "medio", "media", "dos", "tres", "cuatro", "cinco", "seis",
+            "siete", "ocho", "nueve", "diez", "once", "doce", "quince", "veinte", "treinta", "cuarenta", "varios",
+            "varias", "mucho", "muchos", "muchas", "poco", "pocos", "pocas")
 
         /** Reflexive pronouns: «me di cuenta» reads as darse cuenta. */
         private val REFLEXIVE = setOf("me", "te", "se", "nos", "os")

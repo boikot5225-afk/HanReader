@@ -44,6 +44,7 @@ class EnEngine(val dictionary: EnDictionary, override val loadMs: Long = 0, priv
     }
 
     private fun lexical(word: String): List<LexAnalysis> {
+        if (word.equals(RUN_OUT_OF.lemma, ignoreCase = true)) return listOf(LexAnalysis(word, RUN_OUT_OF, ""))
         synchronized(cache) { cache[word] }?.let { return it }
         val raw = dictionary.analyses(word)
         val nounBases = raw.filter { it.entry.pos == "noun" && "plural" in it.tags && EnForms.key(it.entry.word) != EnForms.key(word) }
@@ -177,6 +178,9 @@ class EnEngine(val dictionary: EnDictionary, override val loadMs: Long = 0, priv
                 next.any { it.entry.isVerb && it.grammar.isEmpty() && EnForms.key(it.entry.lemma) == following })
                 "to/particle" else "to/prep"
             "is", "was", "were", "are", "am" -> "be/verb"
+            // The form index also lists "come" as a participle of a slang homograph.
+            // The ordinary verb is itself unchanged in the perfect ("has come").
+            "come" -> "come/verb"
             "me" -> "me/pron"
             "with" -> "with/prep"
             "and" -> "and/conj"
@@ -293,8 +297,13 @@ class EnEngine(val dictionary: EnDictionary, override val loadMs: Long = 0, priv
             val range = separated?.first ?: phraseStarting(out, text, i)
             if (range != null) {
                 val key = separated?.second ?: phraseKey(out, text, range.first, range.last)!!
-                val lemma = choices(key).firstOrNull()?.entry?.lemma ?: key
-                val meaning = if (separated?.second == "spread out") SPREAD_VERB.ru.first() else null
+                val lemma = separated?.second ?: choices(key).firstOrNull()?.entry?.lemma ?: key
+                val meaning = when (key) {
+                    "spread out" -> if (separated != null) SPREAD_VERB.ru.first() else null
+                    RUN_OUT_OF.lemma -> RUN_OUT_OF.ru.first()
+                    "pick up the phone" -> "брать трубку"
+                    else -> null
+                }
                 out[i] = out[i].copy(pinyin = key, contextMeaning = meaning, defined = true, phraseLemma = lemma)
                 // The object remains an ordinary, independently tappable word.
                 for (j in i + 1..range.last) if (out[j].kind == TokenKind.HAN && (separated == null || j == range.last))
@@ -361,12 +370,20 @@ class EnEngine(val dictionary: EnDictionary, override val loadMs: Long = 0, priv
         if (separated?.second == "spread out" || phrase == "spread out" && separatedStarting(tokens, a)?.first == a..b)
             return listOf(LexAnalysis(word, SPREAD_VERB, "")) + all
         val annotated = contextualRange(tokens, a)
-        if (annotated != null && annotated.first == a && (b == a || b == annotated.last)) {
-            val lemma = tokens[a].phraseLemma!!
-            val meaning = tokens[a].contextMeaning!!
+        if (annotated != null && (a == b || annotated == a..b)) {
+            val lemma = tokens[annotated.first].phraseLemma!!
+            val meaning = tokens[annotated.first].contextMeaning!!
+            val form = text.substring(tokens[annotated.first].start, tokens[annotated.last].end)
+            // Retain other dictionary senses when the hint only disambiguates this occurrence.
+            val article = choices(lemma).firstOrNull { it.entry.lemma == lemma }?.entry
+            if (article != null) {
+                val resolved = article.copy(contextMeaning = meaning,
+                    source = (article.source ?: "Словарь") + "; локальный выбор по контексту")
+                return listOf(LexAnalysis(form, resolved, "")) + all.filterNot { it.entry.key == article.key }
+            }
             val entry = LexEntry(lemma, "выраж.", listOf(meaning), emptyList(),
                 contextMeaning = meaning, source = "Локальный выбор по контексту")
-            return listOf(LexAnalysis(text.substring(tokens[a].start, tokens[annotated.last].end), entry, "")) +
+            return listOf(LexAnalysis(form, entry, "")) +
                 all.filterNot { it.entry.lemma == lemma }
         }
         val selected = tokens[head].contextMeaning.takeIf { a==b || phrase==reading }
@@ -450,10 +467,21 @@ class EnEngine(val dictionary: EnDictionary, override val loadMs: Long = 0, priv
         val selected = tokens.subList(a, b + 1)
         if (selected.any { it.kind !in setOf(TokenKind.HAN, TokenKind.SPACE) || '\n' in it.text || '\r' in it.text }) return null
         separatedStarting(tokens,a)?.takeIf { it.first.last == b }?.let { return it.second }
+        // The dictionary only has "run out". Include "of" for an exhausted supply,
+        // never for a path of motion ("ran out of the building").
+        if (b == a + 4 && tokens[b].text.equals("of", true) && tokens[a + 2].text.equals("out", true) &&
+            EnForms.key(tokens[a].text) in RUN_FORMS) {
+            val objectIndex = nextWord(tokens, b, 1)
+            if (objectIndex != null && EnForms.key(tokens[objectIndex].text) in SUPPLIES) return RUN_OUT_OF.lemma
+        }
         val surface = selected.filter { it.kind == TokenKind.HAN }.joinToString(" ") { it.text }
         val exact = if (dictionary.contains(surface)) lexical(surface).firstOrNull { usefulPhrase(it.entry.lemma) } else null
         fun valid(key: String): Boolean {
             val parts=EnForms.key(key).split(' ')
+            // In "the keys were found out in the yard", out is a location.
+            if (key in setOf("find out", "found out") && EnForms.key(tokens[a].text) == "found" &&
+                nextWord(tokens, a, -1)?.let { EnForms.key(tokens[it].text) } in BE_FORMS &&
+                nextWord(tokens, b, 1)?.let { EnForms.key(tokens[it].text) } in OUT_LOCATIONS) return false
             // A short alias for "I told you so" must not swallow the start of an instruction.
             if (key.equals("I told you so", ignoreCase = true) && parts.last() != EnForms.key(tokens[b].text)) {
                 val next = nextWord(tokens, b, 1)
@@ -512,25 +540,36 @@ class EnEngine(val dictionary: EnDictionary, override val loadMs: Long = 0, priv
         return best
     }
 
-    /** A conservative lexical frame, not a rule that every verb + preposition is separable.
-     * Only one object pronoun may intervene. Never cross punctuation or a newline. */
+    /** A pronoun or a short, attested object frame may intervene.
+     * The object keeps its own card. Never cross punctuation or a newline. */
     private fun separatedStarting(tokens: List<RToken>, start: Int): Pair<IntRange,String>? {
         val head = tokens.getOrNull(start)?.takeIf { it.kind == TokenKind.HAN } ?: return null
         if (head.pinyin == IN_PHRASE) return null
         val objectIndex = nextWord(tokens,start,1) ?: return null
-        if (EnForms.key(tokens[objectIndex].text) !in OBJECTS) return null
-        val end = nextWord(tokens,objectIndex,1) ?: return null
+        val first = EnForms.key(tokens[objectIndex].text)
+        if (first !in OBJECTS && first !in NOUN_MARKERS && first !in SEPARABLE_NOUNS) return null
+        val second = nextWord(tokens,objectIndex,1) ?: return null
+        val hasDeterminer = first in NOUN_MARKERS && EnForms.key(tokens[second].text) in SEPARABLE_NOUNS
+        val end = if (hasDeterminer) nextWord(tokens,second,1) ?: return null else second
         val particle = EnForms.key(tokens[end].text)
         if (particle !in SEPARABLE_PARTICLES) return null
+        val verb = choices(head.text, nextWord(tokens,start,-1)?.let { tokens[it].text },tokens[objectIndex].text)
+            .firstOrNull { it.entry.isVerb }?.entry ?: return null
+        val key = EnForms.key(verb.lemma) + " " + particle
+        if (hasDeterminer || first !in OBJECTS) {
+            val noun = if (hasDeterminer) EnForms.key(tokens[second].text) else first
+            if (noun !in SEPARABLE_OBJECTS[key].orEmpty()) return null
+        }
         val following = nextWord(tokens,end,1)?.let { EnForms.key(tokens[it].text) }
         // A following preposition may introduce another construction (take it out on,
         // put it down to, give them up to). Do not truncate it to a two-word sense.
-        if (following in setOf("to","for","with","on","at","of","over","through","under")) return null
+        if (following in setOf("to","for","with","on","at","of","over","through","under") &&
+            !(key == "pick up" && following == "at") &&
+            !(key == "put off" && following == "for")) return null
         // A particle starting another noun phrase may be an ordinary preposition instead.
         if (particle in setOf("on","off","up","down","in","out") && following in NOUN_MARKERS) return null
-        val verb = choices(head.text, nextWord(tokens,start,-1)?.let { tokens[it].text },tokens[objectIndex].text).firstOrNull()?.entry
-            ?.takeIf { it.isVerb } ?: return null
-        val key = EnForms.key(verb.lemma) + " " + particle
+        if (key == "find out" && (following in OUT_LOCATIONS ||
+            first != "it" && !hasDeterminer && first in OBJECTS)) return null
         if (key == "spread out" && EnForms.key(tokens[objectIndex].text) == "it" &&
             (following == null || following in setOf("right", "flat", "carefully", "and", "in")) &&
             generateSequence(start) { nextWord(tokens, it, -1) }.drop(1).take(14)
@@ -542,9 +581,12 @@ class EnEngine(val dictionary: EnDictionary, override val loadMs: Long = 0, priv
 
     private fun separatedAt(tokens: List<RToken>, index: Int): Pair<IntRange,String>? {
         separatedStarting(tokens,index)?.let { return it }
+        if (EnForms.key(tokens[index].text) !in SEPARABLE_PARTICLES) return null
         val objectIndex = nextWord(tokens,index,-1) ?: return null
         val head = nextWord(tokens,objectIndex,-1) ?: return null
-        return separatedStarting(tokens,head)?.takeIf { it.first.last == index }
+        separatedStarting(tokens,head)?.takeIf { it.first.last == index }?.let { return it }
+        val earlier = nextWord(tokens,head,-1) ?: return null
+        return separatedStarting(tokens,earlier)?.takeIf { it.first.last == index }
     }
 
     private fun phraseStarting(tokens: List<RToken>, text: String, start: Int): IntRange? {
@@ -695,19 +737,31 @@ class EnEngine(val dictionary: EnDictionary, override val loadMs: Long = 0, priv
             row("3-е лицо ед. ч.") { "present" in it && "third-person" in it }), emptyList())
     }
 
-    fun occurrences(example: String, word: String): List<IntRange> {
+    fun occurrences(example: String, word: String): List<IntRange> =
+        occurrenceGroups(example, word).flatten()
+
+    /** Each group belongs to one answer. A separated particle is a second range;
+     * the intervening object must stay visible and is never part of the answer. */
+    internal fun occurrenceGroups(example: String, word: String): List<List<IntRange>> {
         val prepared = chapter(listOf(example), TextOptions())(example)
+        val key = EnForms.key(word)
         return prepared.tokens.mapIndexedNotNull { i, token ->
-            if (token.kind != TokenKind.HAN || token.pinyin.substringBefore('/') != word) null
-            else if (' ' !in word) token.start until token.end
+            if (token.kind != TokenKind.HAN || !token.pinyin.substringBefore('/').equals(key, true)) null
+            else if (' ' !in key) listOf(token.start until token.end)
             else {
+                val split = separatedStarting(prepared.tokens, i)?.takeIf { it.second == key }
+                if (split != null) {
+                    val tail = prepared.tokens[split.first.last]
+                    if (tail.pinyin != IN_PHRASE || tail.phraseLemma != token.phraseLemma) return@mapIndexedNotNull null
+                    return@mapIndexedNotNull listOf(token.start until token.end, tail.start until tail.end)
+                }
                 var end = i
                 while (true) {
                     val next = nextWord(prepared.tokens, end, 1) ?: break
                     if (prepared.tokens[next].pinyin != IN_PHRASE) break
                     end = next
                 }
-                token.start until prepared.tokens[end].end
+                if (end == i) null else listOf(token.start until prepared.tokens[end].end)
             }
         }
     }
@@ -721,7 +775,22 @@ class EnEngine(val dictionary: EnDictionary, override val loadMs: Long = 0, priv
         private val PAPER_CUES = setOf("paper", "newspaper", "map", "sheet", "bill", "banknote", "wallet")
         private val SPREAD_VERB = LexEntry("spread out", "гл.", listOf("разложить, расправить"), emptyList(),
             key = "spread out/verb", source = "Локальный выбор по контексту")
-        private val SEPARABLE_FRAMES = setOf("turn on","turn off","turn up","turn down","pick up","look up",
+        private val RUN_OUT_OF = LexEntry("run out of", "гл.", listOf("остаться без, исчерпать запас"), emptyList(),
+            key = "run out of/verb", source = "Локальный разбор выражения")
+        private val RUN_FORMS = setOf("run", "ran", "runs", "running")
+        private val OUT_LOCATIONS = setOf("in", "on", "at", "near", "by", "under", "there", "here")
+        private val SUPPLIES = setOf("milk", "paper", "water", "food", "gas", "gasoline", "petrol", "fuel",
+            "time", "money", "cash", "space", "room", "air", "breath", "patience", "luck", "ideas", "options",
+            "coffee", "tea", "bread", "sugar", "flour", "salt", "ink", "power", "supplies", "ammunition")
+        private val SEPARABLE_OBJECTS = mapOf(
+            "pick up" to (passengerNouns + setOf("phone", "receiver", "keys", "book", "bag", "coin", "parcel", "package")),
+            "put off" to eventNouns, "call off" to eventNouns,
+            "find out" to setOf("truth", "answer", "name", "address"),
+            "look up" to setOf("word", "number", "address", "name", "meaning", "definition"),
+            "turn down" to setOf("volume", "music", "radio", "offer", "invitation", "request")
+        )
+        private val SEPARABLE_NOUNS = SEPARABLE_OBJECTS.values.flatten().toSet()
+        private val SEPARABLE_FRAMES = setOf("turn on","turn off","turn up","turn down","pick up","look up","find out",
             "take off","take away","take out","put on","put off","put away","put down","put back",
             "bring up","bring back","call off","give up","set up","let in","let out","throw out","chew up")
         private val SEPARABLE_PARTICLES = SEPARABLE_FRAMES.map { it.substringAfter(' ') }.toSet()

@@ -128,7 +128,7 @@ internal class ReadAloudMedia(context: Context, private val reader: ReadAloud) {
                 PlaybackState.PLAYBACK_POSITION_UNKNOWN, 1f)
             .build())
         session.setMetadata(MediaMetadata.Builder()
-            .putString(MediaMetadata.METADATA_KEY_TITLE, reader.current?.text ?: reader.title)
+            .putString(MediaMetadata.METADATA_KEY_TITLE, reader.mediaText.ifEmpty { reader.title })
             .putString(MediaMetadata.METADATA_KEY_ARTIST, reader.title)
             .build())
         session.isActive = true
@@ -172,7 +172,7 @@ internal class ReadAloudMedia(context: Context, private val reader: ReadAloud) {
         return Notification.Builder(app, CHANNEL)
             .setSmallIcon(R.drawable.ic_read_aloud)
             .setContentTitle(reader.title.ifEmpty { "Чтение вслух" })
-            .setContentText(reader.current?.text.orEmpty())
+            .setContentText(reader.mediaText)
             .setContentIntent(open)
             .setOngoing(reader.playing)
             .setShowWhen(false)

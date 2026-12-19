@@ -739,7 +739,8 @@ object Tones {
  * shows the translations from there, not after appearances the reader never saw). Blocks before
  * it keep all their translations.
  */
-internal fun fadingGlosses(chapter: ChapterContent, glossFor: Map<String, String>, repeats: Int, fromBlock: Int = 0): Map<Int, Set<Int>> {
+internal fun fadingGlosses(chapter: ChapterContent, glossFor: Map<String, String>, repeats: Int, fromBlock: Int = 0,
+    explicitlyUnknown: Set<String> = emptySet()): Map<Int, Set<Int>> {
     val out = HashMap<Int, Set<Int>>()
     val seen = HashMap<String, Int>()
     chapter.blocks.forEachIndexed { bi, b ->
@@ -748,8 +749,10 @@ internal fun fadingGlosses(chapter: ChapterContent, glossFor: Map<String, String
             // The reader's meaning for this place is always drawn.
             if (t.kind == TokenKind.HAN && "@$bi:${t.start}" in glossFor) keep += ti
             else if (t.kind == TokenKind.HAN && glossOf(glossFor, t, bi) != null) {
-                val key = ContextRules.key(t.pinyin).takeIf { ' ' in it } ?: t.text
-                if (bi < fromBlock || seen.merge(key, 1, Int::plus)!! <= repeats) keep += ti
+                val lemma = ContextRules.key(t.pinyin).substringBefore('/')
+                val key = t.phraseLemma ?: lemma.takeIf { ' ' in it } ?: t.text
+                if (key in explicitlyUnknown || lemma in explicitlyUnknown ||
+                    bi < fromBlock || seen.merge(key, 1, Int::plus)!! <= repeats) keep += ti
             }
         }
         out[bi] = keep

@@ -44,20 +44,21 @@ internal object SkillPractice {
     private fun cloze(card: WordCard, row: CardExample): SkillTask? {
         val sentence = row.example
         if (sentence.length !in 2..1500) return null
-        val ranges = WritingExercise.occurrences(sentence, card.word, card.language)
-        if (ranges.isEmpty() || ranges.zipWithNext().any { (a, b) -> a.last >= b.first }) return null
-        val form = sentence.substring(ranges.first())
-        // A single answer should fit every gap. Do not group unrelated Spanish stem matches.
-        if (ranges.any { !sentence.substring(it).equals(form, ignoreCase = true) }) return null
+        val prompt = WritingExercise.prompt(sentence, card.word, card.language) ?: return null
+        val form = prompt.forms.first()
+        // Every occurrence must expect the same answer, including both parts of a split verb.
+        if (prompt.forms.any { !it.equals(form, ignoreCase = true) }) return null
         if (card.language.startsWith("es") && !form.equals(card.word, ignoreCase = true)) return null
-        val masked = WritingExercise.cloze(sentence, card.word, card.language) ?: return null
+        val masked = prompt.text
         if (!masked.any(Char::isLetter) || masked.contains(card.word, ignoreCase = true) && card.word.length > 1) return null
         return SkillTask(card, WordPracticeSkill.Cloze, sentence, masked, form, row.id)
     }
 
     fun task(card: WordCard, skill: WordPracticeSkill, examples: List<CardExample>, lastId: Long = 0): SkillTask? {
         if (card.word.isBlank() || card.translation.isBlank()) return null
-        if (skill == WordPracticeSkill.Reverse && WritingExercise.occurrences(card.translation, card.word, card.language).isNotEmpty())
+        if (skill == WordPracticeSkill.Reverse &&
+            (card.language.startsWith("en") && ' ' in card.word && card.translation.contains(card.word, ignoreCase = true) ||
+                WritingExercise.occurrences(card.translation, card.word, card.language).isNotEmpty()))
             return null
         if (skill == WordPracticeSkill.Collocation) return EnglishPractice.task(card, examples)
         val reverse = skill == WordPracticeSkill.Reverse && card.language.startsWith("en")
@@ -112,7 +113,10 @@ internal object SkillPractice {
                     if (skill != WordPracticeSkill.Listening && card.successfulReviews < 3 && last == null) continue
                     if (last != null) {
                         val grade = last.grade ?: if (last.correct) RecallGrade.GOOD else RecallGrade.AGAIN
-                        if (now - last.time < interval(rows.drop(1), grade)) continue
+                        val base = interval(rows.drop(1), grade)
+                        val gap = if (base < DAY) base else CardLearning.calibratedDays(
+                            (base / DAY).toInt(), rows.drop(1), last.time) * DAY
+                        if (now - last.time < gap) continue
                     }
                     yield(Option(card, skill, last?.exampleId ?: 0, last?.correct == false,
                         counts[skill]?.attempts ?: 0, last?.time ?: 0L, Math.floorMod(index - turn, modes.size)))

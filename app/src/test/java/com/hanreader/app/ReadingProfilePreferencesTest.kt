@@ -15,6 +15,29 @@ import org.robolectric.annotation.Config
 class ReadingProfilePreferencesTest {
     private val app get() = ApplicationProvider.getApplicationContext<Application>()
 
+    @Test fun pronunciationRecoveryIsOptInAndProfileLocal() {
+        val prefs = AppearancePreferences(app)
+        val adaptive = prefs.withProfile(Appearance(), ReadingProfile.ADAPTIVE)
+        assertEquals(false, adaptive.restoreFailedReading)
+        prefs.write(adaptive.copy(restoreFailedReading = true))
+        val restored = AppearancePreferences(app).read()
+        assertEquals(true, restored.restoreFailedReading)
+        assertEquals(false, prefs.withProfile(restored, null).restoreFailedReading)
+        assertEquals(false, prefs.withProfile(restored, ReadingProfile.INTENSIVE).restoreFailedReading)
+    }
+
+    @Test fun temporaryHelpHonoursEachDisabledChannelIndependently() {
+        for (reading in PinyinMode.entries) for (translation in GlossMode.entries) {
+            val settings = Appearance(pinyinMode = reading, gloss = translation)
+            val temporary = settings.withTemporaryHelp()
+            assertEquals(reading == PinyinMode.OFF, temporary.pinyinMode == PinyinMode.OFF)
+            assertEquals(translation == GlossMode.OFF, temporary.gloss == GlossMode.OFF)
+            assertEquals(false, temporary.glossFade)
+            assertEquals(reading, settings.pinyinMode)
+            assertEquals(translation, settings.gloss)
+        }
+    }
+
     @Test fun upgradingKeepsLegacyChoicesEvenWhenTheFirstActionIsSelectingAPreset() {
         val legacy = app.getSharedPreferences("reader_settings", 0)
         legacy.edit().putString("pinyin", "RECOMMENDED").apply()

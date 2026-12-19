@@ -12,6 +12,18 @@ import java.time.ZoneId
 /** true allows fading, false keeps help, null leaves the channel to the reading policy. */
 internal data class AdaptiveCardSignals(val meaning: Boolean? = null, val pronunciation: Boolean? = null)
 
+/** A translation may be turned off, or a different sense may have the same sound.
+ * Resolve pronunciation by the actual reading, without consulting the visible gloss. */
+internal fun pronunciationCardFor(token: RToken, cards: List<WordCard>, language: String): WordCard? {
+    val reading = when (language) {
+        "ja-JP" -> token.jaReading
+        "zh-CN" -> token.pinyin
+        else -> null
+    }
+    if (reading.isNullOrBlank()) return null
+    return cards.singleOrNull { it.language == language && it.reading == reading }
+}
+
 /**
  * Only strong, local evidence can narrow multiple cards to one. Returning the
  * ambiguous set keeps both channels open. Card labels never resolve themselves.

@@ -23,6 +23,71 @@ private val phoneCue = Regex("""\b(?:one moment|hold on|operator|phone|switchboa
 private val conditional = Regex("""\bif (?:it (?:hadn['’]t been|weren['’]t|wasn['’]t|had not been|were not|was not)|not)\s+$""", RegexOption.IGNORE_CASE)
 private val speech = Regex("""[”"]\s*(?:[\p{L}’'-]+\s+){1,4}$""")
 
+internal val passengerNouns = setOf("child", "children", "kid", "kids", "passenger", "passengers", "guests",
+    "sister", "brother", "son", "daughter", "parents", "mother", "father", "friend", "friends", "students")
+internal val eventNouns = setOf("meeting", "interview", "visit", "trip", "flight", "concert", "game", "match",
+    "appointment", "wedding", "picnic", "party", "event", "decision", "discussion", "exam", "test", "vote")
+private val languages = setOf("japanese", "english", "russian", "spanish", "chinese", "german", "french",
+    "italian", "korean", "portuguese", "arabic", "language", "languages")
+private val determiners = setOf("a", "an", "the", "my", "your", "his", "her", "our", "their", "some")
+private val pickupPlaces = setOf("airport", "station", "school", "hotel", "terminal", "office", "hospital", "home")
+private val phrasalVerbs = setOf("pick up", "put off", "find out", "run out", "call off", "turn down", "take off", "look up")
+
+/** A nearby object licenses a sense, never a new word boundary. Offset 1 is either
+ * the particle or the first word of the independently tappable intervening object. */
+private fun verbSense(lemma: String, at: (Int) -> String?): String? {
+    val adjacent = at(1) == lemma.substringAfter(' ')
+    val first = if (adjacent) 2 else 1
+    val noun = if (at(first) in determiners && (at(first) != "her" || at(first + 1) in passengerNouns ||
+        at(first + 1) in eventNouns || at(first + 1) in setOf("offer", "request", "invitation", "phone")))
+        first + 1 else first
+    val obj = at(noun)
+    val after = if (adjacent) noun + 1 else noun + 2
+    return when (lemma) {
+        "find out" -> "узнать, выяснить"
+        "run out" -> when {
+            at(2) == "of" -> null // Exhausted supplies have their own three-word head.
+            at(-1) in setOf("milk", "food", "fuel", "paper", "money", "supplies", "water") -> "закончиться"
+            at(-1) in setOf("time", "visa", "contract") -> "истечь"
+            else -> null
+        }
+        "pick up" -> when {
+            obj in languages && (at(after) == null || at(after) in setOf("at", "in", "from", "by", "while", "during", "on", "and")) ->
+                "освоить язык на практике"
+            obj in setOf("phone", "receiver") && at(after) != "from" -> "снять трубку"
+            obj in setOf("cold", "flu", "virus", "infection") -> "подхватить болезнь"
+            obj in passengerNouns || obj in patients && obj != "it" -> when {
+                at(after) in setOf("off", "from") && (at(after + 1) in setOf("floor", "ground", "bed") ||
+                    at(after + 1) == "the" && at(after + 2) in setOf("floor", "ground", "bed")) -> "поднять"
+                at(after) in setOf("at", "from") || at(-1) in setOf("bus", "taxi", "driver", "shuttle") ||
+                    at(-2) in setOf("bus", "taxi", "driver", "shuttle") || obj in setOf("passenger", "passengers", "children", "kids") ->
+                    "забрать, подвезти"
+                else -> null
+            }
+            at(after) in setOf("at", "from") && (at(after + 1) in pickupPlaces ||
+                at(after + 1) == "the" && at(after + 2) in pickupPlaces) -> "забрать"
+            else -> null
+        }
+        "put off" -> when {
+            !adjacent && obj in patients && obj != "it" -> "оттолкнуть, отбить желание"
+            obj == "it" || obj in eventNouns || adjacent && at(noun + 1) in eventNouns ||
+                at(first) in setOf("until", "till") ||
+                at(-1) in eventNouns || at(-2) in eventNouns -> "отложить, перенести на более поздний срок"
+            else -> null
+        }
+        "call off" -> if (obj in eventNouns || at(-2) in eventNouns) "отменить" else null
+        "turn down" -> when (obj) {
+            "volume", "music", "radio" -> "убавить громкость"
+            "offer", "invitation", "request" -> "отклонить"
+            "job" -> "отказаться от работы"
+            else -> null
+        }
+        "take off" -> if (at(-1) in setOf("plane", "aircraft", "helicopter", "jet", "flight")) "взлететь" else null
+        "look up" -> if (obj in setOf("meaning", "definition", "address", "number")) "найти в справочнике" else null
+        else -> null
+    }
+}
+
 /** Local hints for a few narrative frames. Never change the underlying text or the lexical cache. */
 internal fun applyEnglishContext(tokens: MutableList<RToken>, text: String) {
     for (i in tokens.indices) {
@@ -43,6 +108,11 @@ internal fun applyEnglishContext(tokens: MutableList<RToken>, text: String) {
         fun after(end: Int) = text.substring(end, minOf(text.length, end + 50)).substringBefore('\n').substringBefore('\r')
         fun hint(value: String, key: String = token.pinyin) {
             tokens[i] = token.copy(contextMeaning = value, pinyin = key)
+        }
+        val lemma = token.phraseLemma
+        if (lemma != null && lemma in phrasalVerbs) {
+            verbSense(lemma, ::at)?.let { hint(it) }
+            continue
         }
         // Call only after checking all words and their separators with at().
         fun phrase(length: Int, lemma: String, meaning: String) {

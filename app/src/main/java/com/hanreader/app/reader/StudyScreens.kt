@@ -79,6 +79,8 @@ internal fun CandidatePicker(
     preview: @Composable (List<StudyCandidate>) -> Unit = {},
     sentenceFor: (StudyCandidate) -> String? = { null },
     loading: Boolean = false,
+    reasons: Map<String, String> = emptyMap(),
+    indexed: Set<String>? = null,
     actions: @Composable (List<StudyCandidate>) -> Unit = {}
 ) {
     var size by remember { mutableStateOf(10) }
@@ -87,7 +89,7 @@ internal fun CandidatePicker(
     val chosen = shown.filter { it.word !in unchecked }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Самые частые:", style = MaterialTheme.typography.bodyMedium)
+            Text(if (indexed == null) "Самые частые:" else "Показать", style = MaterialTheme.typography.bodyMedium)
             SIZES.forEach { n ->
                 FilterChip(selected = size == n, onClick = { size = n }, label = { Text("$n") })
             }
@@ -96,7 +98,7 @@ internal fun CandidatePicker(
         if (loading) CircularProgressIndicator()
         if (shown.isEmpty() && !loading) {
             Text(
-                "Незнакомых слов для изучения не осталось.",
+                if (indexed == null) "Незнакомых слов для изучения не осталось." else "В этой подборке пока нет слов. Можно продолжить чтение.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -109,7 +111,9 @@ internal fun CandidatePicker(
                 onCheck = { on -> unchecked = if (on) unchecked - c.word else unchecked + c.word },
                 onKnown = { onKnown(c) },
                 onIgnore = { onIgnore(c) },
-                sentence = sentenceFor(c)
+                sentence = sentenceFor(c),
+                reason = reasons[c.word],
+                indexed = indexed == null || c.word in indexed
             )
         }
         Spacer(Modifier.height(4.dp))
@@ -146,7 +150,9 @@ private fun CandidateRow(
     onCheck: (Boolean) -> Unit,
     onKnown: () -> Unit,
     onIgnore: () -> Unit,
-    sentence: String? = null
+    sentence: String? = null,
+    reason: String? = null,
+    indexed: Boolean = true
 ) {
     Panel(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
         Row(Modifier.padding(start = 4.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -160,12 +166,13 @@ private fun CandidateRow(
                 if (c.meanings.isEmpty()) Text(c.gloss, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 else MeaningLines(c.meanings, c.pinyin)
                 Text("$countLabel: ${c.count}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (reason != null) Text(reason, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                 if (!sentence.isNullOrBlank()) Text(sentence, style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis)
             }
             Column(horizontalAlignment = Alignment.End) {
                 TextButton(onClick = onKnown) { Text("Знаю") }
-                TextButton(onClick = onIgnore) { Text("Не учить", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                TextButton(onClick = onIgnore) { Text(if (indexed) "Не учить" else "Скрыть", color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
         }
     }
@@ -194,8 +201,8 @@ internal fun MeaningLines(groups: List<MeaningGroup>, reading: String, max: Int 
     if (groups.size > max) Text("и ещё ${groups.size - max}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
-/** «Подготовиться к разделу»: the chapter's most frequent unknown words. */
-@OptIn(ExperimentalMaterial3Api::class)
+/** «Подготовиться к разделу»: personal, difficult, multi-word and frequent items. */
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun PrepareChapterSheet(vm: ReaderViewModel, book: OpenBook, chapter: ChapterContent, engine: com.hanreader.app.lang.LanguageModule,
     names: Set<String> = emptySet(),
@@ -209,13 +216,19 @@ fun PrepareChapterSheet(vm: ReaderViewModel, book: OpenBook, chapter: ChapterCon
     val ignored = remember(bookWords, names) { bookWords.filter { it.ignored }.mapTo(HashSet()) { it.word }.apply { addAll(names) } }
     // Drop the previous snapshot immediately when the source/marks change; never mix chapters.
     val userMeanings by vm.userMeanings.collectAsState()
-    val snapshot by androidx.compose.runtime.key(shown, known, saved, ignored, engine, userMeanings, aiRows) {
+    val level by vm.levelMark.collectAsState()
+    val assisted = repeatedLookups(engine.info.tag)
+    val historyOn = historyEnabled()
+    var focus by remember(shown.index, book.entity.id) { mutableStateOf(SuggestionFocus.PERSONAL) }
+    var hidden by remember(shown.index, book.entity.id) { mutableStateOf(emptySet<String>()) }
+    val snapshot by androidx.compose.runtime.key(shown, known, saved, ignored, engine, userMeanings, aiRows, level, assisted, bookWords) {
         produceState<PreparationSnapshot?>(null) {
             value = withContext(Dispatchers.Default) {
                 val meanings = ChapterMeanings(book.entity.id, shown, engine, userMeanings, aiRows)
-                val candidates = VocabularyStats.chapter(shown, known, saved, ignored, engine, meanings = meanings)
-                PreparationSnapshot(candidates, ChapterPreparation.of(shown, known, ignored, engine),
-                    candidates.associate { c -> c.word to (c.meanings.firstOrNull()?.sentence ?: VocabularyStats.firstSentence(shown, c.word, engine)) })
+                val index = bookWords.associateBy { it.word }
+                val suggestions = Recommendations.prepare(shown, known, saved, ignored, index, engine, level, assisted, meanings)
+                PreparationSnapshot(suggestions, ChapterPreparation.of(shown, known, ignored, engine),
+                    suggestions.associate { it.candidate.word to it.reason }, index.keys)
             }
         }
     }
@@ -240,16 +253,37 @@ fun PrepareChapterSheet(vm: ReaderViewModel, book: OpenBook, chapter: ChapterCon
                 )
                 Spacer(Modifier.height(12.dp))
                 val prepared = snapshot
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SuggestionFocus.entries.forEach { option ->
+                        FilterChip(selected = option == focus, onClick = { focus = option }, label = { Text(option.title) })
+                    }
+                }
+                Text(when (focus) {
+                    SuggestionFocus.PERSONAL -> "Учитываем повторы, уровень и твои отметки." +
+                        if (historyOn) " Частые обращения к словарю повышают приоритет." else ""
+                    SuggestionFocus.DIFFICULT -> if (historyOn) "Отметки «Не знаю» и обращения к словарю в разных местах, впервые встреченных за 14 дней."
+                        else "Показываем слова с отметкой «Не знаю». История встреч выключена."
+                    SuggestionFocus.EXPRESSIONS -> "Выражения из текста. Прогноз по словарю учитывает только отдельные слова."
+                    SuggestionFocus.FREQUENT -> "Сначала те, что чаще встречаются в разделе."
+                }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val suggestions = remember(prepared, focus, hidden) {
+                    focus.select(prepared?.suggestions.orEmpty()).filter { it.candidate.word !in hidden }
+                }
                 CandidatePicker(
-                    candidates = prepared?.candidates.orEmpty(),
+                    candidates = suggestions.map { it.candidate },
+                    reasons = prepared?.reasons.orEmpty(),
+                    indexed = prepared?.indexed.orEmpty(),
                     loading = prepared == null,
                     countLabel = "В разделе",
                     busy = busy,
                     status = status,
                     onKnown = { vm.setKnown(it.word, true) },
-                    onIgnore = { vm.setIgnored(book.entity.id, it.word, true) },
+                    onIgnore = {
+                        if (it.word in prepared?.indexed.orEmpty()) vm.setIgnored(book.entity.id, it.word, true)
+                        else hidden = hidden + it.word
+                    },
                     preview = { chosen -> prepared?.let { PreparationForecast(it.plan, chosen) } },
-                    sentenceFor = { prepared?.sentences?.get(it.word) },
+                    sentenceFor = { it.meanings.firstOrNull()?.sentence },
                     actions = { chosen ->
                         if (com.hanreader.app.ai.AiContext.supports(engine.info.tag) && aiConfig.enabled) {
                             val targets = refineTargets(chosen)
@@ -309,8 +343,10 @@ internal fun refineFragments(book: Long, chapter: ChapterContent, resource: Stri
     }
 }
 
-private data class PreparationSnapshot(val candidates: List<StudyCandidate>, val plan: ChapterPreparation,
-    val sentences: Map<String, String?>)
+private data class PreparationSnapshot(
+    val suggestions: List<StudySuggestion>, val plan: ChapterPreparation,
+    val reasons: Map<String, String>, val indexed: Set<String>
+)
 
 @Composable
 internal fun PreparationForecast(plan: ChapterPreparation, chosen: List<StudyCandidate>) {

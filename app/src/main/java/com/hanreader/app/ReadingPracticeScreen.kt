@@ -44,6 +44,7 @@ internal fun ReadingPracticeScreen(cards: List<WordCard>, reader: ReaderViewMode
             onDismiss = { generating = false }, practice = data.story(selected))
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
+                com.hanreader.app.reader.CompareContexts(cards.first().language, selected.map { it.word })
                 Text("Узнавание без подсказок", style = MaterialTheme.typography.titleMedium)
                 for (row in data.retention) Row(Modifier.fillMaxWidth()) {
                     Text("Через " + RussianText.days(row.days), Modifier.weight(1f))

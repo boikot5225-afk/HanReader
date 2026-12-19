@@ -28,7 +28,7 @@ internal fun digest48(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").d
 private val strings = setOf("profile","theme","hanFont","latinFont","script","mode","align","esVariant")
 private val localStrings = setOf("pinyin","gloss","tones")
 private val flags = setOf("markUnknown","colorUnknownByHistory","markContextSenses","markRecommended",
-    "glossFade","chapterSummary","compactDictionary")
+    "glossFade","chapterSummary","compactDictionary","restoreFailedReading")
 
 private fun appearanceType(key: String): Char? {
     val field = key.substringAfter('.')

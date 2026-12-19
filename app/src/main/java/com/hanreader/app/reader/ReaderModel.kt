@@ -312,9 +312,29 @@ class ZhEngine(
                     contextMeaning = com.hanreader.app.zh.ZhRules.current.meaning(segmented, k)
                 )
             }
-            PreparedText(simple, shown, joinActors(simple, markGrammar(tokens), options, confirmed))
+            val named = joinActors(simple, markGrammar(tokens), options, confirmed)
+            PreparedText(simple, shown, literaryWords(simple, named, options))
         }
     }
+
+    /** Independent parts only. Never combine an explicit reader split or cross an existing word. */
+    private fun literaryWords(text: String, tokens: List<RToken>, options: TextOptions): List<RToken> {
+        if ("公表" !in text || "公表" in options.blocked) return tokens
+        val out = ArrayList<RToken>(tokens.size)
+        for (t in tokens) {
+            val left = out.lastOrNull()
+            if (t.text == "表" && left?.text == "公" && left.end == t.start &&
+                left.contextMeaning == null && t.contextMeaning == null &&
+                text.getOrNull(left.start - 1) !in setOf('老', '外', '办', '公') &&
+                (t.end == text.length || !text[t.end].isHan() || text[t.end] in "了的过此其这该消结决名声")) {
+                out[out.lastIndex] = left.copy(text = "公表", display = left.display + t.display,
+                    end = t.end, pinyin = "gōngbiǎo", syllables = listOf("gōng", "biǎo"),
+                    contextMeaning = "обнародовать", defined = true)
+            } else out.add(t)
+        }
+        return out
+    }
+
 
     private val degreeAdverbs = setOf("很", "非常", "极其", "十分", "太")
 

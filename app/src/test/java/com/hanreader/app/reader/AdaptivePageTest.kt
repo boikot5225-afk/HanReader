@@ -32,7 +32,8 @@ class AdaptivePageTest {
         known: Set<String> = setOf(unit),
         cards: List<WordCard> = emptyList(),
         activeChapter: ChapterContent = chapter,
-        hints: Map<String, String> = emptyMap()
+        hints: Map<String, String> = emptyMap(),
+        marks: Set<String> = setOf(unit)
     ): AdaptivePage {
         val exposures = batch.words.associate { word ->
             word.id to Exposure(WordFamiliarity(unit, 3, 0, 0, 0), 1, previouslySeen = word.start in seen)
@@ -40,8 +41,30 @@ class AdaptivePageTest {
         val blocks = batch.fragments.associate { it.id to it.block }
         return adaptivePageForWords(source, activeChapter, engine, batch.words, blocks,
             adaptiveScopes(activeChapter, batch.words, blocks, engine), exposures, ReaderGlosses(glosses),
-            cards.groupBy { it.word }, known, setOf(unit), setOf(unit), hints, requests, true, emptySet(),
+            cards.groupBy { it.word }, known, marks, setOf(unit), hints, requests, true, emptySet(),
             manual, visible)
+    }
+
+    @Test fun savingACardKeepsItsMeaningEvenAtTheFourthEncounter() {
+        val saved = WordCard(language = "en-US", word = "motionless", translation = "неподвижный",
+            reading = "", example = "", exampleTranslation = "")
+        for (interval in listOf(0, 60)) {
+            val result = page(glosses = emptyMap(), cards = listOf(saved.copy(intervalDays = interval)),
+                marks = emptySet()).at(0, tokens.first())!!
+            assertFalse(result.hide)
+            assertEquals("неподвижный", result.extra)
+        }
+    }
+
+    @Test fun explicitUnknownSurvivesClassicFadingAndInflection() {
+        val old = fadingGlosses(chapter, shown, 1)
+        assertEquals(setOf(0), old[0])
+        val keep = fadingGlosses(chapter, shown, 1, explicitlyUnknown = setOf("motionless"))
+        assertEquals(setOf(0, 1, 2), keep[0])
+        val forms = tokens.map { it.copy(text = "walked", pinyin = "walk/verb") }
+        val active = chapter.copy(blocks = listOf(ReaderBlock.Text(text, false, forms)))
+        assertEquals(setOf(0, 1, 2), fadingGlosses(active, mapOf("walked" to "шёл"), 1,
+            explicitlyUnknown = setOf("walk"))[0])
     }
 
     @Test fun lookupImmediatelyRestoresTheTappedAndNextHintOnly() {
