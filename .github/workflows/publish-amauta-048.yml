@@ -1,0 +1,38 @@
+name: Publish verified Amauta Reader 0.48.0
+on:
+  push:
+    branches: [review/publish-amauta-0.48.0]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_REPO: boikot5225-afk/HanReader
+      SOURCE: 965b1a66be9e628d6a6524b21ea3d36ab1d7b72b
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check source, signing job and signed APK digest
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/runs/50498221422" | jq -e --arg sha "$SOURCE" '.head_sha == $sha and .conclusion == "success" and .name == "HanReader Android CI"'
+          gh run download 50498221422 -n hanreader-signed-release-apk
+          echo '61a838d002fd86d0e739d2f76dbb9d071cb365001a56e5ae34b4cd229fd6c183  app-release.apk' | sha256sum -c -
+          mv app-release.apk Amauta-Reader-0.48.0.apk
+      - name: Publish standalone prerelease
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'NOTES'
+          Предварительный выпуск для Android. Устанавливается поверх подписанной версии 0.47.2. Перед первым использованием облака сохраните резервную копию в файл.
+
+          - Подключение телефона по одноразовому коду из личного кабинета Amauta.
+          - Облачные копии книг, карточек с изображениями, настроек чтения и прогресса. Фоновое копирование и двусторонняя синхронизация включаются отдельно.
+          - Подключение сервиса изображений для карточек через сервер Amauta.
+
+          В приложении откройте «Сервер Amauta · DeepSeek и Kokoro» и введите свежий код из кабинета. Для первой загрузки данных выберите «Облако Amauta» → «Проверить облачные копии» → «Сохранить телефон в облако».
+
+          SHA-256 `61a838d002fd86d0e739d2f76dbb9d071cb365001a56e5ae34b4cd229fd6c183`
+          NOTES
+          gh release create amauta-0.48.0 Amauta-Reader-0.48.0.apk --target "$SOURCE" --title 'Amauta Reader 0.48.0' --notes-file notes.md --prerelease --latest=false
