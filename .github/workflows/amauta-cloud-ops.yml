@@ -1,0 +1,76 @@
+name: Amauta cloud operations
+on:
+  push:
+    branches: [review/amauta-cloud-ops]
+    paths: [tools/vps/ops-request.txt, .github/workflows/amauta-cloud-ops.yml]
+permissions:
+  contents: read
+concurrency:
+  group: amauta-cloud-ops
+  cancel-in-progress: false
+jobs:
+  qualify:
+    if: github.repository_id == '1447373662' && github.actor_id == '283425271' && github.triggering_actor == 'boikot5225-afk'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            server
+            tools/vps
+            tools/kokoro
+            app/src/main/java/com/hanreader/app/reader
+      - name: Validate cloud release
+        run: |
+          set -eu
+          python3 -m venv "$RUNNER_TEMP/test"
+          source "$RUNNER_TEMP/test/bin/activate"
+          pip install --disable-pip-version-check --only-binary=:all: -q -r server/cloud-requirements.txt httpx==0.28.1
+          python3 -m unittest discover -s server
+          python3 -m unittest discover -s tools/vps -p 'test_ops.py'
+          PATH="$(pg_config --bindir):$PATH" bash server/test-cloud.sh
+          bash -n tools/vps/install-ops.sh
+          python3 -c 'from pathlib import Path;print(Path("server/admin.html").read_text().split("<script>")[1].split("</script>")[0])' | node --check
+  operate:
+    needs: qualify
+    if: github.triggering_actor == 'boikot5225-afk'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - name: Fixed SSH operation
+        shell: bash
+        env:
+          OPS: ${{ secrets.AMAUTA_OPS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ -z "$OPS" ]]; then
+            echo '::warning::AMAUTA_OPS is not configured. VPS untouched.'
+            exit 1
+          fi
+          dir=$(mktemp -d)
+          trap 'rm -rf -- "$dir"' EXIT
+          cd "$dir"
+          python3 - <<'PY'
+          import base64, os, pathlib, ipaddress
+          raw=base64.b64decode("".join(os.environ.pop("OPS").split()),validate=True)
+          address, public, private=raw.split(b"\n",2)
+          host=ipaddress.IPv4Address(address.decode())
+          assert host.is_global and public.startswith(b"ssh-ed25519 ") and private.startswith(b"-----BEGIN OPENSSH PRIVATE KEY-----")
+          pathlib.Path("host").write_text(str(host))
+          pathlib.Path("hosts").write_bytes(str(host).encode()+b" "+public+b"\n")
+          pathlib.Path("key").write_bytes(private)
+          PY
+          unset OPS
+          ssh-keygen -lf hosts >/dev/null
+          if ! ssh -F /dev/null -nT -o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes -o UserKnownHostsFile="$dir/hosts" -o ConnectTimeout=12 -i key "amauta-ops@$(cat host)" "run $GITHUB_SHA $GITHUB_RUN_ID" >reply 2>err; then
+            if grep -qi 'Permission denied' err; then echo 'SSH authentication failed'
+            elif grep -qi 'host key verification failed' err; then echo 'Unexpected host key'
+            elif grep -qiE 'refused|timed out' err; then echo 'SSH unreachable'
+            else echo 'Operation refused or failed'; fi
+            grep -Ex 'OPS_ERROR (policy|transport|health|rollback|local|busy)' reply || true
+            exit 1
+          fi
+          grep -Ex 'OPS_OK (status|deploy|rollback) [a-f0-9]{16} [A-Za-z0-9+/]{512}' reply

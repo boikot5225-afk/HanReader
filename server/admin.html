@@ -46,7 +46,12 @@ async function safely(fn,button){
 async function api(path,data){
   const headers={"Content-Type":"application/json"};
   if(token)headers.Authorization="Bearer "+token;
-  const r=await fetch("/v1/"+path,{headers,method:data?"POST":"GET",body:JSON.stringify(data),cache:"no-store",redirect:"error",credentials:"omit"});
+  let r;
+  try{r=await fetch("/v1/"+path,{headers,method:data?"POST":"GET",body:JSON.stringify(data),cache:"no-store",redirect:"error",credentials:"omit"})}
+  catch(e){
+    if(path==="login")throw Error("Связь прервалась при входе. Подтверждение от сервера не получено.");
+    throw Error("Нет ответа сервера при запросе /v1/"+path+". Проверь подключение.")
+  }
   if(!r.ok){
     if(r.status===401 && token){clearSession();throw Error("Сеанс закончился. Войди снова.")}
     if(path==="login" && r.status===401){
@@ -94,9 +99,25 @@ function sessions(target,user,current){
 }
 async function manage(action,values){await api("manage",{action,...values});await refresh()}
 async function refresh(){
+  const current=token;
+  if(!current)return;
+  try{await loadPanel(current)}
+  catch(e){
+    if(token!==current)throw e;
+    $("auth").hidden=true;panel.hidden=false;panel.replaceChildren();
+    const fallback=add(panel,"section");
+    add(fallback,"h2","Вход выполнен");
+    add(fallback,"p","Не удалось загрузить кабинет. Пока сеанс действует, новые коды не нужны.");
+    button(fallback,"Повторить загрузку",refresh,"primary");
+    button(fallback,"Выйти",async()=>{try{await api("logout",{})}finally{clearSession()}});
+    throw e
+  }
+}
+async function loadPanel(current){
   const me=await api("me"),owner=me.role==="owner";
   const data=owner?await api("users"):null;
   settings=await api("cloud");
+  if(token!==current)return;
   panel.replaceChildren();$("auth").hidden=true;panel.hidden=false;
   const home=add(panel,"section");
   add(home,"h1",owner?"Владелец":"Мой профиль");
