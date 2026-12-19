@@ -246,3 +246,6 @@ sense	曾	prev=姓 & !next	Цзэн (фамилия)
 
 # Epistemic adverb before modals or a predicative clause. Keep numerical estimates separate.
 sense	大概	after:(?:也|还)?(?:会|不会|不能|不可能|应该|更(?:清楚|了解|熟悉|适合)|是(?:被|因为|由于|想|觉得|见到|[我你他她它]))	вероятно
+
+# Prohibition before an action. Match whole tokens so 过来 does not cover 过头 or 过脸.
+sense	别	next=问,怕,忘,忘记,说话,生气,过来,打开,让,去,走,指望,着急,担心,紧张,哭,动,乱动,碰,告诉,误会,打扰,犹豫,回头,靠近,离开	не (запрет)

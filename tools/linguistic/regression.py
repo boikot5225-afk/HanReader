@@ -8,6 +8,12 @@ import sys
 # Only pin fields relevant to each contrast. Targets occur once per sentence.
 CASES = {
     "en": [
+        ("He got his convertible out of the garage.", {"convertible": dict(reading="convertible/noun", gloss="кабриолет")}),
+        ("I found my convertible where I left it.", {"convertible": dict(gloss="кабриолет")}),
+        ("We rented a convertible sedan.", {"convertible": dict(reading="convertible/adj", gloss="с откидным верхом")}),
+        ("They issued a convertible bond.", {"convertible": dict(context="")}),
+        ("A convertible currency.", {"convertible": dict(context="")}),
+        ("The convertible. Cars waited outside.", {"convertible": dict(context="")}),
         ("The army called him up.", {"called": dict(context=""), "up": dict(context="")}),
         ("The teacher called her up to the board.", {"called": dict(context="")}),
         ("The coach called him up on the phone.", {"called": dict(context="позвонить")}),
@@ -52,6 +58,13 @@ CASES = {
         ("Her elbow was sore.", {"elbow": dict(kind="word", unit="elbow")}),
     ],
     "es": [
+        ("Había que esperar.", {"Había": dict(unit="hay que", gloss="нужно"), "que": dict(kind="dep", gloss=""), "esperar": dict(kind="word")}),
+        ("Habrá que volver.", {"Habrá": dict(unit="hay que")}),
+        ("Habría que salir.", {"Habría": dict(unit="hay que")}),
+        ("Había una carta que leer.", {"Había": dict(unit="haber")}),
+        ("No sabía si había quejas.", {"había": dict(unit="haber")}),
+        ("Había que, según Ana, salir.", {"Había": dict(unit="haber"), "que": dict(kind="word")}),
+        ("Hay que ver.", {"Hay": dict(unit="hay que ver")}),
         ("Llamaron a la puerta.", {"Llamaron": dict(gloss="постучать", reading="llamar#постучать")}),
         ("Voy a llamar a la puerta de casa.", {"llamar": dict(gloss="постучать")}),
         ("Llamé a la puerta.", {"Llamé": dict(gloss="постучать")}),
@@ -82,6 +95,12 @@ CASES = {
         }),
     ],
     "zh": [
+        ("你别问我。", {"别": dict(gloss="не (запрет)")}),
+        ("你们别过来。", {"别": dict(gloss="не (запрет)")}),
+        ("你别生气。", {"别": dict(gloss="не (запрет)")}),
+        ("她别过头去。", {"别": dict(context="")}),
+        ("他腰间别着一支笔。", {"别": dict(context="")}),
+        ("别。问我吧。", {"别": dict(context="")}),
         ("电池大概可以用五个小时。", {"大概": dict(gloss="приблизительно")}),
         ("明天大概会下雨。", {"大概": dict(gloss="вероятно")}),
         ("窗户大概是被风吹开的。", {"大概": dict(gloss="вероятно")}),

@@ -408,6 +408,11 @@ class EsEngine(
         words[words.lastIndex] = CONTRACTED[words.last()] ?: words.last()
         val surface = words.joinToString(" ")
         if (dict.contains(surface) || forms.contains(surface)) return surface
+        // The dictionary stores impersonal haber que under its present form.
+        // Only the auxiliary and que form the unit. Leave the infinitive selectable.
+        if (words.size == 2 && words[0] in IMPERSONAL_HABER && words[1] == "que" &&
+            tokens.getOrNull(b + 1)?.text == " " && isInfinitive(tokens.getOrNull(b + 2)?.text) &&
+            dict.contains("hay que")) return "hay que"
         val rest = " " + words.drop(1).joinToString(" ")
         val reflexive = reflexiveBefore(tokens, a)
         for (an in analyses(tokens[a].text)) {
@@ -714,6 +719,7 @@ class EsEngine(
             "estos", "esos", "nuestro", "nuestra", "nuestros", "nuestras", "unos", "unas", "cada", "ningún", "algún")
         /** [RToken.pinyin] of a word inside a phrase after its first word: no hint of its own. */
         const val IN_PHRASE = com.hanreader.app.lang.IN_PHRASE
+        private val IMPERSONAL_HABER = setOf("había", "hubo", "habrá", "habría", "haya", "hubiera", "hubiese")
         /** Forms of haber: a participle after one is a verb (había adoptado). */
         private val HABER = setOf("he", "has", "ha", "hemos", "habéis", "han", "había", "habías", "habíamos", "habíais", "habían",
             "hube", "hubo", "hubimos", "hubieron", "habré", "habrá", "habremos", "habrán", "habría", "habrías", "habríamos", "habrían",

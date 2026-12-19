@@ -58,6 +58,15 @@ internal fun applyNarrativeContext(tokens: MutableList<RToken>, text: String) {
                 contextMeaning = if (j == i) gloss else null, defined = true)
         }
         when (word) {
+            "convertible" -> {
+                // A following vehicle noun keeps the adjective. A determiner and a
+                // locative or temporal complement can instead close a noun phrase.
+                if (at(1) in setOf("car", "cars", "sedan", "sedans", "coupe", "coupes"))
+                    hint("с откидным верхом", "convertible/adj")
+                else if (token.pinyin == "convertible/adj" && at(-1) in positionWords &&
+                    at(1) in setOf("out", "where", "behind", "before", "after"))
+                    hint("кабриолет", "convertible/noun")
+            }
             "call", "calls", "called", "calling" -> if (token.pinyin == "call/verb" &&
                 at(1) in personalObjects) {
                 // Keep the recipient independent. Directional “up the stairs” and
