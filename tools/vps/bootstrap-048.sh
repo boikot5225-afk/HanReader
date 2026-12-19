@@ -7,9 +7,9 @@ trap 'rm -rf -- "$dir"' EXIT
 cd "$dir"
 mkdir -p server tools/vps
 cat >checks <<'CHECKS'
-d5eca07c0ee931ff7b4956c392f7fd8c6c6f16cd4710ed4d81d05a8808b929d4  server/cloud.py
+0bb81e40c1f3b06941286bcd6cf712f620129489a5a86587803d3c3c44300ce7  server/cloud.py
 a02a16d612fd6b6dc3da247b9a7b834c60d5e2a7c2c5685bc1f4cf65d79151ef  server/gateway.py
-86d705a02d3913616cfea710c56f521fd664dc48f877d82bbb6c8c9975b5e88a  server/admin.html
+240094b6551a9c7bd272c096a04512728d20a500a2bf0eb9b50913714e3b30ca  server/admin.html
 6556330d0175f3873f847ea941481b941ef5c29d6e9517777442d90b72c3ab22  server/cloud.sql
 6c69d9cbb0dadf15b9697d033fd649ccf791d045def82507be6b227f575e1803  server/cloud-requirements.txt
 db4787ee601383190412f932e2cee9fde0d817161e6d27433ca05edb0921824b  tools/vps/cloud48.sh

@@ -97,8 +97,9 @@ def challenge(q, kind, email, code, minutes):
 
 
 def consume(q, kind, email, code):
-    require(q("DELETE FROM challenges WHERE hash=%s AND expires>now() RETURNING email",
-              (mac(kind+"|"+email+"|"+str(code)),)).fetchone(), 401)
+    if not q("DELETE FROM challenges WHERE hash=%s AND expires>now() RETURNING email",
+              (mac(kind+"|"+email+"|"+str(code)),)).fetchone():
+        raise HTTPException(401,detail="invalid_"+kind)
 
 
 def login_token(q, uid, kind):
@@ -153,7 +154,7 @@ def admin():
 @app.get("/v1/cloud")
 def health():
     with db() as q:
-        return {"version":"0.48.0","google":GOOGLE,"email":bool(os.getenv("SMTP_HOST")),
+        return {"server_time":int(time.time()),"version":"0.48.0","google":GOOGLE,"email":bool(os.getenv("SMTP_HOST")),
                 "open":q("SELECT registration FROM config").fetchone()["registration"]}
 
 
@@ -217,7 +218,13 @@ def login(data:dict):
         if u["role"]=="owner":
             step = int(time.time())//30
             factor = pyotp.TOTP(unseal(u["factor"],email).decode())
-            require(step>u["last_step"] and factor.verify(str(data.get("otp","")),for_time=step*30),401)
+            otp = "".join(str(data.get("otp","")).split())
+            if not re.fullmatch("[0-9]{6}",otp):
+                raise HTTPException(401,detail="otp_format")
+            if not factor.verify(otp,for_time=step*30):
+                raise HTTPException(401,detail="otp_invalid")
+            if step<=u["last_step"]:
+                raise HTTPException(401,detail="otp_reused")
             q("UPDATE profiles SET last_step=%s WHERE id=%s",(step,u["id"]))
         return login_token(q,u["id"],"web")
 

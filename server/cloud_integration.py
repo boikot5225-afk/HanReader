@@ -59,6 +59,25 @@ class Cloud(unittest.TestCase):
         self.assertEqual(get("me",self.user).status_code,200)
         self.assertEqual(get("users",self.admin).status_code,200)
 
+    def test_login_diagnostics(self):
+        email=self.owner_email
+        code(email)
+        self.assertEqual(post("login",email=email,code="bad",otp="").json()["detail"],"invalid_email")
+        def attempt(otp):
+            return post("login",email=email,code="test-code",otp=otp)
+        self.assertEqual(attempt("123").json()["detail"],"otp_format")
+        with c.db() as q:
+            now=q("SELECT last_step FROM profiles WHERE role='owner'").fetchone()["last_step"]*30
+        with patch.object(c.time,"time",return_value=now):
+            digits=pyotp.TOTP(self.factor).at(now)
+            wrong=str((int(digits)+1)%1000000).zfill(6)
+            self.assertEqual(attempt(wrong).json()["detail"],"otp_invalid")
+            self.assertEqual(attempt(digits).json()["detail"],"otp_reused")
+            with c.db() as q:
+                q("UPDATE profiles SET last_step=-1 WHERE role='owner'")
+            self.assertEqual(attempt(digits[:3]+" "+digits[3:]).status_code,200)
+            self.assertEqual(attempt(digits).json()["detail"],"invalid_email")
+
     def test_roles_and_recovery(self):
         self.assertEqual(web("unknown@example.org").status_code,401)
         self.assertEqual(web(self.owner_email).status_code,401)
