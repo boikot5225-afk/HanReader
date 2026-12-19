@@ -58,6 +58,23 @@ internal fun applyNarrativeContext(tokens: MutableList<RToken>, text: String) {
                 contextMeaning = if (j == i) gloss else null, defined = true)
         }
         when (word) {
+            "call", "calls", "called", "calling" -> if (token.pinyin == "call/verb" &&
+                at(1) in personalObjects) {
+                // Keep the recipient independent. Directional “up the stairs” and
+                // summons “up to the stage” are not evidence of a telephone call.
+                fun byPhone(n: Int) = at(n) == "on" && at(n + 1) == "the" &&
+                    at(n + 2) in setOf("phone", "telephone")
+                if (byPhone(2)) hint("позвонить")
+                else if (at(2) == "up" && (byPhone(3) ||
+                    (at(-1) !in setOf("army", "military", "teacher", "coach", "navy") &&
+                        (at(3) == null || at(3) in setOf("and", "then", "late", "yesterday", "tomorrow", "tonight"))))) {
+                    val particle = tokens[i + 4]
+                    if (particle.phraseLemma == null && particle.contextMeaning == null) {
+                        hint("позвонить")
+                        tokens[i + 4] = particle.copy(contextMeaning = "часть call up")
+                    }
+                }
+            }
             "told" -> {
                 // "Told her to wait" and "was told to wait", but not "told it to her".
                 val passive = at(-1) in passiveForms

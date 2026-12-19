@@ -243,3 +243,6 @@ read	曾日华	*	Zēng Rì huá
 sense	曾日华	*	Цзэн Жихуа
 read	曾	prev=姓 & !next	Zēng
 sense	曾	prev=姓 & !next	Цзэн (фамилия)
+
+# Epistemic adverb before modals or a predicative clause. Keep numerical estimates separate.
+sense	大概	after:(?:也|还)?(?:会|不会|不能|不可能|应该|更(?:清楚|了解|熟悉|适合)|是(?:被|因为|由于|想|觉得|见到|[我你他她它]))	вероятно

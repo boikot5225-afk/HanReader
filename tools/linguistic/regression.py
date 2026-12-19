@@ -8,6 +8,14 @@ import sys
 # Only pin fields relevant to each contrast. Targets occur once per sentence.
 CASES = {
     "en": [
+        ("The army called him up.", {"called": dict(context=""), "up": dict(context="")}),
+        ("The teacher called her up to the board.", {"called": dict(context="")}),
+        ("The coach called him up on the phone.", {"called": dict(context="позвонить")}),
+        ("She called me up.", {"called": dict(context="позвонить"), "me": dict(kind="word"), "up": dict(context="часть call up")}),
+        ("He calls her on the phone.", {"calls": dict(gloss="позвонить")}),
+        ("She called him up to the stage.", {"called": dict(context=""), "up": dict(context="")}),
+        ("They called her a genius.", {"called": dict(context="")}),
+        ("I called him. Up the stairs he went.", {"called": dict(context="")}),
         ("I told you to go jump in the lake.", {"told": dict(context="велеть"), "go": dict(gloss="иди к чёрту", kind="phrase")}),
         ("I told you so.", {"I": dict(unit="I told you so")}),
         ("He told me to go.", {"told": dict(context="велеть"), "go": dict(kind="word")}),
@@ -44,6 +52,11 @@ CASES = {
         ("Her elbow was sore.", {"elbow": dict(kind="word", unit="elbow")}),
     ],
     "es": [
+        ("Quiero llamar por teléfono.", {"llamar": dict(gloss="позвонить", reading="llamar#позвонить")}),
+        ("Puedo llamar yo misma al móvil de Luis.", {"llamar": dict(gloss="позвонить")}),
+        ("Estaba llamándote al móvil.", {"llamándote": dict(gloss="позвонить")}),
+        ("¿Cómo vas a llamar a tu perro?", {"llamar": dict(gloss="звать")}),
+        ("¿Cómo se llama el teléfono?", {"Cómo": dict(unit="cómo se llama"), "llama": dict(kind="dep", gloss="")}),
         ("Luis sonrió dirigiéndose a la mesa.", {"a": dict(gloss="к", reading="a#к", unit="a")}),
         ("Luis sonrió dirigiéndose a la escuela.", {"a": dict(gloss="в", context="")}),
         ("Encontré una marca de lectura.", {"de": dict(gloss="для", reading="de#для", unit="de")}),
@@ -62,6 +75,11 @@ CASES = {
         }),
     ],
     "zh": [
+        ("电池大概可以用五个小时。", {"大概": dict(gloss="приблизительно")}),
+        ("明天大概会下雨。", {"大概": dict(gloss="вероятно")}),
+        ("窗户大概是被风吹开的。", {"大概": dict(gloss="вероятно")}),
+        ("她大概是三十岁。", {"大概": dict(gloss="приблизительно")}),
+        ("大概过了半个小时。", {"大概": dict(gloss="приблизительно")}),
         ("他的姓曾是王。", {"曾": dict(reading="céng", gloss="когда-то")}),
         ("曾日华在等车。", {"曾日华": dict(reading="ZēngRìhuá", gloss="Цзэн Жихуа", unit="曾日华", name="true")}),
         ("请问曾日华住在哪儿？", {"曾日华": dict(reading="ZēngRìhuá", unit="曾日华", name="true")}),

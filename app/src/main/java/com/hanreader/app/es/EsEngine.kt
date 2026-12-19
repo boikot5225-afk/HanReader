@@ -337,6 +337,24 @@ class EsEngine(
                 val t = out[idx[k]]
                 if (t.pinyin == IN_PHRASE) continue
                 val own = lemmas(k)
+                // Explicit phone complements only. A nearby phone does not make «llamar a la puerta» a call.
+                if ("llamar" in own && (t.pinyin.isEmpty() || t.pinyin == "llamar") && sentence.isVerb(k)) {
+                    var prep = k + 1
+                    if (sentence.words.getOrNull(prep) in SUBJECT_PRONOUNS) {
+                        prep++
+                        if (sentence.words.getOrNull(prep) in setOf("mismo", "misma", "mismos", "mismas")) prep++
+                    }
+                    val target = sentence.words.getOrNull(prep + 1)
+                    val phone = when (sentence.words.getOrNull(prep)) {
+                        "por" -> target == "teléfono"
+                        "al" -> target in setOf("móvil", "teléfono", "celular")
+                        else -> false
+                    }
+                    if (phone && (k..prep).all { sentence.adjacent(it, it + 1) }) {
+                        out[idx[k]] = t.copy(pinyin = "llamar#позвонить")
+                        continue
+                    }
+                }
                 if (!rules.covers(own)) continue
                 val chosen = rules.resolve(own, sentence, k) ?: continue
                 val key = if (' ' in t.pinyin) t.pinyin else
