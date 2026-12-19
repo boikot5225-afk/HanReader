@@ -624,7 +624,7 @@ fun RubyParagraph(
                         strokeWidth = if (hasHistoryLine) maxOf(3f, 2.dp.toPx()) else 3f
                     )
                 }
-                if (t.start in contextSenseStarts) {
+                if (p.token !in noMarks && t.start in contextSenseStarts) {
                     val yLine = p.lineTop + laid.hanTop + laid.hanHeight - 2f
                     val dot = 2.dp.toPx()
                     drawLine(colors.recommendedLine,

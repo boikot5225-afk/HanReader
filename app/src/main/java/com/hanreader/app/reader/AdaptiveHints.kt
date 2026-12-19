@@ -84,8 +84,8 @@ internal fun hideAdaptiveReading(decision: AdaptiveDecision?, marked: Boolean, u
     else -> decision?.hideReading == true
 }
 
-/** Apply after all dictionary, card, manual and AI overlays, including positional ones.
- * A multiword gloss belongs to the expression, not to its first word. */
+/** In "unknown only", a gloss needs an eligible anchor even when an overlay
+ * covers multiple words. Explicit "I don't know" is handled first by the caller. */
 internal class UnknownGlossFilter(
     private val unknown: Set<String>,
     private val known: Set<String>,
@@ -97,7 +97,7 @@ internal class UnknownGlossFilter(
         excludes(word, null, directlyKnown) || adaptiveHideReading == true
 
     fun excludes(word: String, expression: String?, directlyKnown: Boolean): Boolean {
-        if (expression != null) return expression in names || expression in known || directlyKnown
-        return directlyKnown || word !in unknown || word in names || word in known
+        return directlyKnown || word !in unknown || word in names || word in known ||
+            expression != null && (expression in names || expression in known)
     }
 }

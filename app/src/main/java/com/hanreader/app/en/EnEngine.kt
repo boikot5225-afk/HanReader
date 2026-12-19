@@ -662,16 +662,36 @@ class EnEngine(val dictionary: EnDictionary, override val loadMs: Long = 0, priv
                 dictionary.analyses(base).any { it.entry.word == base &&
                     (it.entry.pos == "name" || EnDictionary.exclusivelyName(it.entry)) }
         }
+        // A common noun can also be a first name or nickname. Only use that
+        // alternative immediately before a confirmed surname, never in isolation.
+        fun beforeSurname(i: Int): Boolean {
+            val head = tokens[i]
+            if (head.kind != TokenKind.HAN || !head.pinyin.endsWith("/noun") ||
+                head.text.firstOrNull()?.isUpperCase() != true) return false
+            val j = nextWord(tokens, i, 1) ?: return false
+            if (!nominal(j)) return false
+            val last = tokens[j].pinyin.substringBeforeLast('/')
+            if (dictionary.analyses(last).none { a -> a.entry.word == last &&
+                    (a.entry.english.any { it.contains("surname", true) } ||
+                        a.entry.nativeRussian.any { it.contains("фамили", true) }) }) return false
+            return dictionary.analyses(head.text).any { a ->
+                a.entry.word == head.text && (a.entry.pos == "name" || EnDictionary.exclusivelyName(a.entry))
+            }
+        }
         val out = mutableListOf<IntRange>()
         for ((i, t) in tokens.withIndex()) {
-            if (!nominal(i)) continue
+            if (!nominal(i)) {
+                if (beforeSurname(i)) out += i..i
+                continue
+            }
             val previous = nextWord(tokens, i, -1)
             val title = (previous ?: (i - 2).takeIf { it >= 1 && tokens[it].text == "." &&
                 tokens[it + 1].kind == TokenKind.SPACE && '\n' !in tokens[it + 1].text })?.let { j ->
                 val prefix = if (tokens[j].text == ".") tokens.getOrNull(j - 1)?.text else tokens[j].text
                 prefix?.lowercase() in setOf("mr", "mrs", "ms", "dr", "miss", "professor", "captain")
             } == true
-            val paired = previous?.let(::nominal) == true || nextWord(tokens, i, 1)?.let(::nominal) == true
+            val paired = previous?.let { nominal(it) || beforeSurname(it) } == true ||
+                nextWord(tokens, i, 1)?.let(::nominal) == true
             val possessive = EnForms.key(t.text).endsWith("'s") && t.pinyin.endsWith("/noun")
             if (title || paired || possessive) out += i..i
         }

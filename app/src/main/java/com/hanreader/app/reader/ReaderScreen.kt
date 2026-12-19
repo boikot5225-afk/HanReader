@@ -93,6 +93,32 @@ internal data class ReaderGlosses(
     val contextualSenses: Map<Int, Map<Int, String>> = emptyMap(),
     val adaptiveCorrections: Map<String, String> = emptyMap()
 ) {
+    /** One visibility decision for the canvas and for recording assisted encounters.
+     * Contextual and AI results may change a translation, never expand "unknown only". */
+    fun hideTranslation(
+        block: Int, token: RToken, matcher: KnownMatcher, known: Set<String>, marked: Set<String>,
+        names: Set<String>, manual: Map<String, String>, alphabetic: Boolean,
+        filter: UnknownGlossFilter?, page: AdaptivePage?, showContextualSenses: Boolean
+    ): Boolean {
+        val location = "$block:${token.start}"
+        val span = units[location]
+        val key = if (alphabetic) ContextRules.key(token.pinyin).substringBefore('/') else ""
+        val phrase = token.phraseLemma ?: key.takeIf { ' ' in it }
+        val expression = span ?: phrase
+        val vocabulary = known as? KnownWords
+        fun markedIn(words: Set<String>): Boolean = if (expression != null)
+            expression in words || (phrase != null && phrase in words)
+        else token.text in words || key in words
+        if (filter != null && vocabulary == null) return true
+        if (token.text in names || markedIn(names)) return true
+        if (markedIn(vocabulary?.unknown.orEmpty())) return false
+        if (filter != null && (markedIn(marked) || filter.excludes(token.text, expression,
+                matcher.isDirectlyKnown(token)))) return true
+        if (location in manual) return false
+        if (span == null) page?.at(block, token)?.let { return it.hide }
+        return hideKnown(block, token, matcher, known, manual, showContextualSenses)
+    }
+
     fun hideKnown(block: Int, token: RToken, matcher: KnownMatcher, known: Set<String>, manual: Map<String, String>,
                   showContextualSenses: Boolean = true): Boolean {
         val location = "$block:${token.start}"
@@ -538,10 +564,6 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     }
     val readyGlosses = ready.values
     val contextualSenses = if (appearance.markContextSenses) ready.contextualSenses else emptyMap()
-    val hideOrdinary: (Int, RToken) -> Boolean = remember(matcher, known, localMeanings, ready.units,
-        ready.contextualSenses, appearance.markContextSenses) {
-        { block, token -> ready.hideKnown(block, token, matcher, known, localMeanings, appearance.markContextSenses) }
-    }
     // Reserve the row throughout asynchronous updates (known words, manual meanings, AI).
     // null means that the user turned translations off, never that a calculation is pending.
     val glossFor = glossesForMode(appearance.gloss, readyGlosses)
@@ -603,30 +625,13 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
         }
     }
     // The same final decision drives both the drawn translation and exposure tracking.
-    val hideKnownGloss: (Int, RToken) -> Boolean = remember(adaptivePage, hideOrdinary,
-        appearance.gloss, unknownSet, hintableWords, known, marked, names, ready.units, matcher, engine, localMeanings) {
+    val hideKnownGloss: (Int, RToken) -> Boolean = remember(adaptivePage, ready, matcher,
+        appearance.gloss, appearance.markContextSenses, unknownSet, known, marked, names, engine, localMeanings) {
         val filter = if (appearance.gloss == GlossMode.UNKNOWN) UnknownGlossFilter(unknownSet, known, names) else null
         val alphabetic = engine is com.hanreader.app.lang.AlphabeticModule
         val hide: (Int, RToken) -> Boolean = { bi, t ->
-            val location = "$bi:${t.start}"
-            val span = ready.units[location]
-            val key = if (alphabetic) ContextRules.key(t.pinyin).substringBefore('/') else ""
-            val expression = span ?: t.phraseLemma ?: key.takeIf { ' ' in it }
-            // An AI span is not the first word. Its own vocabulary filter wins.
-            val decision = if (span == null) adaptivePage?.at(bi, t) else null
-            fun markedIn(words: Set<String>) = if (expression != null) expression in words
-                else t.text in words || key in words
-            when {
-                filter != null && vocabulary == null -> true
-                (expression ?: t.text) in names -> true
-                filter != null && expression == null && t.text !in hintableWords -> true
-                markedIn(vocabulary?.unknown.orEmpty()) -> false
-                filter != null && markedIn(marked) -> true
-                location in localMeanings -> false
-                decision != null -> decision.hide
-                else -> filter?.excludes(t.text, expression, span == null && matcher.isDirectlyKnown(t)) == true ||
-                    hideOrdinary(bi, t)
-            }
+            ready.hideTranslation(bi, t, matcher, known, marked, names, localMeanings, alphabetic,
+                filter, adaptivePage, appearance.markContextSenses)
         }
         hide
     }
