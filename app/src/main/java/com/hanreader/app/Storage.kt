@@ -408,8 +408,8 @@ data class WordSource(
 )
 
 /**
- * A word the reader treats as known: no pinyin in "unknown only" mode, not counted as new.
- * [source] is "manual" (tapped «Знаю») or "hsk3:N" / "hsk2:N" (bulk-marked by level).
+ * [source] is "manual" (tapped «Знаю»), "meaning" (keep pronunciation help),
+ * "unknown" (explicitly unfamiliar), or a level tag such as "hsk3:N".
  */
 @Entity(tableName = "known_words", primaryKeys = ["language", "word"])
 data class KnownWord(
@@ -425,6 +425,10 @@ interface KnownWordDao {
     /** Words of [language] marked known (by hand or by level); not the ones marked «Не знаю». */
     @Query("SELECT word FROM known_words WHERE language = :language AND source != 'unknown'")
     fun observeWords(language: String): Flow<List<String>>
+
+    /** A subset of known words whose pinyin or furigana should remain visible. */
+    @Query("SELECT word FROM known_words WHERE language = :language AND source = 'meaning'")
+    fun observeMeaningOnly(language: String): Flow<List<String>>
 
     /** Words of [language] marked «Не знаю»: unknown whatever the level, cards or parts say. */
     @Query("SELECT word FROM known_words WHERE language = :language AND source = 'unknown'")

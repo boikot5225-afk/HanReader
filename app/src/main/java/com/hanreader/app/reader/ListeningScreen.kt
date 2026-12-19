@@ -46,6 +46,7 @@ internal fun ListeningScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Раздел ${practice.current.chapter + 1} · фраза ${index + 1} из ${reader.total}",
                     style = typography.labelLarge, color = colors.onSurfaceVariant)
+                Text(reader.bookSource, style = typography.labelMedium, color = colors.onSurfaceVariant)
                 FlowRow(horizontalArrangement = gap) {
                     for (choice in ListeningMode.entries) FilterChip(
                         selected = mode == choice,
@@ -141,6 +142,7 @@ internal fun ListeningScreen(
                 Button(onClick = reader::toggle, modifier = Modifier.weight(1f)) {
                     Text(when {
                         reader.playing -> "Пауза"
+                        reader.canRetry -> "Повторить"
                         reader.sentenceFinished && practice.atEnd -> "С начала раздела"
                         reader.sentenceFinished -> "Дальше"
                         else -> "Продолжить"

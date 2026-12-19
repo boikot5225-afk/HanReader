@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -53,6 +54,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hanreader.app.LexiconIcons
+import com.hanreader.app.Appearance
 import com.hanreader.app.LocalThemeSpec
 import com.hanreader.app.Panel
 import com.hanreader.app.Speaker
@@ -150,6 +152,11 @@ internal fun WordSheet(
     /** A phrase can start before the word the reader tapped. */
     hereKeyAt: ((Int) -> String)? = null,
     recordLookup: (@Composable (LookupCard) -> Unit)? = null,
+    appearance: Appearance? = null,
+    temporaryHelp: Boolean = false,
+    bookVoiceLabel: String? = null,
+    onMeaningOnly: ((String) -> Unit)? = null,
+    onSelectiveReading: (() -> Unit)? = null,
 ) {
     var expanded by remember(selection.block, block.text) { mutableStateOf(false) }
     val preview = compact && !expanded
@@ -290,6 +297,20 @@ internal fun WordSheet(
         ?.let { tokens[it.last].end } ?: last.end
     val shownWord = block.shown.substring(first.start, titleEnd)
     val sourceWord = block.text.substring(first.start, titleEnd)
+    val aiSpan = aiCheck?.takeIf { aiExpression != null && it.start >= 0 && it.end <= block.shown.length &&
+        it.start <= first.start && it.end >= last.end }
+    val focusSpan = when {
+        aiSpan != null -> aiSpan.start until aiSpan.end
+        aiExpression != null -> null
+        expression != null -> tokens[expression.range.first].start until tokens[expression.range.last].end
+        else -> first.start until titleEnd
+    }
+    val focus = remember(block, sentence, focusSpan, aiCheck, engine) {
+        focusSpan?.let { focusPhrase(block, sentence, it, engine.info, aiCheck) }
+    }
+    val otherExample = remember(writingCards, saveWord, sentence, engine, hint) {
+        contrastCard(writingCards[saveWord].orEmpty(), saveWord, engine.info, sentence, hint)
+    }
     var writing by remember(selection, shownWord) { mutableStateOf(false) }
     // Japanese: kanji and kana are written with KanjiVG strokes, readings from KANJIDIC2.
     val japaneseWriting = zh == null && com.hanreader.app.lang.Languages.current == com.hanreader.app.lang.Languages.JAPANESE &&
@@ -344,17 +365,34 @@ internal fun WordSheet(
             val mark by key(cardWord) { remember(cardWord) { markOf(cardWord) }.collectAsState(initial = null) }
             val knownNow = when (mark?.source) {
                 ReaderViewModel.UNKNOWN -> false
-                "manual" -> true
+                "manual", MEANING_ONLY -> true
                 else -> isKnown(cardWord) || (first.phraseLemma == cardWord && first.pinyin in known)
             }
-            val wordChar = com.hanreader.app.lang.Languages.current.isWordChar
+            val wordChar = engine.info.isWordChar
             val canMark = if (alpha != null) word.any(wordChar) && word.all {
                 wordChar(it) || it in "'’- " || Character.getType(it) == Character.NON_SPACING_MARK.toInt()
             } else word.length <= 8 && word.all(wordChar)
+            val markable = canMark && saveWord == cardWord
+            val name = word in bookNames || word in userNames || cardWord in bookNames || cardWord in userNames
+            val splitReading = markable && !name && selection.first == selection.last &&
+                engine.info.readingTitle != null && first.canKeepReading(cardWord) &&
+                (appearance?.pinyinMode == PinyinMode.UNKNOWN || mark?.source == MEANING_ONLY) &&
+                onMeaningOnly != null
+            val controls: @Composable () -> Unit = {
+                if (markable && (!preview || splitReading)) {
+                    DictionaryMarks(
+                        source = mark?.source,
+                        onKnown = { onKnown(cardWord, it) },
+                        onMeaningOnly = if (splitReading) ({ onMeaningOnly?.invoke(cardWord) }) else null
+                    )
+                }
+                if (appearance != null && saveWord == cardWord) {
+                    DictionaryMode(appearance, temporaryHelp, engine.info.readingTitle,
+                        knownNow, mark?.source, name, onSelectiveReading)
+                }
+            }
             if (preview) {
                 // Never attach an expression's meaning to an isolated word or mark that word known.
-                val aiSpan = aiCheck?.takeIf { aiExpression != null && it.start >= 0 && it.end <= block.shown.length &&
-                    it.start <= first.start && it.end >= last.end }
                 val title = when {
                     aiSpan != null -> block.shown.substring(aiSpan.start, aiSpan.end)
                     aiExpression != null -> aiExpression
@@ -372,7 +410,7 @@ internal fun WordSheet(
                     otherSense = knownNow && markedContextSense,
                     isPhrase = aiExpression != null || expression != null,
                     known = knownNow,
-                    onKnown = if (canMark && saveWord == cardWord) ({ value -> onKnown(cardWord, value) }) else null,
+                    onKnown = if (markable && !splitReading) ({ value -> onKnown(cardWord, value) }) else null,
                     saveLabel = when {
                         sameSense -> "Добавить пример"
                         isSaved -> "Сохранить значение"
@@ -400,6 +438,8 @@ internal fun WordSheet(
                         }
                     }
                 )
+                controls()
+                if (focus != null) DictionaryFocus(focus, hint, otherExample, compact = true)
                 if (aiChecking && userMeaning == null) Text("DeepSeek проверяет это слово…",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 speaker.message.takeIf { it.isNotEmpty() }?.let { Text(it, color = MaterialTheme.colorScheme.error) }
@@ -408,6 +448,7 @@ internal fun WordSheet(
             val knownReason = when {
                 mark?.source == ReaderViewModel.UNKNOWN -> "отмечено «Не знаю»"
                 mark?.source == "manual" -> "отмечено «Знаю»"
+                mark?.source == MEANING_ONLY -> "отмечено «Знаю смысл»"
                 mark != null -> "знакомо по уровню " + mark!!.source.replace("hsk3:", "HSK 3.0 · ").replace("hsk2:", "HSK 2.0 · ")
                     .let { s -> engine.levels?.takeIf { zh == null && s.startsWith(com.hanreader.app.lang.Languages.current.tag + ":") }
                         ?.label(s.substringAfter(':').toIntOrNull() ?: 0) ?: s }
@@ -415,23 +456,20 @@ internal fun WordSheet(
                 knownNow -> "знакомо по частям слова"
                 else -> null
             }
-            Row(verticalAlignment = Alignment.Top) {
-                FlowRow(Modifier.weight(1f), verticalArrangement = Arrangement.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(shownWord, fontFamily = WordFont, fontSize = when { shownWord.length > 6 -> 28.sp; shownWord.length >= 3 -> 32.sp; else -> 40.sp }, fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.alignByBaseline())
-                    if (shownWord != sourceWord) {
-                        Text(sourceWord, fontFamily = WordFont, style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.alignByBaseline())
-                    }
-                    // A form of another word: hablo → hablar.
-                    if (zh == null && !cardWord.equals(sourceWord, ignoreCase = true)) {
-                        Text("→ $cardWord", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.alignByBaseline())
-                    }
-                    Text(if (zh == null) japaneseReading ?: es.firstOrNull()?.entry?.pronunciation.orEmpty() else reading, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary,
+            FlowRow(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(shownWord, fontFamily = WordFont, fontSize = when { shownWord.length > 6 -> 28.sp; shownWord.length >= 3 -> 32.sp; else -> 40.sp }, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.alignByBaseline())
+                if (shownWord != sourceWord) {
+                    Text(sourceWord, fontFamily = WordFont, style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.alignByBaseline())
+                }
+                // A form of another word: hablo → hablar.
+                if (zh == null && !cardWord.equals(sourceWord, ignoreCase = true)) {
+                    Text("→ $cardWord", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.alignByBaseline())
                 }
-                if (canMark && saveWord == cardWord) KnownToggle(known = knownNow, onKnown = { onKnown(cardWord, it) })
+                Text(if (zh == null) japaneseReading ?: es.firstOrNull()?.entry?.pronunciation.orEmpty() else reading, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.alignByBaseline())
             }
             // A set expression: said before its meaning, since it is not read word by word.
             idiomKind(entry?.gloss)?.let {
@@ -441,6 +479,7 @@ internal fun WordSheet(
                 Text(aiExpression, style = MaterialTheme.typography.titleMedium, fontFamily = WordFont)
             }
             MeaningSummary(primaryMeaning, russian, hint.contextual, own?.first, hint.russian)
+            controls()
             if (zh != null && shownWord.any { it.isHan() } || japaneseWriting) {
                 TextButton(onClick = { writing = true }) {
                     Icon(LexiconIcons.Pen, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -468,9 +507,12 @@ internal fun WordSheet(
                 Doubts.correct(context,word,sentence,value,scope)
                 if (value.isNotEmpty()) ReadingChecks.record(context,ReadingChecks.Event.CORRECT)
             } }
-            Panel(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
+            if (focus != null) DictionaryFocus(focus, hint, otherExample, compact = false)
+            else Panel(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
                 Text(sentence, Modifier.padding(14.dp), fontFamily = WordFont, style = MaterialTheme.typography.titleMedium)
             }
+            Text("Произношение · Android", style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 OutlinedButton(onClick = { speaker.speak(word, STUDY_LANGUAGE) }) {
                     Icon(LexiconIcons.Volume, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Слово")
@@ -480,6 +522,10 @@ internal fun WordSheet(
                 }
             }
             if (onReadFromHere != null) {
+                if (!bookVoiceLabel.isNullOrBlank()) {
+                    Text("Книга · $bookVoiceLabel", style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 OutlinedButton(onClick = onReadFromHere, modifier = Modifier.fillMaxWidth()) {
                     Icon(LexiconIcons.Play, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
@@ -491,9 +537,9 @@ internal fun WordSheet(
                 shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.inverseSurface,
                 contentColor = MaterialTheme.colorScheme.inverseOnSurface,
-                modifier = Modifier.fillMaxWidth().height(56.dp)
+                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
             ) {
-                Box(contentAlignment = Alignment.Center) {
+                Box(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), contentAlignment = Alignment.Center) {
                     Text(if (saving) "Сохраняю…" else if (sameSense) "Добавить пример к карточке"
                         else if (isSaved) "Сохранить отдельное значение" else if (aiExpression != null) "Сохранить выражение в карточки" else "Сохранить в карточки", style = MaterialTheme.typography.titleMedium)
                 }
@@ -522,11 +568,11 @@ internal fun WordSheet(
                 Text(if (details) "Скрыть разбор и словарь" else "Разбор и словарь")
             }
             if (details) {
-                if (canMark && knownReason != null) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                if (markable && knownReason != null) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(knownReason.replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (mark?.source == ReaderViewModel.UNKNOWN || mark?.source == "manual") {
+                        if (mark?.source == ReaderViewModel.UNKNOWN || mark?.source == "manual" || mark?.source == MEANING_ONLY) {
                             TextButton(onClick = { onClearKnown(cardWord) }, contentPadding = PaddingValues(horizontal = 8.dp)) {
                                 Text("Сбросить", style = MaterialTheme.typography.bodySmall)
                             }

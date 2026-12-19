@@ -55,7 +55,7 @@ data class LanguageInfo(
     val markers: Set<String> = emptySet(),
     /** Text written for the appearance preview, in this language. */
     val appearanceSample: String = "Aa",
-    /** Words marked as saved in the appearance preview. */
+    /** Words treated as familiar in the appearance preview. */
     val appearanceKnownWords: Set<String> = emptySet()
 ) {
     val locale: Locale get() = Locale.forLanguageTag(tag)
@@ -205,7 +205,7 @@ object Languages {
         legacyCharset = "GB18030",
         ownsWord = { w -> w.any { it.isHan() } },
         bookAdjective = "китайскую",
-        appearanceSample = "那天晚上一直在下雨。街灯很暗，他站在门口，等一个不会来的人。",
+        appearanceSample = "门口的街灯很暗。",
         appearanceKnownWords = setOf("门口")
     )
 
@@ -224,7 +224,7 @@ object Languages {
         bookAdjective = "испанскую",
         markers = setOf("de", "la", "que", "el", "en", "y", "los", "se", "del", "las", "un", "por", "con", "no", "una",
             "su", "para", "es", "al", "lo", "como", "más", "pero", "sus", "le", "ya", "o", "fue", "este", "ha", "sí", "porque"),
-        appearanceSample = "Aquella noche no dejó de llover. La farola daba poca luz, y él esperaba en la puerta a alguien que no iba a venir.",
+        appearanceSample = "La farola ilumina la puerta cada noche.",
         appearanceKnownWords = setOf("puerta")
     )
 
@@ -237,7 +237,7 @@ object Languages {
         legacyCharset = "windows-1252", ownsWord = SPANISH.ownsWord, bookAdjective = "английскую",
         markers = setOf("the", "and", "of", "to", "in", "is", "was", "it", "that", "he", "for", "with", "as", "on",
             "his", "at", "by", "be", "this", "had", "not", "are", "but", "from", "they", "you", "she", "we", "have", "were"),
-        appearanceSample = "That night the rain did not stop. He stood by the door, waiting for someone who would never come.",
+        appearanceSample = "At night, I stood by the door, waiting.",
         appearanceKnownWords = setOf("door")
     )
 
@@ -250,7 +250,7 @@ object Languages {
         legacyCharset = "Shift_JIS",
         ownsWord = { w -> w.any(com.hanreader.app.ja.JaScript::isJapanese) },
         bookAdjective = "японскую",
-        appearanceSample = "その夜は雨がずっと降っていた。街灯は暗く、彼は来るはずのない人を戸口で待っていた。",
+        appearanceSample = "雨の夜、街灯が光る。",
         appearanceKnownWords = setOf("雨")
     )
 

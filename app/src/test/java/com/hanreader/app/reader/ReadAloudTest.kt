@@ -46,6 +46,9 @@ class ReadAloudTest {
     @Test fun kokoroErrorsNeverEchoNetworkData() {
         assertFalse(Kokoro.httpError(401).retry)
         assertTrue(Kokoro.httpError(503).retry)
+        assertTrue(Kokoro.httpError(429).reason.contains("лимит"))
+        assertTrue(Kokoro.httpError(429).reason.contains("очередь"))
+        assertTrue(Kokoro.httpError(502).reason.contains("Kokoro"))
         assertTrue(Kokoro.failure(java.net.SocketTimeoutException()).retry)
         assertFalse(Kokoro.failure(java.io.IOException("secret")).reason.contains("secret"))
     }
@@ -70,6 +73,8 @@ class ReadAloudTest {
             assertTrue(reader.active)
             assertFalse(reader.playing)
             assertTrue(reader.message.contains("языка"))
+            assertTrue(reader.canRetry)
+            assertEquals("Kokoro · Alloy", reader.bookSource)
             reader.resume()
             assertFalse(reader.playing)
             assertEquals(0, reader.position)
@@ -78,6 +83,8 @@ class ReadAloudTest {
             reader.voiceChanged()
             reader.resume()
             assertTrue(reader.message.contains("Android"))
+            assertFalse(reader.canRetry)
+            assertEquals("Kokoro · Alloy → Android", reader.bookSource)
             assertEquals("Android", reader.voiceStatus)
             reader.next()
             assertTrue(reader.utteranceId.startsWith("net-"))
@@ -93,12 +100,15 @@ class ReadAloudTest {
     @Test
     fun switchingLanguagesRestoresEachPlayersSettings() {
         ReadAloud(app, trackAudio = false, language = Languages.SPANISH).let { spanish ->
+            assertTrue(spanish.followVoice)
+            spanish.changeFollow(false)
             spanish.changeRate(1.2f)
             spanish.changePractice(SpeechMode.SINGLE, repetitions = 5, pauseSeconds = 2, repeatPauseSeconds = 3)
             spanish.toggleRepeat()
             spanish.close()
         }
         ReadAloud(app, trackAudio = false, language = Languages.CHINESE).let { chinese ->
+            assertTrue(chinese.followVoice)
             assertEquals(1.0f, chinese.rate, 0.001f)
             assertFalse(chinese.repeat)
             chinese.changeRate(0.8f)
@@ -106,6 +116,7 @@ class ReadAloudTest {
             chinese.close()
         }
         ReadAloud(app, trackAudio = false, language = Languages.SPANISH).let { spanish ->
+            assertFalse(spanish.followVoice)
             assertEquals(1.2f, spanish.rate, 0.001f)
             assertEquals(SpeechMode.SINGLE, spanish.mode)
             assertTrue(spanish.repeat)

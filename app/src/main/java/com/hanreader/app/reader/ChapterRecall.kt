@@ -2,7 +2,7 @@ package com.hanreader.app.reader
 
 /** Actions taken explicitly in the summary. Practice never produces any of these decisions. */
 internal enum class SummaryDecision(val label: String) {
-    KNOWN("Знаю"), NEEDS_HELP("Не знаю"), SAVED("В карточках")
+    KNOWN("Знаю"), NEEDS_HELP("Не знаю"), SAVED("Карточка создана"), EXISTING("Пример в существующей карточке")
 }
 
 /** The summary and the optional practice share the same answers for this chapter. */

@@ -2,7 +2,9 @@ package com.hanreader.app.reader
 
 import android.media.MediaDataSource
 import android.media.MediaPlayer
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.ui.Alignment
 import androidx.lifecycle.Lifecycle
@@ -21,6 +23,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
 import com.hanreader.app.ai.AmautaDevice
 import com.hanreader.app.lang.Languages
 
@@ -37,6 +44,7 @@ fun VoiceDialog(onDismiss: () -> Unit, onChanged: () -> Unit = {}, onPreview: ()
     var preview by remember { mutableStateOf<String?>(null) }
     var playing by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
+    var statusVoice by remember { mutableStateOf<String?>(null) }
     var clearing by remember { mutableStateOf(false) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle) {
@@ -48,6 +56,8 @@ fun VoiceDialog(onDismiss: () -> Unit, onChanged: () -> Unit = {}, onPreview: ()
     }
     LaunchedEffect(clearing) {
         if (!clearing) return@LaunchedEffect
+        statusVoice = null
+        status = ""
         val ok = withContext(Dispatchers.IO) { Kokoro.clearCache(app) }
         status = if (ok) "Кэш озвучки очищен" else "Не удалось полностью очистить кэш"
         clearing = false
@@ -56,6 +66,7 @@ fun VoiceDialog(onDismiss: () -> Unit, onChanged: () -> Unit = {}, onPreview: ()
         val voice = preview ?: return@LaunchedEffect
         playing = false
         status = ""
+        statusVoice = voice
         try {
             val audio = withContext(Dispatchers.IO) {
                 Kokoro.audio(app, voice, Kokoro.sample(language)) { isActive }
@@ -72,8 +83,11 @@ fun VoiceDialog(onDismiss: () -> Unit, onChanged: () -> Unit = {}, onPreview: ()
     AlertDialog(onDismissRequest = onDismiss,
         title = { Text("Озвучка · ${language.title}") },
         text = {
-            Column {
-                androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth()) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Книга и аудирование · " + Kokoro.Choice(mode, selected).bookLabel(),
+                    style = MaterialTheme.typography.titleSmall)
+                Text("Словарь и карточки · Android", style = MaterialTheme.typography.bodyMedium)
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     for (option in Kokoro.Mode.entries) {
                         FilterChip(selected = mode == option,
                             enabled = option == Kokoro.Mode.ANDROID || paired && voices.isNotEmpty(),
@@ -82,50 +96,54 @@ fun VoiceDialog(onDismiss: () -> Unit, onChanged: () -> Unit = {}, onPreview: ()
                     }
                 }
                 Text(when (mode) {
-                    Kokoro.Mode.ANDROID -> "Только системная озвучка. Для работы без сети скачай голос на телефон."
-                    Kokoro.Mode.STRICT -> "Строгий режим. При сбое Kokoro чтение остановится на текущем предложении без перехода на Android."
-                    Kokoro.Mode.AUTO -> "При сбое Android дочитает предложение. Со следующего снова попробуем Kokoro."
+                    Kokoro.Mode.ANDROID -> "Для чтения без сети скачай системный голос на телефон."
+                    Kokoro.Mode.STRICT -> "Строгий режим. При сбое чтение остановится на текущей фразе. Можно повторить без перехода на Android."
+                    Kokoro.Mode.AUTO -> "Если Kokoro недоступен, Android дочитает фразу. На следующей снова попробуем Kokoro."
                 }, style = MaterialTheme.typography.bodySmall)
-                if (!paired) Text("Для Kokoro подключи устройство в библиотеке через «Сервер Amauta».")
+                if (!paired) Text("Для Kokoro подключи телефон в настройках «Сервер Amauta».")
                 if (mode != Kokoro.Mode.ANDROID && paired) {
-                    Text("Kokoro · " + selected.orEmpty().substringAfter('_').replaceFirstChar { it.uppercase() })
-                    if (status.isNotEmpty()) Text(status)
-                    Column(Modifier.verticalScroll(rememberScrollState())) {
-                        Text("На amauta.saintjust.space отправляется текущее и до двух следующих предложений. «Слушать» использует пробную фразу и не меняет выбор.",
-                            style = MaterialTheme.typography.bodySmall)
-                        for (voice in voices) {
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                TextButton(onClick = { selected = voice; status = ""; preview = null }, modifier = Modifier.weight(1f)) {
-                                    val accent = when (voice.first()) { 'a' -> "США"; 'b' -> "Британия"; else -> "Kokoro" }
-                                    val label = "$accent · " + voice.substringAfter('_').replaceFirstChar { it.uppercase() }
-                                    Text(if (voice == selected) "✓ $label" else label)
-                                }
-                                TextButton(
-                                    enabled = !clearing && (preview == null || preview == voice),
-                                    onClick = {
-                                        if (preview == voice) preview = null else {
-                                            onPreview()
-                                            preview = voice
-                                        }
-                                    }
-                                ) {
-                                    Text(when {
-                                        preview != voice -> "Слушать"
-                                        playing -> "Стоп"
-                                        else -> "Отмена"
-                                    })
-                                }
+                    Text("На amauta.saintjust.space отправляется текущее и до двух следующих предложений. «Слушать» использует пробную фразу и не меняет выбор.",
+                        style = MaterialTheme.typography.bodySmall)
+                    for (voice in voices) {
+                        val accent = when (voice.first()) { 'a' -> "США"; 'b' -> "Британия"; else -> "Kokoro" }
+                        val label = "$accent · " + voice.substringAfter('_').replaceFirstChar { it.uppercase() }
+                        val failed = status.isNotEmpty() && statusVoice == voice
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(onClick = { selected = voice; status = ""; preview = null }, modifier = Modifier.weight(1f)) {
+                                Text(if (voice == selected) "✓ $label" else label)
                             }
+                            val action = when {
+                                failed -> "Повторить"
+                                preview != voice -> "Слушать"
+                                playing -> "Стоп"
+                                else -> "Отмена"
+                            }
+                            TextButton(
+                                modifier = Modifier.semantics { contentDescription = "$action · $label" },
+                                enabled = !clearing && (preview == null || preview == voice),
+                                onClick = {
+                                    if (preview == voice) preview = null else {
+                                        onPreview()
+                                        status = ""
+                                        playing = false
+                                        preview = voice
+                                    }
+                                }
+                            ) { Text(action) }
                         }
-                        TextButton(enabled = preview == null && !clearing, onClick = { clearing = true }) {
-                            Text(if (clearing) "Очистка…" else "Очистить кэш Kokoro (до 64 МБ)")
-                        }
+                        if (failed) Text(status, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                            color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    }
+                    TextButton(enabled = preview == null && !clearing, onClick = { clearing = true }) {
+                        Text(if (clearing) "Очистка…" else "Очистить кэш Kokoro (до 64 МБ)")
                     }
                 }
+                if (status.isNotEmpty() && statusVoice == null) Text(status)
             }
         },
-        confirmButton = { TextButton(onClick = {
+        confirmButton = { TextButton(enabled = mode == Kokoro.Mode.ANDROID || paired && selected != null, onClick = {
             if (mode != Kokoro.Mode.ANDROID && !AmautaDevice.paired(app)) {
+                statusVoice = null
                 status = "Требуется подключение к серверу Amauta"
                 return@TextButton
             }

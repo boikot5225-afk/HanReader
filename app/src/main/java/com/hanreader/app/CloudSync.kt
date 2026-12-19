@@ -36,7 +36,7 @@ private fun appearanceType(key: String): Char? {
     val field = key.substringAfter('.')
     if (field != key && ReadingProfile.entries.none { it.name == key.substringBefore('.') }) return null
     return when {
-        field in flags || key in setOf("indent","volumeKeys","keepScreenOn") -> 'b'
+        field in flags || key in setOf("indent","volumeKeys","keepScreenOn","highContrastHints") -> 'b'
         field in localStrings || key in strings -> 's'
         field == "recommendedPerChapter" || key in setOf("fontSize","paragraphSpacing","margin") -> 'i'
         key in setOf("lineSpacing","pinyinScale","glossScale","brightness") -> 'f'
@@ -160,7 +160,10 @@ internal class CloudSync(
     }
 
     private suspend fun writeSnapshot(file: File) {
-        val values = app.getSharedPreferences("reader_appearance",0).all.filterKeys { appearanceType(it)!=null }
+        val values = app.getSharedPreferences("reader_appearance",0).all.filter { (key, value) ->
+            // Older clients reject unknown fields. Keep default snapshots backwards compatible.
+            appearanceType(key) != null && (key != "highContrastHints" || value != false)
+        }
         val appearance = JSONObject(values.toSortedMap()).toString()
         validateAppearance(appearance)
         val data = snapshot(app,0L).copy(appearanceJson=appearance)

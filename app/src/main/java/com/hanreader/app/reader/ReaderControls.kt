@@ -8,9 +8,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -130,11 +132,13 @@ internal fun ReaderClock(modifier: Modifier = Modifier) {
 
 /** «← Вернуться» after a jump by contents, search, bookmark or slider. */
 @Composable
-internal fun ReturnPill(onReturn: () -> Unit, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
+internal fun ReturnPill(onReturn: () -> Unit, onDismiss: () -> Unit, modifier: Modifier = Modifier, section: Int? = null) {
     val scheme = MaterialTheme.colorScheme
     Surface(modifier = modifier, shape = RoundedCornerShape(24.dp), color = scheme.inverseSurface, contentColor = scheme.inverseOnSurface, shadowElevation = 4.dp) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onReturn) { Text("← Вернуться", color = scheme.inverseOnSurface) }
+            TextButton(onClick = onReturn, modifier = Modifier.weight(1f, fill = false)) {
+                Text(if (section == null) "← Вернуться" else "← Вернуться · § $section", color = scheme.inverseOnSurface)
+            }
             IconButton(onClick = onDismiss) { Icon(LexiconIcons.Close, contentDescription = "Не возвращаться", tint = scheme.inverseOnSurface, modifier = Modifier.size(18.dp)) }
         }
     }
@@ -145,9 +149,13 @@ internal fun ReturnPill(onReturn: () -> Unit, onDismiss: () -> Unit, modifier: M
 internal fun HardChapterPill(percent: Int, onPrepare: () -> Unit, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
     Surface(modifier = modifier, shape = RoundedCornerShape(24.dp), color = scheme.inverseSurface, contentColor = scheme.inverseOnSurface, shadowElevation = 4.dp) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 16.dp)) {
-            Text("Трудная глава: знакомо $percent%", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f, fill = false))
-            TextButton(onClick = onPrepare) { Text("Подготовиться", color = scheme.inverseOnSurface, fontWeight = FontWeight.SemiBold) }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onPrepare, modifier = Modifier.weight(1f, fill = false)) {
+                Column {
+                    Text("Знакомо $percent%", style = MaterialTheme.typography.bodyMedium, color = scheme.inverseOnSurface)
+                    Text("Подготовиться", color = scheme.inverseOnSurface, fontWeight = FontWeight.SemiBold)
+                }
+            }
             IconButton(onClick = onDismiss) { Icon(LexiconIcons.Close, contentDescription = "Скрыть", tint = scheme.inverseOnSurface, modifier = Modifier.size(18.dp)) }
         }
     }
@@ -203,7 +211,10 @@ internal fun ReaderBottomPanel(
     onNextChapter: () -> Unit,
     onToc: () -> Unit,
     onPrepare: () -> Unit,
-    onListening: (() -> Unit)? = null
+    onListening: (() -> Unit)? = null,
+    bookVoiceLabel: String? = null,
+    onScene: (() -> Unit)? = null,
+    onRecording: (() -> Unit)? = null
 ) {
     val scheme = MaterialTheme.colorScheme
     var dragging by remember { mutableStateOf<Float?>(null) }
@@ -215,16 +226,19 @@ internal fun ReaderBottomPanel(
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         HorizontalDivider(color = scheme.outlineVariant)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            val shown = (dragging?.toInt() ?: progress.position) + 1
+        val compact = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp /
+            androidx.compose.ui.platform.LocalDensity.current.fontScale < 300
+        val shown = (dragging?.toInt() ?: progress.position) + 1
+        val position = if (progress.pages) "стр. $shown/${progress.count}" else "абзац $shown/${progress.count}"
+        val section = "Раздел ${chapterIndex + 1}/$chapterCount"
+        val remaining = if (progress.minutesLeft > 0) "≈ ${progress.minutesLeft} мин" else ""
+        if (compact) {
+            Text("$section · $position", style = MaterialTheme.typography.bodyMedium)
+            ReadingProfileMenu(appearance.profile)
+        } else Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(
-                    "Раздел ${chapterIndex + 1} из $chapterCount · " + (if (progress.pages) "стр. $shown из ${progress.count}" else "абзац $shown из ${progress.count}"),
-                    style = MaterialTheme.typography.bodyMedium
-                )
-                if (progress.minutesLeft > 0) {
-                    Text("≈ ${progress.minutesLeft} мин", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
-                }
+                Text("$section · $position", style = MaterialTheme.typography.bodyMedium)
+                if (remaining.isNotEmpty()) Text(remaining, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
             }
             ReadingProfileMenu(appearance.profile, Modifier.weight(1f))
         }
@@ -237,11 +251,12 @@ internal fun ReaderBottomPanel(
             )
         }
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onPrevChapter, enabled = chapterIndex > 0) { Text("← Раздел") }
+            TextButton(onClick = onPrevChapter, enabled = chapterIndex > 0) { Text(if (compact) "←" else "← Раздел", Modifier.semantics { contentDescription = "Предыдущий раздел" }) }
             Spacer(Modifier.weight(1f))
-            TextButton(onClick = onToc) { Text("Оглавление") }
+            if (compact) IconButton(onClick = onToc) { Icon(LexiconIcons.ListBullets, "Оглавление") }
+            else TextButton(onClick = onToc) { Text("Оглавление") }
             Spacer(Modifier.weight(1f))
-            TextButton(onClick = onNextChapter, enabled = chapterIndex < chapterCount - 1) { Text("Раздел →") }
+            TextButton(onClick = onNextChapter, enabled = chapterIndex < chapterCount - 1) { Text(if (compact) "→" else "Раздел →", Modifier.semantics { contentDescription = "Следующий раздел" }) }
         }
         if (coverage != null && coverage.total > 0) {
             Text("Знакомо ${coverage.percent}% · незнакомых слов: ${coverage.unknownDistinct}",
@@ -251,8 +266,15 @@ internal fun ReaderBottomPanel(
             if (onListening != null) TextButton(onClick = onListening) {
                 Icon(LexiconIcons.Headphones, null, Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Аудирование")
+                Column {
+                    Text("Аудирование")
+                    if (bookVoiceLabel != null) Text(bookVoiceLabel, style = MaterialTheme.typography.labelSmall)
+                }
             }
+            if (onRecording != null) TextButton(onClick = onRecording) {
+                Text("Слушать запись без текста")
+            }
+            if (onScene != null) TextButton(onClick = onScene) { Text("Разобрать сцену") }
             if (coverage != null && coverage.unknownDistinct > 0) TextButton(onClick = onPrepare) { Text("Подготовиться") }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -286,41 +308,65 @@ internal fun ReaderTopBar(
     bookmarked: Boolean = false,
     onBookmark: () -> Unit = {},
     reading: Boolean = false,
-    onReadAloud: () -> Unit = {}
+    onReadAloud: () -> Unit = {},
+    voiceNav: VoiceNavigation? = null,
+    onCollapse: (() -> Unit)? = null
 ) {
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        IconButton(onClick = onBack) { Icon(LexiconIcons.Back, contentDescription = "Назад в библиотеку") }
-        Column(Modifier.weight(1f).clickable(onClick = onToc).padding(vertical = 4.dp)) {
-            Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(
-                subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+    val narrow = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp /
+        androidx.compose.ui.platform.LocalDensity.current.fontScale < 270
+    var voices by remember { mutableStateOf(false) }
+    if (voices && voiceNav != null) ReaderVoiceSettings(voiceNav.reader, voiceNav.playback) { voices = false }
+    Column {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack) { Icon(LexiconIcons.Back, contentDescription = "Назад в библиотеку") }
+            if (narrow && onCollapse != null) {
+                IconButton(onClick = onCollapse) { Icon(LexiconIcons.Close, "Скрыть меню") }
+                Spacer(Modifier.weight(1f))
+            } else Column(Modifier.weight(1f).clickable(onClick = onToc).padding(vertical = 4.dp)) {
+                Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            IconButton(onClick = onBookmark) {
+                Icon(
+                    if (bookmarked) LexiconIcons.BookmarkFilled else LexiconIcons.BookmarkLine,
+                    contentDescription = if (bookmarked) "Убрать закладку" else "Добавить закладку",
+                    tint = if (bookmarked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                )
+            }
+            IconButton(onClick = onToc) { Icon(LexiconIcons.ListBullets, contentDescription = "Оглавление, закладки, поиск") }
+            if (com.hanreader.app.lang.Languages.current.readingTitle != null) PinyinMenu(pinyinMode, onPinyin)
+            TextButton(onClick = onAppearance) {
+                Text("Aa", fontFamily = WordFont, color = if (appearanceOpen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+            }
         }
-        IconButton(onClick = onReadAloud) {
-            Icon(
-                LexiconIcons.Headphones,
-                contentDescription = if (reading) "Остановить чтение вслух" else "Читать вслух",
-                tint = if (reading) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-            )
-        }
-        IconButton(onClick = onBookmark) {
-            Icon(
-                if (bookmarked) LexiconIcons.BookmarkFilled else LexiconIcons.BookmarkLine,
-                contentDescription = if (bookmarked) "Убрать закладку" else "Добавить закладку",
-                tint = if (bookmarked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-            )
-        }
-        IconButton(onClick = onToc) { Icon(LexiconIcons.ListBullets, contentDescription = "Оглавление, закладки, поиск") }
-        if (com.hanreader.app.lang.Languages.current.readingTitle != null) PinyinMenu(pinyinMode, onPinyin)
-        TextButton(onClick = onAppearance) {
-            Text("Aa", fontFamily = WordFont, color = if (appearanceOpen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onReadAloud, modifier = Modifier.weight(1f)) {
+                Icon(if (reading) LexiconIcons.Close else LexiconIcons.Headphones, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Column {
+                    Text(if (reading) "Остановить чтение вслух" else "Читать вслух")
+                    if (voiceNav != null) Text(voiceNav.bookSource, style = MaterialTheme.typography.labelSmall)
+                }
+            }
+            if (voiceNav != null) {
+                TextButton(onClick = { voices = true }) {
+                    Icon(LexiconIcons.Settings, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Голос")
+                }
+            }
+            if (!narrow && onCollapse != null) {
+                IconButton(onClick = onCollapse) { Icon(LexiconIcons.Close, "Скрыть меню") }
+            }
         }
     }
 }
@@ -328,11 +374,14 @@ internal fun ReaderTopBar(
 @Composable
 private fun PinyinMenu(mode: PinyinMode, onPick: (PinyinMode) -> Unit) {
     var open by remember { mutableStateOf(false) }
+    val large = androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.45f
     Box {
-        TextButton(onClick = { open = true }) {
+        TextButton(onClick = { open = true }, modifier = Modifier.semantics {
+            stateDescription = mode.title
+        }, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp)) {
             Text(
                 // Japanese: furigana, «ふり».
-                (if (com.hanreader.app.lang.Languages.current == com.hanreader.app.lang.Languages.JAPANESE) "ふり" else "pīn") + when (mode) {
+                (if (com.hanreader.app.lang.Languages.current == com.hanreader.app.lang.Languages.JAPANESE) "ふり" else "pīn") + if (large) "" else when (mode) {
                     PinyinMode.ALL, PinyinMode.OFF -> ""
                     PinyinMode.UNKNOWN -> "·?"
                     PinyinMode.RECOMMENDED -> "·★"
@@ -398,12 +447,12 @@ internal fun ChapterFooter(
 /** Playback controls in the reader's reserved header. */
 @Composable
 internal fun ReadAloudBar(r: ReadAloud, onSeek: () -> Unit, modifier: Modifier = Modifier,
-                         onListening: (() -> Unit)? = null) {
+                         onListening: (() -> Unit)? = null, voiceNav: VoiceNavigation? = null) {
     var voiceMenu by remember { mutableStateOf(false) }
     var practiceMenu by remember { mutableStateOf(false) }
     if (voiceMenu) ReaderVoiceSettings(r) { voiceMenu = false }
     if (practiceMenu) ReadAloudPracticeDialog(r, onDismiss = { practiceMenu = false },
-        onVoice = { practiceMenu = false; voiceMenu = true }, onListening = onListening)
+        onVoice = { practiceMenu = false; voiceMenu = true }, onListening = onListening, voiceNav = voiceNav)
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
@@ -411,56 +460,80 @@ internal fun ReadAloudBar(r: ReadAloud, onSeek: () -> Unit, modifier: Modifier =
         tonalElevation = 6.dp,
         shadowElevation = 6.dp
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { r.previous(); onSeek() }) { Icon(LexiconIcons.SkipBack, contentDescription = "Предыдущее предложение") }
-            IconButton(onClick = { if (r.playing) r.pause() else r.resume() }) {
-                Icon(if (r.playing) LexiconIcons.Pause else LexiconIcons.Play,
-                    contentDescription = when {
-                        r.playing -> "Пауза"
-                        r.sentenceFinished -> "Воспроизвести следующее предложение"
-                        else -> "Продолжить"
-                    }, tint = MaterialTheme.colorScheme.primary)
-            }
-            IconButton(onClick = { r.next(); onSeek() }) { Icon(LexiconIcons.SkipForward, contentDescription = "Следующее предложение") }
-            IconButton(onClick = r::toggleRepeat) {
-                Icon(LexiconIcons.Repeat,
-                    contentDescription = if (r.repeat) "Повтор предложения включён" else "Повторять предложение",
-                    tint = if (r.repeat) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
-            }
-            Spacer(Modifier.weight(1f))
-            TextButton(onClick = { practiceMenu = true }) {
-                Icon(LexiconIcons.Settings, contentDescription = "Настройки озвучки", modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                val left = sleepMinutesLeft(r)
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(if (r.practicePause) "Пауза" else "${r.voiceStatus} · ${speechRateLabel(r.rate)}", style = MaterialTheme.typography.labelSmall, maxLines = 1)
-                    Text(
-                        "${(r.position + 1).coerceAtMost(r.total)}/${r.total}" + when {
-                            left != null -> " · сон $left′"
-                            r.sleepMinutes == ReadAloud.SLEEP_CHAPTER -> " · сон ⏹"
-                            else -> ""
-                        },
-                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            // Keep pause, settings and stop reachable. Repeat also lives in settings.
+            val fontScale = androidx.compose.ui.platform.LocalDensity.current.fontScale
+            val compact = maxWidth < 380.dp || fontScale > 1.2f
+            val inlineRepeat = maxWidth >= 336.dp && (fontScale <= 1.2f || maxWidth >= 400.dp)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { r.previous(); onSeek() }) { Icon(LexiconIcons.SkipBack, contentDescription = "Предыдущее предложение") }
+                IconButton(onClick = { if (r.playing) r.pause() else r.resume() }) {
+                    Icon(if (r.playing) LexiconIcons.Pause else LexiconIcons.Play,
+                        contentDescription = when {
+                            r.playing -> "Пауза"
+                            r.canRetry -> "Повторить озвучку"
+                            r.sentenceFinished -> "Воспроизвести следующее предложение"
+                            else -> "Продолжить"
+                        }, tint = MaterialTheme.colorScheme.primary)
                 }
+                IconButton(onClick = { r.next(); onSeek() }) { Icon(LexiconIcons.SkipForward, contentDescription = "Следующее предложение") }
+                if (inlineRepeat) IconButton(onClick = r::toggleRepeat) {
+                    Icon(LexiconIcons.Repeat,
+                        contentDescription = if (r.repeat) "Повтор предложения включён" else "Повторять предложение",
+                        tint = if (r.repeat) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
+                }
+                TextButton(onClick = { practiceMenu = true }, modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 4.dp)) {
+                    Icon(LexiconIcons.Settings, contentDescription = "Настройки озвучки", modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    val left = sleepMinutesLeft(r)
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        val status = when {
+                            r.practicePause -> "Пауза"
+                            compact -> r.voiceStatus
+                            else -> "${r.voiceStatus} · ${speechRateLabel(r.rate)}"
+                        }
+                        Text(status, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (fontScale <= 1.35f) Text(
+                            "${(r.position + 1).coerceAtMost(r.total)}/${r.total}" + when {
+                                left != null -> " · сон $left′"
+                                r.sleepMinutes == ReadAloud.SLEEP_CHAPTER -> " · сон ⏹"
+                                else -> ""
+                            },
+                            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                IconButton(onClick = r::stop) { Icon(LexiconIcons.Close, contentDescription = "Остановить чтение") }
             }
-            IconButton(onClick = r::stop) { Icon(LexiconIcons.Close, contentDescription = "Остановить чтение") }
         }
     }
 }
 
 
 @Composable
-internal fun ReaderVoiceSettings(r: ReadAloud, onClose: () -> Unit) {
+internal fun ReaderVoiceSettings(
+    r: ReadAloud,
+    playback: com.hanreader.app.media.MediaPlayback? = null,
+    onClose: () -> Unit
+) {
+    var resumeRecording by remember(playback) { mutableStateOf(false) }
     var resumeAfterPreview by remember(r) { mutableStateOf(false) }
     VoiceDialog(
         onDismiss = {
             onClose()
             if (resumeAfterPreview && r.active && !r.playing) r.resume()
+            if (resumeRecording && !r.active && playback?.ready == true) playback.play()
+            resumeRecording = false
             resumeAfterPreview = false
         },
         onChanged = r::voiceChanged,
         onPreview = {
+            if (playback?.playing == true) {
+                playback.pause()
+                resumeRecording = true
+            }
             if (r.playing) {
                 r.pause()
                 resumeAfterPreview = true

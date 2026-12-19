@@ -85,7 +85,10 @@ internal object Kokoro {
     fun httpError(code: Int) = when (code) {
         401, 403 -> Failure("доступ отклонён ($code). Подключи устройство заново")
         400, 413, 422 -> Failure("сервер отклонил голос или текст ($code)")
-        429, 503 -> Failure("сервер занят ($code)", true)
+        429 -> Failure("очередь заполнена или достигнут лимит ($code). Проверь расход в кабинете", true)
+        502 -> Failure("сервер Amauta не получил звук от Kokoro ($code)", true)
+        503 -> Failure("сервер занят ($code). Повтори чуть позже", true)
+        504 -> Failure("сервер не успел обработать фразу ($code)", true)
         else -> Failure("ошибка сервера HTTP $code", code in 500..599)
     }
 
@@ -93,6 +96,7 @@ internal object Kokoro {
         is Failure -> e
         is java.net.SocketTimeoutException -> Failure("истекло время ожидания", true)
         is java.net.UnknownHostException -> Failure("адрес сервера недоступен. Проверь сеть", true)
+        is java.net.ConnectException -> Failure("нет связи с сервером Amauta. Проверь сеть", true)
         is javax.net.ssl.SSLException -> Failure("ошибка защищённого соединения")
         is java.io.IOException -> Failure("соединение с сервером прервано", true)
         else -> Failure("не удалось получить аудио")

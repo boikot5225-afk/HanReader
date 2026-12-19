@@ -51,12 +51,72 @@ class TransferFlowTest {
         tap(label)
     }
 
+    @Test fun postponingLeavesTheFirstAttemptUntouchedAndHidesTheScene() {
+        val before = dueForWeek()
+        val task = transferScenario(id)
+        openList(before)
+        choose("Новая ситуация")
+        compose.onNodeWithText(task.scene.text).assertDoesNotExist()
+        compose.onNodeWithText(task.meaning).assertDoesNotExist()
+        compose.onNodeWithText("Позже").performClick()
+        compose.runOnIdle { assertEquals(before, progress()[id]) }
+        choose("Новая ситуация")
+        compose.onNodeWithText("Открыть фразу").performClick()
+        compose.onNodeWithText(task.scene.text).assertExists()
+        compose.runOnIdle { assertTrue(progress()[id].opened) }
+    }
+
+    @Test fun chapterPromptDelaysTheSourceAndGradingUntilSenseConfirmation() {
+        val item = TransferBank.byId(id)!!
+        val prompt = RecallPrompt("会议推迟了。", 2..3, item.meaning, item.reading, MeaningSource.USER)
+        val trial = Trial(SenseProgress(), true, System.currentTimeMillis())
+        compose.setContent { MaterialTheme { TransferSession(item, trial, {}, prompt) } }
+        compose.onNodeWithText(item.practice.text).assertExists()
+        compose.onNodeWithText(prompt.sentence).assertDoesNotExist()
+        compose.onNodeWithText(item.meaning).assertDoesNotExist()
+        tap("Вспомнил")
+        tap(item.practice.correct)
+        tap(item.meaning)
+        compose.onNodeWithText(prompt.sentence).assertExists()
+        compose.runOnIdle { assertTrue(progress().senses.isEmpty()) }
+        tap("Да, тот же смысл")
+        compose.runOnIdle {
+            assertEquals(Round.DELAYED, progress()[id].round)
+            assertEquals(trial.now + 7 * TRANSFER_DAY, progress()[id].due)
+            assertFalse(TransferStore.export(app).contains(prompt.sentence))
+        }
+        tap("Результаты практики")
+        compose.onNodeWithText("Понимание и перенос").assertExists()
+    }
+
+    @Test fun personalRevelationCannotCountAsUnaidedRecallOrAWeekTrial() {
+        val pair = BookPair(
+            BookExample("a".repeat(64), "推迟", "tuīchí", "отложить", "会议推迟了。", 2..3),
+            BookExample("b".repeat(64), "推迟", "tuīchí", "отложить", "考试推迟了。", 2..3)
+        )
+        compose.setContent { MaterialTheme { BookTransferTask(language, pair, emptyMap(), emptySet()) } }
+        compose.onNodeWithText(pair.earlier.sentence).assertExists()
+        compose.onNodeWithText(pair.later.sentence).assertDoesNotExist()
+        compose.onNodeWithText("отложить", substring = true).assertDoesNotExist()
+        tap("Не помню")
+        compose.onNodeWithText(pair.later.sentence).assertExists()
+        compose.onNodeWithText("Да, вспомнил верно").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(BookResult.VIEWED, progress().books.getValue(pair.id).result) }
+        tap("Да, нужна подсказка")
+        compose.runOnIdle {
+            assertEquals(BookResult.HELP, progress().books.getValue(pair.id).result)
+            assertTrue(progress().senses.isEmpty())
+            assertFalse(TransferStore.export(app).contains("отложить"))
+        }
+    }
+
     @Test fun closedReadingAidStillCountsAndResultSurvivesBackup() {
         val item = TransferBank.byId(id)!!
         val task = transferScenario(id)
         openList(dueForWeek())
         compose.onNodeWithText("Выразить мысль").assertDoesNotExist()
         choose("Новая ситуация")
+        compose.onNodeWithText("Открыть фразу").performClick()
         compose.onNodeWithText(task.scene.text).assertExists()
         compose.onNodeWithText(task.scene.translation).assertDoesNotExist()
         compose.onNodeWithText(task.scene.question).assertDoesNotExist()
@@ -87,6 +147,7 @@ class TransferFlowTest {
         val task = transferScenario(id)
         openList(dueForWeek())
         choose("Новая ситуация")
+        compose.onNodeWithText("Открыть фразу").performClick()
         compose.onNode(hasSetTextAction()).performTextInput("private answer")
         tap("Не помню")
         tap(task.scene.correct)
@@ -106,9 +167,11 @@ class TransferFlowTest {
         val old = TransferBank.byId(id)!!.delayed
         openList(dueForWeek())
         choose("Новая ситуация")
+        compose.onNodeWithText("Открыть фразу").performClick()
         compose.onNodeWithText("Закрыть").performClick()
         compose.runOnIdle { assertEquals(1, progress()[id].skippedDelayed) }
         compose.onNodeWithText("Вторая встреча", substring = true).performClick()
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Первая проверка осталась без ответа", substring = true))
         choose("Потренироваться")
         compose.onNodeWithText(old.text).assertExists()
         tap("Вспомнил")
@@ -126,7 +189,7 @@ class TransferFlowTest {
             translation = item.meaning, example = "", exampleTranslation = "")
         compose.setContent { MaterialTheme { Column { SkillProfile(card, emptyList()) } } }
         compose.onNodeWithText("Что я уже умею").performClick()
-        compose.onNodeWithText("Сегодня → Вторая встреча", substring = true).assertExists()
+        compose.onNodeWithText("Учить → Вторая встреча", substring = true).assertExists()
         compose.onNode(hasText("Вторая встреча", substring = true) and hasClickAction()).assertDoesNotExist()
     }
 

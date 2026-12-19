@@ -12,11 +12,19 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -38,6 +46,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import com.hanreader.app.Appearance
+import com.hanreader.app.AppFonts
+import com.hanreader.app.lang.Languages
 import com.hanreader.app.TextAlignMode
 import com.hanreader.app.ThemeSpec
 import com.hanreader.app.zh.TokenKind
@@ -66,18 +76,21 @@ class RubyMetrics(
 
     private val gloss = HashMap<String, TextLayoutResult>()
 
-    /** A translation at most [maxWidthPx] wide, cut with an ellipsis. */
+    /** Measure once per page width. A translation that overflows is replaced in full by a marker. */
     fun gloss(text: String, maxWidthPx: Int): TextLayoutResult {
-        val w = (maxWidthPx / 4 * 4).coerceAtLeast(8)
+        val w = maxWidthPx.coerceAtLeast(1)
         return gloss.getOrPut("$text|$w") {
             measurer.measure(
-                text, glossStyle, overflow = TextOverflow.Ellipsis, softWrap = false, maxLines = 1,
+                text, glossStyle, overflow = TextOverflow.Clip, softWrap = false, maxLines = 1,
                 constraints = Constraints(maxWidth = w)
             )
         }
     }
 
-    val glossHeight: Int by lazy { measurer.measure("Яр", glossStyle, maxLines = 1).size.height }
+    private val sampleGloss by lazy { measurer.measure("Яр", glossStyle, maxLines = 1) }
+    val glossHeight: Int by lazy {
+        sampleGloss.size.height + with(sampleGloss.layoutInput.density) { 2.dp.roundToPx() }
+    }
 
     private val han = HashMap<String, TextLayoutResult>()
     private val heading = HashMap<String, TextLayoutResult>()
@@ -128,7 +141,11 @@ class RubyMetrics(
         han.getHorizontalPosition(r.to, true) - han.getHorizontalPosition(r.from, true)
 
     val emWidth: Int by lazy { han("汉", false).size.width }
-    val pinyinHeight: Int by lazy { pinyin("hàn").size.height }
+    // The system may supply kana from a taller fallback face.
+    val pinyinHeight: Int by lazy {
+        if (Languages.current == Languages.JAPANESE) maxOf(pinyin("あめ").size.height, pinyin("hàn").size.height)
+        else pinyin("hàn").size.height
+    }
 }
 
 /** Spreads the free space of each full line evenly between its tokens. */
@@ -172,7 +189,14 @@ internal class Placed(
 
 /** A laid-out paragraph: every line has the same height [lineHeight]; line k starts at k * lineHeight. */
 /** A translation drawn above the pinyin of token [token]. */
-internal class GlossPlaced(val token: Int, val x: Float, val lineTop: Float, val layout: TextLayoutResult)
+internal class GlossPlaced(
+    val token: Int,
+    val x: Float,
+    val lineTop: Float,
+    val layout: TextLayoutResult,
+    val anchor: Float,
+    val compact: Boolean
+)
 
 internal class RubyLayout(
     val items: List<Placed>,
@@ -185,6 +209,29 @@ internal class RubyLayout(
     val glosses: List<GlossPlaced> = emptyList()
 ) {
     fun lineOf(p: Placed): Int = if (lineHeight <= 0f) 0 else (p.lineTop / lineHeight + 0.5f).toInt()
+
+    /** A wide label may extend past the source token. Its entire visible area belongs to that word. */
+    fun glossAt(pos: Offset): Int? = glosses.firstOrNull {
+        pos.y >= it.lineTop && pos.y < it.lineTop + pinTop &&
+            pos.x >= it.x && pos.x < it.x + it.layout.size.width
+    }?.token
+
+    /** Include only source characters on this page, even for a word split at a page break. */
+    fun visibleText(block: ReaderBlock.Text, shown: IntRange): String {
+        val first = items.indexOfFirst { lineOf(it) in shown }
+        if (first < 0) return ""
+        val last = items.indexOfLast { lineOf(it) in shown }
+        val a = items[first]
+        val b = items[last]
+        val startToken = block.tokens[a.token]
+        val endToken = block.tokens[b.token]
+        val start = if (items.getOrNull(first - 1)?.token == a.token)
+            startToken.end - a.hanLayout.layoutInput.text.length else startToken.start
+        val end = if (items.getOrNull(last + 1)?.token == b.token)
+            endToken.start + b.hanLayout.layoutInput.text.length - 1 else endToken.end
+        val from = start.coerceIn(0, block.shown.length)
+        return block.shown.substring(from, end.coerceIn(from, block.shown.length))
+    }
 
     /** The token under [pos] or nearest to it on that line (lines limited to [shown]). */
     fun tokenNear(pos: Offset, shown: IntRange): Int? {
@@ -265,7 +312,8 @@ internal fun layout(
         }
         val hanLayout = metrics.hanOf(t, heading)
         val ruby = t.ruby
-        val wantPinyin = showPinyin && (ruby?.isNotEmpty() ?: t.pinyin.isNotEmpty()) && (hidePinyinFor == null || t.text !in hidePinyinFor)
+        // Reserve the same width while the vocabulary loads, when a reading fades and when it returns.
+        val wantPinyin = showPinyin && (ruby?.isNotEmpty() ?: t.pinyin.isNotEmpty())
         val pinLayout = if (!wantPinyin) null else if (ruby != null) metrics.pinyin(ruby.joinToString("") { it.text }) else metrics.pinyinOf(t)
         val gap = if (showPinyin && t.kind == TokenKind.HAN) gapPx else 0f
         val w = (if (ruby != null && pinLayout != null) metrics.rubyWidth(ruby, hanLayout)
@@ -283,6 +331,8 @@ internal fun layout(
                 } ?: 0f
             }
         } else 0f
+        // On narrow pages a two-em indent must not push the first word (or its reading) off screen.
+        if (!lineHasContent && x > 0f && x + w > widthPx) x = 0f
         if (lineHasContent && x + w + followingWidth > widthPx && !hangs) {
             // A language with hyphenation: the part of the word that fits stays, with a hyphen.
             val split = if (hyphenate != null && t.kind == TokenKind.HAN && !heading && pinLayout == null && t.display == t.text)
@@ -305,7 +355,7 @@ internal fun layout(
             x = 0f; y += lineH
             lineStart = items.size
         }
-        items += Placed(i, x, y, w, hanLayout, pinLayout)
+        items += Placed(i, x, y, w, hanLayout, pinLayout.takeUnless { hidePinyinFor?.contains(t.text) == true })
         x += w
         lineHasContent = true
     }
@@ -315,11 +365,6 @@ internal fun layout(
     return RubyLayout(items, if (items.isEmpty()) 0f else y + lineH, glossH + pinH, hanH, lineH, count, glossH, glosses)
 }
 
-/**
- * Each translation is centred over its word and may spread over neighbours that have none: on a
- * line, the space is split half-way between the centres of translated words; what does not fit is
- * cut with an ellipsis. Word widths never change, so lines break exactly as without translations.
- */
 /** A pending background calculation is not the user's decision to hide the translation row. */
 internal fun glossesForMode(mode: com.hanreader.app.GlossMode, ready: Map<String, String>?): Map<String, String>? =
     if (mode == com.hanreader.app.GlossMode.OFF) null else ready ?: emptyMap()
@@ -347,29 +392,21 @@ private fun placeGlosses(
     metrics: RubyMetrics,
     widthPx: Float,
     only: Set<Int>? = null,
-    block: Int = -1
+    block: Int = -1,
+    hidden: ((Int, RToken) -> Boolean)? = null,
+    noMarks: Set<Int> = emptySet()
 ): List<GlossPlaced> {
     if (glossFor.isEmpty()) return emptyList()
-    val out = ArrayList<GlossPlaced>()
-    // A word broken across lines gets its translation once, over its first part.
-    val byLine = items.distinctBy { it.token }.filter {
-        tokens[it.token].kind == TokenKind.HAN &&
-            visibleGloss(glossFor, tokens[it.token], block, only == null || it.token in only) != null
+    // Allocate room only to displayed hints. A split word owns one hint above its first part.
+    val byLine = items.distinctBy { it.token }.filter { p ->
+        val t = tokens[p.token]
+        p.width >= 1f && p.x + 1f <= widthPx && t.kind == TokenKind.HAN && p.token !in noMarks &&
+            !visibleGloss(glossFor, t, block, only == null || p.token in only).isNullOrBlank() &&
+            hidden?.invoke(block, t) != true
+    }.groupBy { it.lineTop }
+    return byLine.values.flatMap { line ->
+        fitGlossLine(line, metrics, widthPx) { glossOf(glossFor, tokens[it.token], block)!! }
     }
-        .groupBy { it.lineTop }
-    val pad = metrics.emWidth * 0.15f
-    for ((top, line) in byLine) {
-        val centres = line.map { it.x + it.width / 2f }
-        for ((k, p) in line.withIndex()) {
-            val left = if (k == 0) 0f else (centres[k - 1] + centres[k]) / 2f + pad
-            val right = if (k == line.lastIndex) widthPx else (centres[k] + centres[k + 1]) / 2f - pad
-            val room = (right - left).coerceAtLeast(metrics.emWidth.toFloat())
-            val g = metrics.gloss(glossOf(glossFor, tokens[p.token], block)!!, room.toInt())
-            val gx = (centres[k] - g.size.width / 2f).coerceIn(left, (right - g.size.width).coerceAtLeast(left))
-            out += GlossPlaced(p.token, gx, top, g)
-        }
-    }
-    return out
 }
 
 /** Hint updates repaint the translation row without measuring/wrapping the source text again. */
@@ -378,7 +415,9 @@ internal fun rememberParagraphLayout(
     block: ReaderBlock.Text, widthPx: Float, metrics: RubyMetrics,
     showPinyin: Boolean, hidePinyinFor: Set<String>?, gapPx: Float, lineGapPx: Float,
     justify: Boolean, indent: Boolean, glossFor: Map<String, String>?,
-    only: Set<Int>?, blockIndex: Int
+    only: Set<Int>?, blockIndex: Int,
+    hiddenGloss: ((Int, RToken) -> Boolean)? = null,
+    noMarks: Set<Int> = emptySet()
 ): RubyLayout {
     val hasGlossRow = glossFor != null
     val hidden = hidePinyinFor.takeIf { showPinyin }
@@ -386,11 +425,11 @@ internal fun rememberParagraphLayout(
         layout(block.tokens, widthPx, metrics, block.heading, showPinyin, hidden,
             gapPx, lineGapPx, justify, indent, if (hasGlossRow) emptyMap() else null, style = block.style)
     }
-    return remember(geometry, glossFor, only, blockIndex) {
+    return remember(geometry, glossFor, only, blockIndex, hiddenGloss, noMarks) {
         if (glossFor.isNullOrEmpty() || block.heading) geometry
         else RubyLayout(geometry.items, geometry.height, geometry.hanTop, geometry.hanHeight,
             geometry.lineHeight, geometry.lineCount, geometry.pinTop,
-            placeGlosses(geometry.items, block.tokens, glossFor, metrics, widthPx, only, blockIndex))
+            placeGlosses(geometry.items, block.tokens, glossFor, metrics, widthPx, only, blockIndex, hiddenGloss, noMarks))
     }
 }
 
@@ -446,24 +485,22 @@ fun RubyParagraph(
     directlyKnown: ((RToken) -> Boolean)? = null,
     hideKnownGloss: ((Int, RToken) -> Boolean)? = null,
     contextSenseStarts: Set<Int> = emptySet(),
-    hideReading: ((RToken) -> Boolean)? = null
+    hideReading: ((RToken) -> Boolean)? = null,
+    dictionaryActions: Boolean = true
 ) {
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val density = LocalDensity.current
         val widthPx = constraints.maxWidth.toFloat()
         val gapPx = with(density) { colors.wordGap.toPx() }
         val lineGapPx = with(density) { colors.lineGap.toPx() }
-        // Names (noMarks) get no translation over them either.
-        val only = remember(noMarks, glossOnly, block.tokens) {
-            if (noMarks.isEmpty()) glossOnly else (glossOnly ?: block.tokens.indices.toSet()) - noMarks
-        }
-        val laid = rememberParagraphLayout(block, widthPx, metrics, showPinyin, hidePinyinFor,
-            gapPx, lineGapPx, colors.justify, colors.indent, glossFor, only, blockIndex)
+        // Reading visibility is a paint decision, independent of the source word geometry.
+        val laid = rememberParagraphLayout(block, widthPx, metrics, showPinyin, null,
+            gapPx, lineGapPx, colors.justify, colors.indent, glossFor, glossOnly, blockIndex, hideKnownGloss, noMarks)
         val shown = lines ?: (0 until laid.lineCount)
         val offsetY = shown.first * laid.lineHeight
         if (onLines != null) {
             val listener = androidx.compose.runtime.rememberUpdatedState(onLines)
-            androidx.compose.runtime.LaunchedEffect(laid, shown) {
+            androidx.compose.runtime.LaunchedEffect(laid.items, shown) {
                 val ranges = laid.items.filter { laid.lineOf(it) in shown }.groupBy { laid.lineOf(it) }.map { (line, items) ->
                     ReaderLineRange(items.minOf { block.tokens[it.token].start }, items.maxOf { block.tokens[it.token].end },
                         line * laid.lineHeight - offsetY, (line + 1) * laid.lineHeight - offsetY)
@@ -474,18 +511,47 @@ fun RubyParagraph(
         val heightPx = if (lines == null) laid.height else (shown.last - shown.first + 1) * laid.lineHeight
         val heightDp = with(density) { heightPx.toDp() }
         val haptics = LocalHapticFeedback.current
+        val currentLayout = rememberUpdatedState(laid)
+        val tap = rememberUpdatedState(onTap)
+        val noteTap = rememberUpdatedState(onNote)
+        val visibleText = remember(block, laid.items, shown) { AnnotatedString(laid.visibleText(block, shown)) }
+        val words = remember(block, laid.items, shown, dictionaryActions) {
+            if (!dictionaryActions) emptyList() else laid.items.asSequence()
+                .filter { laid.lineOf(it) in shown && block.tokens[it.token].kind == TokenKind.HAN }
+                .map { it.token }.distinct().toList()
+        }
+        val cursor = remember(words, block, shown) { mutableIntStateOf(-1) }
         Canvas(
-            Modifier.fillMaxWidth().height(heightDp).pointerInput(laid.items, shown) {
+            Modifier.fillMaxWidth().height(heightDp).semantics {
+                text = visibleText
+                if (words.isNotEmpty()) {
+                    val index = cursor.intValue
+                    val word = words.getOrNull(index)
+                    if (word != null) stateDescription = block.tokens[word].display
+                    customActions = buildList {
+                        if (index < words.lastIndex) add(CustomAccessibilityAction(
+                            if (index < 0) "Первое слово" else "Следующее слово"
+                        ) { cursor.intValue = index + 1; true })
+                        if (index > 0) add(CustomAccessibilityAction("Предыдущее слово") {
+                            cursor.intValue = index - 1; true
+                        })
+                        if (word != null) add(CustomAccessibilityAction("Открыть слово в словаре") {
+                            tap.value(word); true
+                        })
+                    }
+                }
+            }.pointerInput(laid.items, shown) {
                 // Consume only taps on a word: other taps reach the page (turn, menu).
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val pos = down.position + Offset(0f, offsetY)
-                    val under = laid.items.firstOrNull {
+                    val label = currentLayout.value.glossAt(pos)
+                    val under = if (label != null) laid.items.firstOrNull { it.token == label } else laid.items.firstOrNull {
                         laid.lineOf(it) in shown &&
                             pos.x >= it.x && pos.x < it.x + it.width &&
                             pos.y >= it.lineTop && pos.y < it.lineTop + laid.hanTop + laid.hanHeight + lineGapPx
                     }
-                    val note = under?.let { p -> noteOf(block, p.token) }?.takeIf { onNote != null }
+                    val note = under?.let { p -> noteOf(block, p.token) }?.takeIf { noteTap.value != null }
                     val hit = under?.takeIf { block.tokens[it.token].kind == TokenKind.HAN || note != null }
                     if (hit == null && onRange == null) return@awaitEachGesture
                     // A tap, a swipe (left to the page) or, held still, a long press that starts a selection.
@@ -502,10 +568,10 @@ fun RubyParagraph(
                         }
                         @Suppress("UNREACHABLE_CODE") false
                     } == null
-                    if (tapped && note != null) { onNote?.invoke(note.text); return@awaitEachGesture }
-                    if (tapped && hit != null) { onTap(hit.token); return@awaitEachGesture }
+                    if (tapped && note != null) { noteTap.value?.invoke(note.text); return@awaitEachGesture }
+                    if (tapped && hit != null) { tap.value(hit.token); return@awaitEachGesture }
                     if (!held || onRange == null) return@awaitEachGesture
-                    val anchor = laid.tokenNear(pos, shown) ?: return@awaitEachGesture
+                    val anchor = label ?: laid.tokenNear(pos, shown) ?: return@awaitEachGesture
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     var to = anchor
                     onRange(anchor, to, false)
@@ -520,50 +586,41 @@ fun RubyParagraph(
                 }
             }
         ) {
-            val pad = 2f
             translate(top = -offsetY) {
             for (g in laid.glosses) {
                 if (lines != null && ((g.lineTop / laid.lineHeight + 0.5f).toInt()) !in shown) continue
-                if (g.token in noMarks || hideKnownGloss?.invoke(blockIndex, block.tokens[g.token]) == true) continue
-                drawText(g.layout, color = colors.gloss, topLeft = Offset(g.x, g.lineTop))
+                if (g.compact) {
+                    // Three dots stay centred on the source even over a very narrow Latin word.
+                    val r = minOf(g.layout.size.width / 8f, g.layout.size.height / 13f)
+                    for (i in -1..1) drawCircle(colors.gloss, r,
+                        Offset(g.anchor + i * 3f * r, g.lineTop + g.layout.size.height * 0.63f))
+                } else {
+                    drawText(g.layout, color = colors.gloss, topLeft = Offset(g.x, g.lineTop))
+                    // Point back to the word if a page edge or neighbour displaced the label.
+                    if (kotlin.math.abs(g.x + g.layout.size.width / 2f - g.anchor) > 2.dp.toPx()) {
+                        val y = g.lineTop + laid.pinTop - 1.dp.toPx()
+                        drawLine(colors.gloss, Offset(g.anchor - 2.dp.toPx(), y),
+                            Offset(g.anchor + 2.dp.toPx(), y), strokeWidth = 1.dp.toPx())
+                    }
+                }
             }
             for (p in laid.items) {
                 if (lines != null && laid.lineOf(p) !in shown) continue
                 val t = block.tokens[p.token]
                 val selected = selection != null && p.token in selection
-                if (highlight != null && p.token in highlight && !selected) {
-                    drawRoundRect(
-                        colors.saved.copy(alpha = 0.28f),
-                        topLeft = Offset(p.x - pad, p.lineTop),
-                        size = Size(p.width + pad, laid.hanTop + laid.hanHeight),
-                        cornerRadius = CornerRadius(6f, 6f)
-                    )
-                }
-                marked[p.token]?.let { c ->
-                    if (!selected) drawRect(
-                        c.copy(alpha = 0.32f),
-                        topLeft = Offset(p.x, p.lineTop + laid.hanTop - 2f),
-                        size = Size(p.width, laid.hanHeight + 4f)
-                    )
-                }
                 val isSaved = t.kind == TokenKind.HAN && t.text in saved
-                if (selected) {
-                    drawRoundRect(
-                        colors.selection,
-                        topLeft = Offset(p.x - pad, p.lineTop),
-                        size = Size(p.width + pad, laid.hanTop + laid.hanHeight),
-                        cornerRadius = CornerRadius(8f, 8f)
-                    )
-                }
                 val hanW = p.hanLayout.size.width
                 val inner = p.width - (if (showPinyin && t.kind == TokenKind.HAN) gapPx else 0f)
                 val beingSpoken = spoken != null && p.token in spoken && t.kind == TokenKind.HAN
-                if (beingSpoken && !selected) {
-                    drawRoundRect(colors.recommendedLine.copy(alpha = if (spokenWord) 0.36f else 0.13f),
-                        Offset(p.x - pad, p.lineTop + laid.hanTop), Size(inner + 2 * pad, laid.hanHeight),
-                        cornerRadius = CornerRadius(4.dp.toPx()))
+                // One fill, strictly within the source row. It cannot tint either hint row.
+                val fill = colors.wordBackground(selected, highlight?.contains(p.token) == true,
+                    beingSpoken, spokenWord, marked[p.token])
+                if (fill != null) {
+                    drawRoundRect(fill, Offset(p.x, p.lineTop + laid.hanTop),
+                        Size(p.width, laid.hanHeight), cornerRadius = CornerRadius(2.dp.toPx()))
                 }
-                if (hideReading == null || (p.token !in noMarks && !hideReading(t))) p.pinyinLayout?.let { pl ->
+                if (hidePinyinFor?.contains(t.text) != true &&
+                    (hideReading == null || (p.token !in noMarks && !hideReading(t)))) p.pinyinLayout?.let { pl ->
                     val ruby = t.ruby
                     if (ruby != null) {
                         // Furigana: each reading centred over its kanji, kept inside the word.
@@ -572,23 +629,28 @@ fun RubyParagraph(
                             val rl = metrics.pinyin(r.text)
                             val centre = hanX + (p.hanLayout.getHorizontalPosition(r.from, true) + p.hanLayout.getHorizontalPosition(r.to, true)) / 2f
                             val x = (centre - rl.size.width / 2f).coerceAtMost(p.x + inner - rl.size.width).coerceAtLeast(p.x)
-                            drawText(rl, color = if (isSaved) colors.saved else colors.pinyin, topLeft = Offset(x, p.lineTop + laid.pinTop))
+                            drawText(rl, color = if (isSaved) colors.savedReading else colors.pinyin, topLeft = Offset(x, p.lineTop + laid.pinTop))
                         }
                     } else drawText(
                         pl,
-                        color = if (metrics.tonedPinyin(t)) Color.Unspecified else if (isSaved) colors.saved else colors.pinyin,
+                        color = if (metrics.tonedPinyin(t)) Color.Unspecified else if (isSaved) colors.savedReading else colors.pinyin,
                         topLeft = Offset(p.x + (inner - pl.size.width) / 2f, p.lineTop + laid.pinTop)
                     )
                 }
                 drawText(
                     p.hanLayout,
                     // A footnote mark in the accent colour: tap it to read the note.
-                    color = if (noteOf(block, p.token) != null) colors.note else if (metrics.tonedHan(t)) Color.Unspecified else colors.text,
+                    color = when {
+                        noteOf(block, p.token) != null -> if (fill == null) colors.note else lerp(colors.note, colors.text, 0.45f)
+                        metrics.tonedHan(t) -> Color.Unspecified
+                        else -> colors.text
+                    },
                     topLeft = Offset(p.x + (inner - hanW) / 2f, p.lineTop + laid.hanTop)
                 )
                 if (p.token in noted) {
-                    val c = marked[p.token] ?: colors.saved
-                    drawCircle(c, radius = 5f, center = Offset(p.x + p.width - 1f, p.lineTop + laid.hanTop + 3f))
+                    val c = marked[p.token]?.let { colors.annotationInk(it) } ?: colors.saved
+                    val r = 1.5.dp.toPx()
+                    drawCircle(c, radius = r, center = Offset(p.x + p.width - r, p.lineTop + laid.hanTop + r))
                 }
                 val known = directlyKnown?.invoke(t) == true
                 val hasHistoryLine = !known && familiarity != null && !isSaved && p.token !in noMarks &&
@@ -609,9 +671,10 @@ fun RubyParagraph(
                 }
                 // A word highlighted in the whole book: a dashed line under it, below the line of unknown words.
                 dashed[p.token]?.let { c ->
-                    val yDash = p.lineTop + laid.hanTop + laid.hanHeight + 5f
+                    val yDash = p.lineTop + laid.hanTop + laid.hanHeight + minOf(2.dp.toPx(), lineGapPx / 2f)
                     drawLine(
-                        c, Offset(p.x + (inner - hanW) / 2f, yDash), Offset(p.x + (inner + hanW) / 2f, yDash), strokeWidth = 4f,
+                        colors.annotationInk(c), Offset(p.x + (inner - hanW) / 2f, yDash), Offset(p.x + (inner + hanW) / 2f, yDash),
+                        strokeWidth = minOf(1.5.dp.toPx(), lineGapPx),
                         pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(10f, 7f))
                     )
                 }
@@ -663,8 +726,12 @@ data class RubyColors(
     val gloss: Color = Color(0xFF6B6459),
     val newHistoryLine: Color = Color(0xFFD02039),
     val repeatedLine: Color = Color(0xFFB66A00),
-    val familiarLine: Color = Color(0xFF18812A)
+    val familiarLine: Color = Color(0xFF18812A),
+    val savedReading: Color = saved
 ) {
+    /** Highlight colours designed for fills need extra ink as thin strokes. */
+    fun annotationInk(color: Color) = lerp(color, text, 0.52f)
+
     /**
      * The colour of a footnote mark: the theme's accent, or the colour of the underline of unknown
      * words where the accent is the text colour (the black theme), so a mark never looks like a plain digit.
@@ -672,10 +739,19 @@ data class RubyColors(
     val note: Color get() = if (saved != text) saved else unknownLine
 }
 
+internal fun RubyColors.wordBackground(
+    selected: Boolean, search: Boolean, spoken: Boolean, spokenWord: Boolean, marked: Color?
+): Color? = when {
+    selected -> selection
+    search -> saved.copy(alpha = 0.15f)
+    spoken -> recommendedLine.copy(alpha = if (spokenWord) 0.20f else 0.12f)
+    else -> marked?.copy(alpha = 0.20f)
+}
+
 /** Text styles of the reader from the appearance settings and the theme. */
 @Composable
 fun rememberRubyMetrics(measurer: TextMeasurer, a: Appearance, spec: ThemeSpec, han: FontFamily): RubyMetrics =
-    remember(measurer, a.fontSize, a.pinyinScale, a.glossScale, spec, han, a.tones) {
+    remember(measurer, a.fontSize, a.pinyinScale, a.glossScale, spec, han, a.tones, a.highContrastHints) {
         val size = a.fontSize.sp
         val base = TextStyle(fontSize = size, fontFamily = han, color = spec.text)
         RubyMetrics(
@@ -686,10 +762,11 @@ fun rememberRubyMetrics(measurer: TextMeasurer, a: Appearance, spec: ThemeSpec, 
                 fontFamily = spec.pinyinFont,
                 fontStyle = if (spec.pinyinItalic) FontStyle.Italic else FontStyle.Normal,
                 fontWeight = if (spec.pinyinItalic) FontWeight.Medium else FontWeight.Normal,
-                color = spec.pinyin
+                color = if (a.highContrastHints) spec.text else spec.pinyin
             ),
             headingStyle = base.copy(fontSize = size * 1.25f, fontWeight = FontWeight.SemiBold),
-            glossStyle = TextStyle(fontSize = size * a.glossScale, fontFamily = spec.body, color = spec.muted),
+            glossStyle = TextStyle(fontSize = size * a.glossScale, fontFamily = AppFonts.Inter,
+                fontWeight = FontWeight.Medium, color = if (a.highContrastHints) spec.text else spec.muted),
             tones = a.tones,
             tonePalette = if (spec.dark) Tones.DARK else Tones.LIGHT
         )
@@ -697,7 +774,7 @@ fun rememberRubyMetrics(measurer: TextMeasurer, a: Appearance, spec: ThemeSpec, 
 
 fun rubyColors(a: Appearance, spec: ThemeSpec) = RubyColors(
     text = spec.text,
-    pinyin = spec.pinyin,
+    pinyin = if (a.highContrastHints) spec.text else spec.pinyin,
     saved = spec.saved,
     selection = spec.selection,
     wordGap = 3.dp,
@@ -706,10 +783,11 @@ fun rubyColors(a: Appearance, spec: ThemeSpec) = RubyColors(
     indent = a.indent,
     unknownLine = spec.unknownLine,
     recommendedLine = spec.recommendedLine,
-    gloss = spec.muted,
+    gloss = if (a.highContrastHints) spec.text else spec.muted,
     newHistoryLine = if (spec.dark) Color(0xFFFF607A) else Color(0xFFD02039),
     repeatedLine = if (spec.dark) Color(0xFFFFC15A) else Color(0xFFB66A00),
-    familiarLine = if (spec.dark) Color(0xFF72DC70) else Color(0xFF18812A)
+    familiarLine = if (spec.dark) Color(0xFF72DC70) else Color(0xFF18812A),
+    savedReading = if (a.highContrastHints) spec.text else spec.saved
 )
 
 /** Tone of a pinyin syllable from its mark (ā á ǎ à); 5 = neutral. */
@@ -725,8 +803,8 @@ object Tones {
         return 5
     }
 
-    val LIGHT = listOf(Color(0xFFD32F2F), Color(0xFF2E7D32), Color(0xFF1565C0), Color(0xFF7B1FA2), Color(0xFF8A8A8A))
-    val DARK = listOf(Color(0xFFFF6B6B), Color(0xFF66D17A), Color(0xFF64B0FF), Color(0xFFCB8BFF), Color(0xFF9A9A9A))
+    val LIGHT = listOf(Color(0xFFA81818), Color(0xFF1B5E20), Color(0xFF0B4C98), Color(0xFF671785), Color(0xFF505050))
+    val DARK = listOf(Color(0xFFFF8585), Color(0xFF80DE92), Color(0xFF7EBEFF), Color(0xFFD3A3FF), Color(0xFFB8B8B8))
 }
 
 /**

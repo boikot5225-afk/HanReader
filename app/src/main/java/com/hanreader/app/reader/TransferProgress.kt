@@ -137,14 +137,30 @@ internal data class PracticeTotals(
 
 internal data class TransferProgress(
     val senses: Map<String, SenseProgress> = emptyMap(),
-    val totals: PracticeTotals = PracticeTotals()
+    val totals: PracticeTotals = PracticeTotals(),
+    val books: Map<String, BookReview> = emptyMap()
 ) {
+    fun withBook(id: String, review: BookReview, validIds: Set<String>): TransferProgress {
+        val keep = books.filterKeys { it in validIds }.toMutableMap()
+        if (id !in keep && keep.size >= BOOK_LIMIT) {
+            val retired = keep.entries.firstOrNull { it.value.finished } ?: return this
+            keep.remove(retired.key)
+        }
+        keep[id] = review
+        return copy(books = keep)
+    }
     operator fun get(id: String) = senses[id] ?: SenseProgress()
     fun update(id: String, value: SenseProgress) = copy(senses = senses + (id to value))
     fun encode(): String {
         val entries = JSONObject()
         for ((id, state) in senses.toSortedMap()) entries.put(id, state.array())
-        return JSONObject().put("v", 1).put("items", entries).put("totals", totals.array()).toString()
+        val doc = JSONObject().put("v", 1).put("items", entries).put("totals", totals.array())
+        if (books.isNotEmpty()) {
+            val pairs = JSONObject()
+            for ((id, b) in books) pairs.put(id, JSONArray(listOf(b.first, b.second, b.result.ordinal, b.due)))
+            doc.put("books", pairs)
+        }
+        return doc.toString()
     }
 
     companion object {
@@ -190,7 +206,18 @@ internal data class TransferProgress(
             require(a.length() == 9)
             val totals = PracticeTotals(a.count(0), a.count(1, a.count(0)), a.count(2), a.count(3),
                 a.count(4, a.count(3)), a.count(5), a.count(6, a.count(5)), a.count(7, a.count(5)), a.count(8, a.count(5)))
-            return TransferProgress(records, totals)
+            val pairs = if (doc.has("books")) doc.getJSONObject("books") else JSONObject()
+            require(pairs.length() <= BOOK_LIMIT)
+            val books = pairs.keys().asSequence().associateWith { id ->
+                val row = pairs.getJSONArray(id)
+                require(row.length() == 4 && historyId.matches(id))
+                val first = row.getString(0)
+                val second = row.getString(1)
+                require(historyId.matches(first) && historyId.matches(second) && first != second)
+                BookReview(first, second, BookResult.entries[row.count(2, BookResult.entries.lastIndex)], row.time(3))
+                    .also { require(it.finished == (it.due == 0L)) }
+            }
+            return TransferProgress(records, totals, books)
         }
     }
 }

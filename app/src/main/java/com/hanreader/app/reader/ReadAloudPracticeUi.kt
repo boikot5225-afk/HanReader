@@ -45,12 +45,14 @@ internal fun sleepMinutesLeft(reader: ReadAloud): Int? {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ReadAloudPracticeDialog(reader: ReadAloud, onDismiss: () -> Unit, onVoice: () -> Unit,
-                                    onListening: (() -> Unit)? = null) {
+                                    onListening: (() -> Unit)? = null, voiceNav: VoiceNavigation? = null) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Настройки озвучки") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (voiceNav != null) VoiceNavigationActions(voiceNav, onDismiss)
+                TextButton(onClick = onVoice) { Text("Выбрать голос") }
                 if (onListening != null) TextButton(onClick = { onDismiss(); onListening() }) {
                     Text("Аудирование без текста")
                 }
@@ -76,7 +78,12 @@ internal fun ReadAloudPracticeDialog(reader: ReadAloud, onDismiss: () -> Unit, o
                         )
                     }
                 }
-                Text("Повтор (кнопка 🔁 на панели): сколько раз слушать предложение")
+                FilterChip(
+                    selected = reader.repeat,
+                    onClick = reader::toggleRepeat,
+                    label = { Text(if (reader.repeat) "Повтор предложения включён" else "Повторять предложение") }
+                )
+                Text("Сколько раз слушать предложение")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (count in ReadAloud.REPETITIONS) FilterChip(
                         selected = reader.repetitions == count,
@@ -109,7 +116,6 @@ internal fun ReadAloudPracticeDialog(reader: ReadAloud, onDismiss: () -> Unit, o
                     )
                 }
                 TextButton(onClick = { reader.replaySentence(); onDismiss() }) { Text("Прослушать предложение с начала") }
-                TextButton(onClick = onVoice) { Text("Выбрать голос") }
                 val context = androidx.compose.ui.platform.LocalContext.current
                 TextButton(onClick = {
                     reader.logState("ОТЧЁТ из настроек озвучки")

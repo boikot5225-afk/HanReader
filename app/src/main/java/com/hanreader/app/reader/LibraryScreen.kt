@@ -39,7 +39,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.graphics.graphicsLayer
-import com.hanreader.app.BigButton
+import com.hanreader.app.HomeAction
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import com.hanreader.app.media.MediaImportState
+import com.hanreader.app.media.MediaTranscription
 import com.hanreader.app.BookEntity
 import com.hanreader.app.LexiconIcons
 import com.hanreader.app.Overline
@@ -61,7 +70,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextAlign
 
 /** File types the picker offers: EPUB, FB2 (also zipped) and plain text. */
 val BOOK_MIME_TYPES = arrayOf(
@@ -70,6 +78,7 @@ val BOOK_MIME_TYPES = arrayOf(
     "application/msword", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 )
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LibraryScreen(vm: ReaderViewModel, padding: PaddingValues, onOpen: (Long) -> Unit, onStats: (Long) -> Unit,
     onReadingStats: () -> Unit = {}, onPaste: () -> Unit = {}, onGenerate: (() -> Unit)? = null) {
@@ -91,8 +100,9 @@ fun LibraryScreen(vm: ReaderViewModel, padding: PaddingValues, onOpen: (Long) ->
         BookChoicePanel(vm, books, trial, onClose = { choosing = false; trial = null; alternativeTo = null },
             onOpen = onOpen, alternativeTo = alternativeTo)
     }
-    var showVoices by remember { mutableStateOf(false) }
-    if (showVoices) VoiceDialog(onDismiss = { showVoices = false })
+    var showSources by rememberSaveable { mutableStateOf(false) }
+    var showStats by rememberSaveable { mutableStateOf(false) }
+    val mediaState by MediaTranscription.state.collectAsState()
     var showLevel by remember { mutableStateOf(false) }
     var showWikipedia by remember { mutableStateOf(false) }
     var importing by remember { mutableStateOf(false) }
@@ -120,120 +130,128 @@ fun LibraryScreen(vm: ReaderViewModel, padding: PaddingValues, onOpen: (Long) ->
         }
     }
 
-    LazyColumn(
-        Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(
-            start = 16.dp, end = 16.dp,
-            top = padding.calculateTopPadding() + 8.dp,
-            bottom = padding.calculateBottomPadding() + 24.dp
-        ),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        // An app with one language has nothing to switch.
-        if (com.hanreader.app.lang.Languages.AVAILABLE.size > 1) item { LanguagePanel() }
-        if (books.isNotEmpty()) item {
-            androidx.compose.material3.OutlinedButton(onClick = { choosing = true }, modifier = Modifier.fillMaxWidth()) {
-                Text("Что почитать · подбор книг и отрывки")
-            }
-        }
-        // Translations marked «Сомневаюсь в переводе»: shown only while there are some.
-        item { DoubtsPanel() }
-        item { com.hanreader.app.ai.AiSettingsSection() }
-        item {
-            TextButton(onClick = { showVoices = true }) { Text("Озвучка книг · Android / Kokoro") }
-        }
-        item { com.hanreader.app.images.CardImageSettingsSection() }
-        item {
-            KnownWordsPanel(known.size, levelMark, onChoose = { showLevel = true },
-                withLevels = com.hanreader.app.lang.Languages.current.levelsTitle != null)
-        }
-        item { ActivityPanel(vm, onReadingStats) }
-        item { androidx.compose.material3.TextButton(onClick = { showWikipedia = true }) { Text("Википедия · читать и сохранять статьи") } }
-        if (onGenerate != null) item { TextButton(onClick = onGenerate) { Text("Создать текст") } }
-        item { com.hanreader.app.media.MediaImportSection(vm, onOpen) }
-        item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Overline("Моя библиотека", Modifier.weight(1f))
-                if (books.isNotEmpty()) {
-                    SortMenu(sort, vm::setSort)
-                    IconButton(onClick = { vm.setGrid(!grid) }) {
-                        Icon(
-                            if (grid) LexiconIcons.ListBullets else LexiconIcons.Library,
-                            contentDescription = if (grid) "Показать списком" else "Показать обложками"
-                        )
-                    }
-                }
-            }
-        }
-        if (books.isEmpty()) {
+    val current = remember(all) { startBook(all) }
+    val multilingual = com.hanreader.app.lang.Languages.AVAILABLE.size > 1
+    BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
+        val low = maxHeight < 300.dp && maxWidth >= 450.dp
+        val largeText = LocalDensity.current.fontScale > 1.5f
+        val columns = if (largeText || maxWidth < 350.dp) 2 else 3
+        LazyColumn(
+            Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            if (multilingual && !low) item { LanguagePanel() }
             item {
-                Panel(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            if (demo != null) "Начни с пробной книги" else "Добавь ${com.hanreader.app.lang.Languages.current.bookAdjective} книгу",
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        if (demo != null) {
-                            Text("${demo.title} — ${demo.russianTitle}", style = MaterialTheme.typography.bodyLarge)
-                            Text("Короткий рассказ на несколько минут. Уже в приложении — ничего скачивать не нужно.",
-                                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            if (!importing) BigButton("Читать пробную книгу", onClick = openDemo)
-                        }
-                        Text(
-                            (com.hanreader.app.lang.Languages.current.readingTitle?.let { "Над словами появится $it. " } ?: "") + "Нажми на слово — увидишь перевод и сможешь сохранить его в карточки вместе с предложением. Словарь и карточки работают без API-ключа. Свою книгу можно добавить кнопкой ниже или открыть из файлового менеджера и Telegram через «Открыть с помощью».",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                when {
+                    current != null -> HomeAction(
+                        current.title, sectionLabel(current),
+                        if (current.lastOpenedAt > 0L) "Продолжить" else "Открыть книгу", low,
+                        enabled = !importing
+                    ) { onOpen(current.id) }
+                    demo != null -> HomeAction(
+                        demo.russianTitle, "Пробный рассказ · офлайн", "Читать пробную книгу", low,
+                        enabled = !importing, onClick = openDemo
+                    )
+                    else -> HomeAction("Моя библиотека", "EPUB, FB2, TXT, DOCX, DOC", "Добавить книгу", low,
+                        enabled = !importing) { picker.launch(BOOK_MIME_TYPES) }
                 }
             }
-        }
-        if (grid) {
-            items(books.chunked(3), key = { row -> row.first().id }) { row ->
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    row.forEach { book ->
-                        BookTile(vm, book, analysis[book.id], knownShare[book.id]?.takeIf { known.isNotEmpty() && book.analyzedTokens > 0 }, Modifier.weight(1f), onOpen = { onOpen(book.id) }, onStats = { onStats(book.id) }, onLanguage = { langBook = book }, onTrial = { trial = book.id }, onDelete = { confirmDelete = book })
-                    }
-                    repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
-                }
-            }
-        } else {
-            items(books, key = { it.id }) { book ->
-                BookRow(
-                    vm,
-                    book,
-                    progress = analysis[book.id],
-                    known = knownShare[book.id]?.takeIf { known.isNotEmpty() && book.analyzedTokens > 0 },
-                    onOpen = { onOpen(book.id) },
-                    onStats = { onStats(book.id) },
-                    onLanguage = { langBook = book },
-                    onTrial = { trial = book.id }, onDelete = { confirmDelete = book }
-                )
-            }
-        }
-        item {
-            Spacer(Modifier.height(4.dp))
-            if (importing) {
+            if (multilingual && low) item { LanguagePanel() }
+            if (importing) item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(Modifier.padding(8.dp))
                     Text("Добавляю книгу…")
                 }
-            } else {
-                BigButton("Добавить книгу", onClick = { picker.launch(BOOK_MIME_TYPES) })
-                androidx.compose.material3.TextButton(onClick = onPaste, modifier = Modifier.fillMaxWidth()) { Text("Вставить текст или ссылку") }
-                if (demo != null && books.isNotEmpty()) {
-                    TextButton(onClick = openDemo, modifier = Modifier.fillMaxWidth()) { Text("Открыть пробную книгу") }
+            }
+            error?.let { message -> item { Text(message, color = MaterialTheme.colorScheme.error) } }
+            item {
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (current != null || demo != null) {
+                        androidx.compose.material3.OutlinedButton(
+                            onClick = { picker.launch(BOOK_MIME_TYPES) }, enabled = !importing
+                        ) { Text("Добавить книгу") }
+                    }
+                    TextButton(onClick = { showSources = !showSources }) {
+                        Text(if (showSources) "Скрыть источники" else "Другие источники")
+                    }
                 }
+            }
+            if (showSources) item {
+                Column(Modifier.fillMaxWidth()) {
+                    Text("Файлы книг · EPUB, FB2, FB2.ZIP, TXT, DOCX, DOC",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    TextButton(onClick = onPaste, enabled = !importing) { Text("Вставить текст или ссылку") }
+                    if (demo != null && books.isNotEmpty()) {
+                        TextButton(onClick = openDemo, enabled = !importing) { Text("Открыть пробную книгу") }
+                    }
+                    TextButton(onClick = { showWikipedia = true }) { Text("Википедия · читать и сохранять статьи") }
+                    if (onGenerate != null) TextButton(onClick = onGenerate) { Text("Создать текст") }
+                }
+            }
+            if (showSources || mediaState !is MediaImportState.Idle) item {
+                com.hanreader.app.media.MediaImportSection(vm, onOpen)
+            }
+            if (books.isEmpty()) item {
                 Text(
-                    "EPUB, FB2, FB2.ZIP, TXT, DOCX, DOC",
-                    Modifier.fillMaxWidth().padding(top = 6.dp),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center
+                    "Коснись слова в книге, чтобы узнать перевод и сохранить слово вместе с предложением. Словарь и карточки работают без сети.",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            error?.let {
-                Text(it, Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.error)
+            item {
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (books.isNotEmpty()) {
+                        TextButton(onClick = { choosing = true }) { Text("Что почитать") }
+                    }
+                    TextButton(onClick = { showStats = !showStats }) {
+                        Text(if (showStats) "Скрыть уровень и статистику" else "Уровень и статистика")
+                    }
+                }
+            }
+            if (showStats) {
+                item {
+                    KnownWordsPanel(known.size, levelMark, onChoose = { showLevel = true },
+                        withLevels = com.hanreader.app.lang.Languages.current.levelsTitle != null)
+                }
+                item { ActivityPanel(vm, onReadingStats) }
+                item { DoubtsPanel() }
+            }
+            if (books.isNotEmpty()) item {
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Overline("Моя библиотека", Modifier.padding(vertical = 12.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        SortMenu(sort, vm::setSort)
+                        IconButton(onClick = { vm.setGrid(!grid) }) {
+                            Icon(
+                                if (grid) LexiconIcons.ListBullets else LexiconIcons.Library,
+                                contentDescription = if (grid) "Показать списком" else "Показать обложками"
+                            )
+                        }
+                    }
+                }
+            }
+            if (grid) {
+                items(books.chunked(columns), key = { row -> row.first().id }) { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        row.forEach { book ->
+                            BookTile(vm, book, analysis[book.id], knownShare[book.id]?.takeIf { known.isNotEmpty() && book.analyzedTokens > 0 }, Modifier.weight(1f), onOpen = { onOpen(book.id) }, onStats = { onStats(book.id) }, onLanguage = { langBook = book }, onTrial = { trial = book.id }, onDelete = { confirmDelete = book })
+                        }
+                        repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+            } else {
+                items(books, key = { it.id }) { book ->
+                    BookRow(
+                        vm,
+                        book,
+                        progress = analysis[book.id],
+                        known = knownShare[book.id]?.takeIf { known.isNotEmpty() && book.analyzedTokens > 0 },
+                        onOpen = { onOpen(book.id) },
+                        onStats = { onStats(book.id) },
+                        onLanguage = { langBook = book },
+                        onTrial = { trial = book.id }, onDelete = { confirmDelete = book }
+                    )
+                }
             }
         }
     }
@@ -271,7 +289,7 @@ private fun BookLanguageDialog(book: BookEntity, onPick: (com.hanreader.app.lang
         onDismissRequest = onClose,
         title = { Text("Язык книги") },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(
                     "«${book.title}» будет в библиотеке выбранного языка; её словарь посчитается заново.",
                     style = MaterialTheme.typography.bodyMedium,
@@ -312,13 +330,7 @@ private fun BookRow(vm: ReaderViewModel, book: BookEntity, progress: Float?, kno
                     Text(book.author, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                 }
                 Spacer(Modifier.height(4.dp))
-                ProgressBar(readFraction(book))
-                Text(
-                    if (book.lastOpenedAt == 0L) "Ещё не открыта · ${book.chapterCount} разделов"
-                    else "Раздел ${book.chapterIndex + 1} из ${book.chapterCount}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                SectionPosition(book)
                 known?.let { DifficultyLabel(it) }
                 BookVocabularyAction(book, progress, onStats)
             }
@@ -339,7 +351,27 @@ private fun BookRow(vm: ReaderViewModel, book: BookEntity, progress: Float?, kno
     }
 }
 
-private fun readFraction(book: BookEntity) = if (book.chapterCount > 0 && book.lastOpenedAt > 0) (book.chapterIndex + 1f) / book.chapterCount else 0f
+/** Sorting the shelf or importing another title must not change which book resumes. */
+internal fun startBook(books: List<BookEntity>): BookEntity? =
+    books.maxByOrNull { it.lastOpenedAt }?.takeIf { it.lastOpenedAt > 0L } ?: books.maxByOrNull { it.addedAt }
+
+/** The start of the current section. Opening a book does not mean the section has been read. */
+internal fun sectionPosition(book: BookEntity): Float =
+    if (book.chapterCount > 0 && book.lastOpenedAt > 0L) {
+        book.chapterIndex.coerceIn(0, book.chapterCount - 1).toFloat() / book.chapterCount
+    } else 0f
+
+internal fun sectionLabel(book: BookEntity): String = when {
+    book.lastOpenedAt <= 0L -> "Ещё не открыта"
+    book.chapterCount <= 0 -> "Открыта ранее"
+    else -> "Раздел ${book.chapterIndex.coerceIn(0, book.chapterCount - 1) + 1} из ${book.chapterCount}"
+}
+
+@Composable
+private fun SectionPosition(book: BookEntity) {
+    if (book.chapterCount > 1 && book.lastOpenedAt > 0L) ProgressBar(sectionPosition(book), Modifier.fillMaxWidth())
+    Text(sectionLabel(book), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
 
 /** A book in the cover grid; long press offers the book's vocabulary and deleting. */
 @OptIn(ExperimentalFoundationApi::class)
@@ -350,7 +382,8 @@ private fun BookTile(vm: ReaderViewModel, book: BookEntity, progress: Float?, kn
         Box {
             BookCover(
                 vm, book,
-                Modifier.fillMaxWidth().combinedClickable(onClick = onOpen, onLongClick = { menu = true }, onClickLabel = "Открыть", onLongClickLabel = "Действия")
+                Modifier.fillMaxWidth().semantics { contentDescription = book.title }
+                    .combinedClickable(onClick = onOpen, onLongClick = { menu = true }, onClickLabel = "Открыть", onLongClickLabel = "Действия")
             )
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 DropdownMenuItem(text = { Text("Прочитать отрывок") }, onClick = { menu = false; onTrial() })
@@ -361,7 +394,7 @@ private fun BookTile(vm: ReaderViewModel, book: BookEntity, progress: Float?, kn
                 DropdownMenuItem(text = { Text("Удалить", color = MaterialTheme.colorScheme.error) }, onClick = { menu = false; onDelete() })
             }
         }
-        ProgressBar(readFraction(book))
+        SectionPosition(book)
         Text(book.title, fontFamily = WordFont, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
         if (progress != null) {
             Text("Словарь… ${(progress * 100).toInt()}%", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -378,8 +411,8 @@ private fun DifficultyLabel(percent: Int, short: Boolean = false) {
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
     Text(
-        (if (short) "≈" else "По словарю ≈") + "$percent% · ${d.title}",
-        style = MaterialTheme.typography.bodySmall, color = color, maxLines = 1
+        (if (short) "Словарь ≈" else "По словарю ≈") + "$percent% · ${d.title}",
+        style = MaterialTheme.typography.bodySmall, color = color
     )
 }
 
@@ -427,25 +460,30 @@ private fun SortMenu(sort: ReaderViewModel.LibrarySort, onPick: (ReaderViewModel
 
 @Composable
 private fun KnownWordsPanel(count: Int, mark: LevelMark, onChoose: () -> Unit, withLevels: Boolean = true) {
+    val appearance by com.hanreader.app.AppearanceStore.appearance.collectAsState()
+    val language = com.hanreader.app.lang.Languages.current
     Panel(Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(start = 20.dp, end = 12.dp, top = 14.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("Знакомые слова: $count", style = MaterialTheme.typography.titleMedium)
-                if (!withLevels) {
-                    Text("Отмечай слова «Знаю» в карточке слова", style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                } else Text(
-                    if (mark.level == 0) "Отметь свой уровень — " + (com.hanreader.app.lang.Languages.current.readingTitle?.let { "$it останется" } ?: "подсказки останутся") + " только над новыми словами"
-                    else "Отмечено до " + (when (com.hanreader.app.lang.Languages.current) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Знакомые слова · $count", style = MaterialTheme.typography.titleMedium)
+            Text(
+                when {
+                    !withLevels -> "Отмечай слова «Знаю» в карточке слова."
+                    mark.level == 0 -> "Можно отметить знакомые слова по уровню."
+                    else -> "Отмечено до " + (when (language) {
                         com.hanreader.app.lang.Languages.CHINESE -> "${mark.system.title} ${mark.system.levelTitle(mark.level)}"
                         com.hanreader.app.lang.Languages.JAPANESE -> "JLPT N${6 - mark.level}"
                         else -> listOf("A1", "A2", "B1", "B2", "C1", "C2").getOrElse(mark.level - 1) { "?" }
-                    }) + " и слова «Знаю»",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                    }) + " и слова «Знаю»"
+                },
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (withLevels) TextButton(onClick = onChoose) { Text(if (mark.level == 0) "Уровень" else "Изменить уровень") }
+            Text("Подсказки в книге", style = MaterialTheme.typography.titleSmall)
+            Text("Перевод · ${appearance.gloss.title}", style = MaterialTheme.typography.bodySmall)
+            language.readingTitle?.let { name ->
+                val reading = if (appearance.pinyinMode == PinyinMode.OFF) "Выкл" else appearance.pinyinMode.title
+                Text("$name · $reading", style = MaterialTheme.typography.bodySmall)
             }
-            if (withLevels) TextButton(onClick = onChoose) { Text(if (mark.level == 0) "Уровень" else "Изменить") }
         }
     }
 }
@@ -463,7 +501,7 @@ private fun SimpleLevelDialog(vm: ReaderViewModel, current: LevelMark, onClose: 
         onDismissRequest = { if (!busy) onClose() },
         title = { Text("Какие слова ты уже знаешь?") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     levels?.about ?: ("Все слова до выбранного уровня станут знакомыми. Уровни приблизительные: по частотности слов, " +
                         "A1 — 500 самых частых, A2 — 1 500, B1 — 3 000, B2 — 5 000, C1 — 8 000, C2 — 16 000. Слова «Знаю» не изменятся."),
@@ -491,24 +529,28 @@ private fun SimpleLevelDialog(vm: ReaderViewModel, current: LevelMark, onClose: 
     )
 }
 
+@Composable
+internal fun LanguageChoice(title: String, onClick: () -> Unit) {
+    TextButton(onClick = onClick) {
+        Text(title, style = MaterialTheme.typography.labelLarge)
+        Spacer(Modifier.width(8.dp))
+        Icon(LexiconIcons.ChevronDown, contentDescription = "Сменить язык")
+    }
+}
+
 /** The language being read, and the switch to another one (the app restarts with its dictionary). */
 @Composable
 private fun LanguagePanel() {
     val context = androidx.compose.ui.platform.LocalContext.current
     val current = com.hanreader.app.lang.Languages.current
     var choosing by remember { mutableStateOf(false) }
-    Panel(Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(start = 20.dp, end = 12.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Язык: ${current.title}", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-            TextButton(onClick = { choosing = true }) { Text("Сменить") }
-        }
-    }
+    LanguageChoice(current.title) { choosing = true }
     if (choosing) {
         AlertDialog(
             onDismissRequest = { choosing = false },
             title = { Text("Какой язык читать?") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         "Приложение перезапустится со словарём выбранного языка. Книги, карточки и знакомые слова сохранятся.",
                         style = MaterialTheme.typography.bodyMedium,
@@ -541,13 +583,13 @@ private fun LevelDialog(vm: ReaderViewModel, current: LevelMark, onClose: () -> 
         onDismissRequest = { if (!busy) onClose() },
         title = { Text("Какие слова ты уже знаешь?") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     "Все слова до выбранного уровня станут знакомыми. Слова, отмеченные вручную, не изменятся.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     HskSystem.entries.forEach { s ->
                         FilterChip(selected = system == s, onClick = {
                             system = s
@@ -601,6 +643,7 @@ private fun ActivityPanel(vm: ReaderViewModel, onOpen: () -> Unit) {
 }
 
 /** «Переводы под вопросом: 5» — send them in one message, copy them, or clear the list. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DoubtsPanel() {
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -627,7 +670,7 @@ private fun DoubtsPanel() {
                 Text("Переводы под вопросом: $count", style = MaterialTheme.typography.titleMedium)
                 Text("Отправь их разработчику одним сообщением — значения проверят и поправят в словаре.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Row {
+                FlowRow {
                     TextButton(onClick = {
                         val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
                             type = "text/plain"

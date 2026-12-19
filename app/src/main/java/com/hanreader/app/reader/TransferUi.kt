@@ -124,12 +124,12 @@ internal fun SkillProfile(card: WordCard, answers: List<CardAnswer>) {
             3 -> "с помощью"
             else -> "пока нет проверки"
         })
-        if (transfer != null) Text("Для самостоятельной проверки вернись позже в «Сегодня → Вторая встреча».",
+        if (transfer != null) Text("Для самостоятельной проверки вернись позже в «Учить → Вторая встреча».",
             style = MaterialTheme.typography.bodySmall)
     }
 }
 
-private fun dateOf(time: Long) = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(time))
+internal fun dateOf(time: Long) = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(time))
 
 @Composable
 internal fun TransferEntry(
@@ -139,10 +139,15 @@ internal fun TransferEntry(
     val bank = remember(language, only) { TransferBank.forLanguage(language).filter { only == null || it.id == only } }
     if (bank.isEmpty()) return
     val progress = rememberOutcomes(language)
-    val due = bank.count { progress[it.id].due in 1..System.currentTimeMillis() }
-    var show by remember(language) { mutableStateOf(false) }
+    var now by remember(language) { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(language) {
+        while (true) { now = System.currentTimeMillis(); delay(15_000) }
+    }
+    val due = bank.count { progress[it.id].due in 1..now }
+    val bookDue = if (only == null) dueBookCount(language, progress, now) else 0
+    var show by remember(language, only) { mutableStateOf(false) }
     OutlinedButton(onClick = { show = true }, modifier = Modifier.fillMaxWidth()) {
-        Text("Вторая встреча" + if (due > 0) " · пора повторить $due" else "")
+        Text("Вторая встреча · к сроку ${due + bookDue}" + if (bookDue > 0) " (из книг $bookDue)" else "")
     }
     if (!show) return
     val matched = remember(bank, focus, cards) {
@@ -159,9 +164,32 @@ internal fun TransferEntry(
     var selected by remember { mutableStateOf<TransferItem?>(null) }
     var trial by remember { mutableStateOf<Trial?>(null) }
     var phraseState by remember { mutableStateOf<SenseProgress?>(null) }
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(selected) {
-        while (selected == null) { now = System.currentTimeMillis(); delay(15_000) }
+    var confirm by remember { mutableStateOf<Pair<TransferItem, SenseProgress>?>(null) }
+    fun start(item: TransferItem, state: SenseProgress) {
+        if (selected != null) return
+        if (state.round == Round.INTRO) {
+            selected = item
+            return
+        }
+        TransferStore.change(context, language) { data ->
+            val next = data[item.id].begin(System.currentTimeMillis())
+            if (next == null || data[item.id] != state) data else {
+                trial = next
+                selected = item
+                data.update(item.id, next.state)
+            }
+        }
+    }
+    // The preview contains no exercise text. Dismissing it must not consume the first attempt.
+    confirm?.let { (item, state) ->
+        AlertDialog(onDismissRequest = { confirm = null },
+            title = { Text("Начать недельную проверку?") },
+            text = { Text("После открытия фразы засчитается только первая попытка. Если выйти без ответа, останется тренировка. Можно отложить проверку.") },
+            dismissButton = { TextButton(onClick = { confirm = null }) { Text("Позже") } },
+            confirmButton = { TextButton(onClick = {
+                confirm = null
+                start(item, state)
+            }) { Text("Открыть фразу") } })
     }
     fun leave() {
         if (selected == null || only != null) show = false
@@ -190,7 +218,7 @@ internal fun TransferEntry(
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         item {
                             Text("Вторая встреча", style = MaterialTheme.typography.headlineMedium)
-                            Text("Выбери выражение. Завтра попробуй другой пример, а через неделю после самостоятельного ответа проверь себя в новой ситуации.")
+                            Text("Учебный набор · ${bank.size} выражений. Завтра попробуй другой пример, через неделю после самостоятельного ответа проверь себя в новой ситуации.")
                         }
                         item {
                             if (candidate == null) Text(
@@ -205,6 +233,7 @@ internal fun TransferEntry(
                                 }
                             }, modifier = Modifier.fillMaxWidth()) { Text("Выразить мысль") }
                         }
+                        if (only == null) item { BookTransferEntry(language, focus, progress, now, bookDue) }
                         item { ContrastPractice(language) }
                         items(ordered, key = { it.id }) { item ->
                             val state = progress[item.id]
@@ -217,20 +246,13 @@ internal fun TransferEntry(
                                     matched[item.id]?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                                     if (state.round == Round.INTRO) Text(item.meaning)
                                     else if (!ready) Text("Следующая встреча · " + dateOf(state.due))
-                                    if (ready) OutlinedButton(onClick = start@{
-                                        if (selected != null) return@start
-                                        val time = System.currentTimeMillis()
-                                        if (state.round == Round.INTRO) {
-                                            trial = null
-                                            selected = item
-                                        } else TransferStore.change(context, language) { data ->
-                                            val next = data[item.id].begin(time)
-                                            if (next == null || data[item.id] != state) data else {
-                                                trial = next
-                                                selected = item
-                                                data.update(item.id, next.state)
-                                            }
-                                        }
+                                    if (state.skippedDelayed != 0) {
+                                        Text("Первая проверка осталась без ответа. Дальше только тренировка.",
+                                            style = MaterialTheme.typography.bodySmall)
+                                    }
+                                    if (ready) OutlinedButton(onClick = {
+                                        if (state.round == Round.DELAYED && !state.opened) confirm = item to state
+                                        else start(item, state)
                                     }) { Text(when {
                                         state.round == Round.INTRO -> "Познакомиться"
                                         state.round == Round.DELAYED && !state.opened -> "Новая ситуация"
@@ -340,7 +362,7 @@ private fun Phrase(scene: TransferScene) {
 }
 
 @Composable
-private fun TransferSession(item: TransferItem, trial: Trial?, leave: () -> Unit) {
+internal fun TransferSession(item: TransferItem, trial: Trial?, leave: () -> Unit, chapter: RecallPrompt? = null) {
     val context = LocalContext.current
     // Older opened trials have no scenario version. Keep them in practice with their original scene.
     val fresh = remember(item.id, trial) {
@@ -396,6 +418,18 @@ private fun TransferSession(item: TransferItem, trial: Trial?, leave: () -> Unit
             TextButton(onClick = leave) { Text("К списку") }
             return@Column
         }
+        fun submit() {
+            if (completed != null || stale) return
+            val result = trial.answer(answer == meaning, event == scene.correct, exposed, solo)
+            TransferStore.change(context, item.language) { data ->
+                if (data[item.id] != trial.state) { stale = true; data }
+                else {
+                    completed = result
+                    phase = 3
+                    data.update(item.id, result)
+                }
+            }
+        }
         if (phase < 3) {
             for (aid in Aid.entries) {
                 val visible = shown and aid.bit != 0
@@ -431,18 +465,20 @@ private fun TransferSession(item: TransferItem, trial: Trial?, leave: () -> Unit
                     OutlinedButton(onClick = {
                         if (phase == 2 && !stale) {
                             answer = option
-                            val result = trial.answer(option == meaning, event == scene.correct, exposed, solo)
-                            TransferStore.change(context, item.language) { data ->
-                                if (data[item.id] != trial.state) { stale = true; data }
-                                else {
-                                    completed = result
-                                    phase = 3
-                                    data.update(item.id, result)
-                                }
-                            }
+                            if (chapter != null) phase = 4 else submit()
                         }
                     }, modifier = Modifier.fillMaxWidth()) { Text(option) }
                 }
+            }
+            4 -> {
+                // No answer, score or schedule is persisted until the reader confirms the sense.
+                Text(scene.translation)
+                Text("В книге", style = MaterialTheme.typography.titleSmall)
+                Text(checkNotNull(chapter).sentence, fontFamily = WordFont)
+                Text("В учебной фразе · $meaning")
+                Text("Один и тот же смысл в обеих фразах?")
+                Button(onClick = { submit() }) { Text("Да, тот же смысл") }
+                TextButton(onClick = leave) { Text("Другой смысл или не уверен · без оценки") }
             }
             3 -> {
                 Text(scene.translation)
@@ -452,6 +488,7 @@ private fun TransferSession(item: TransferItem, trial: Trial?, leave: () -> Unit
                 Text(if (exposed != 0) "Была помощь · " + Aid.entries.filter { exposed and it.bit != 0 }.joinToString { it.label }
                     else if (!solo) "Смысл угадан или не вспомнился" else "Без открытия помощи")
                 Text("Следующая встреча · " + dateOf(completed!!.due), color = MaterialTheme.colorScheme.primary)
+                if (chapter != null) Text("Продолжить · Учить → Вторая встреча", style = MaterialTheme.typography.bodySmall)
                 Text(item.contrast)
                 if (!rated) {
                     OutlinedTextField(own, { own = it.take(500) }, label = { Text("Своя фраза, по желанию") },
@@ -469,6 +506,11 @@ private fun TransferSession(item: TransferItem, trial: Trial?, leave: () -> Unit
                     }
                 }
                 Button(onClick = leave) { Text("Готово") }
+                var results by remember { mutableStateOf(false) }
+                TextButton(onClick = { results = !results }) {
+                    Text(if (results) "Скрыть результаты" else "Результаты практики")
+                }
+                if (results) OutcomesPanel(item.language)
             }
         }
         if (phase < 3) TextButton(onClick = leave) { Text("Пропустить без оценки") }

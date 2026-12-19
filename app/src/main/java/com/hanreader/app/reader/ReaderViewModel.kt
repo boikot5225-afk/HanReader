@@ -238,8 +238,12 @@ class ReaderViewModel @JvmOverloads constructor(app: Application,
         }
     }
 
-    /** Words marked «Знаю» by hand or by HSK level. */
+    /** Known meanings, including those marked by level or with «Знаю смысл». */
     val markedKnown: StateFlow<Set<String>> = knownDao.observeWords(lang)
+        .map { it.toHashSet() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+
+    internal val meaningOnly: StateFlow<Set<String>> = knownDao.observeMeaningOnly(lang)
         .map { it.toHashSet() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
 
@@ -257,7 +261,7 @@ class ReaderViewModel @JvmOverloads constructor(app: Application,
         KnownWords(words, no) as Set<String>
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LoadingVocabulary)
 
-    /** How [word] is marked: "manual", "hsk3:4", "unknown"... or null. */
+    /** How [word] is marked: "manual", "meaning", "hsk3:4", "unknown"... or null. */
     fun knownMark(word: String) = knownDao.observe(lang, word)
 
     val pinyinMode: StateFlow<PinyinMode> = AppearanceStore.pinyinMode
@@ -282,20 +286,25 @@ class ReaderViewModel @JvmOverloads constructor(app: Application,
         viewModelScope.launch { knownDao.put(KnownWord(word, if (known) "manual" else UNKNOWN, language = lang)) }
     }
 
-    /** Restore the exact previous source (including level or explicit unknown).
-     * Never undo over a more recent change. */
-    internal fun markWithUndo(word: String, done: (KnownWord?, KnownWord) -> Unit) {
+    internal fun markWithUndo(word: String, done: (KnownWord?, KnownWord) -> Unit) =
+        markWithUndo(word, "manual", done)
+
+    internal fun markMeaningWithUndo(word: String, done: (KnownWord?, KnownWord) -> Unit) =
+        markWithUndo(word, MEANING_ONLY, done)
+
+    private fun markWithUndo(word: String, source: String, done: (KnownWord?, KnownWord) -> Unit) {
         viewModelScope.launch {
-            val next = KnownWord(word, "manual", language = lang)
+            val next = KnownWord(word, source, language = lang)
             val old = db.withTransaction {
                 val previous = knownDao.markForUndo(lang, word)
-                if (previous?.source != "manual") knownDao.put(next)
+                if (previous?.source != source) knownDao.put(next)
                 previous
             }
-            if (old?.source != "manual") done(old, next)
+            if (old?.source != source) done(old, next)
         }
     }
 
+    /** Restore the exact previous source, unless the user has already changed it again. */
     internal fun undoMark(old: KnownWord?, next: KnownWord, restored: () -> Unit) {
         viewModelScope.launch {
             val changed = db.withTransaction {
@@ -597,7 +606,7 @@ class ReaderViewModel @JvmOverloads constructor(app: Application,
                             val tag = com.hanreader.app.lang.BookLanguages.of(getApplication(), existing.id)
                             val l = com.hanreader.app.lang.Languages.ALL.firstOrNull { it.tag == tag }
                             if (l != null && l != com.hanreader.app.lang.Languages.current) {
-                                throw EpubException("Статья уже в библиотеке языка «${l.title.lowercase()}». Переключить язык: библиотека → «Язык» → «Сменить».")
+                                throw EpubException("Статья уже в библиотеке языка «${l.title.lowercase()}». Для смены языка нажми на его название в библиотеке.")
                             }
                             return@withLock existing.id
                         }
@@ -663,7 +672,7 @@ class ReaderViewModel @JvmOverloads constructor(app: Application,
         // A book in the other language goes to that language's library: say where it is.
         val l = language
         if (l != null && l != com.hanreader.app.lang.Languages.current) {
-            throw EpubException("Книга на языке «${l.title.lowercase()}»: она добавлена в его библиотеку. Переключить язык: библиотека → «Язык» → «Сменить».")
+            throw EpubException("Книга на языке «${l.title.lowercase()}»: она добавлена в его библиотеку. Для смены языка нажми на его название в библиотеке.")
         }
         return id
     }
@@ -727,7 +736,7 @@ class ReaderViewModel @JvmOverloads constructor(app: Application,
         LibrarySort.ADDED -> list.sortedByDescending { it.addedAt }
         LibrarySort.TITLE -> list.sortedBy { it.title.lowercase() }
         LibrarySort.AUTHOR -> list.sortedWith(compareBy({ it.author.ifBlank { "\uFFFF" }.lowercase() }, { it.title.lowercase() }))
-        LibrarySort.PROGRESS -> list.sortedByDescending { if (it.chapterCount > 0) (it.chapterIndex + 1f) / it.chapterCount else 0f }
+        LibrarySort.PROGRESS -> list.sortedByDescending(::sectionPosition)
     }
 
     fun deleteBook(book: BookEntity) {
@@ -757,7 +766,7 @@ class ReaderViewModel @JvmOverloads constructor(app: Application,
                 books.setAnalyzed(book.id, 0)
             }
             prefs.edit().remove("analysis_v_${book.id}").apply()
-            _message.value = "«${book.title}» теперь в библиотеке языка «${language.title.lowercase()}». Переключить язык: библиотека → «Язык» → «Сменить»."
+            _message.value = "«${book.title}» теперь в библиотеке языка «${language.title.lowercase()}». Для смены языка нажми на его название в библиотеке."
         }
     }
 
@@ -841,12 +850,12 @@ class ReaderViewModel @JvmOverloads constructor(app: Application,
     }
 
     /** Chapter changes are cancellable too, including rebuilds after vocabulary analysis. */
-    fun goToChapter(index: Int, atEnd: Boolean = false, block: Int? = null, char: Int = 0) {
+    fun goToChapter(index: Int, atEnd: Boolean = false, block: Int? = null, char: Int = 0, bookmark: String? = null) {
         chapterJob?.cancel()
         val generation = ++loadGeneration
-        retryRequest = { goToChapter(index, atEnd, block, char) }
+        retryRequest = { goToChapter(index, atEnd, block, char, bookmark) }
         chapterJob = viewModelScope.launch {
-            openMutex.withLock { loadChapterLocked(index, atEnd, block, char, generation) }
+            openMutex.withLock { loadChapterLocked(index, atEnd, block, char, generation, bookmark = bookmark) }
         }
     }
 
@@ -856,7 +865,7 @@ class ReaderViewModel @JvmOverloads constructor(app: Application,
     }
 
     private suspend fun loadChapterLocked(index: Int, atEnd: Boolean = false, block: Int? = null, char: Int = 0,
-                                         generation: Long = loadGeneration, passage: String? = null) {
+                                         generation: Long = loadGeneration, passage: String? = null, bookmark: String? = null) {
         val current = _open.value ?: return
         if (generation != loadGeneration || index !in current.epub.chapters.indices) return
         _open.value = current.copy(loading = true, error = null)
@@ -909,7 +918,9 @@ class ReaderViewModel @JvmOverloads constructor(app: Application,
                 if (at >= 0) position to at else null
             }
         }
-        if (target != null) {
+        if (bookmark != null && block != null) {
+            savePosition(index, block, content.blocks.getOrNull(block).bookmarkOffset(bookmark))
+        } else if (target != null) {
             savePosition(index, target.first, target.second)
         } else if (index != now.entity.chapterIndex || atEnd || block != null) {
             savePosition(index, block ?: if (atEnd) END_OF_CHAPTER else 0, if (block != null) char else 0)
@@ -1012,7 +1023,7 @@ class ReaderViewModel @JvmOverloads constructor(app: Application,
 
     fun bookmarks(bookId: Long) = bookmarkDao.observe(bookId)
 
-    fun addBookmark(chapter: ChapterContent, block: Int) {
+    fun addBookmark(chapter: ChapterContent, block: Int, char: Int = 0) {
         val o = _open.value ?: return
         val text = (chapter.blocks.getOrNull(block) as? ReaderBlock.Text)?.text
             ?: chapter.blocks.drop(block).filterIsInstance<ReaderBlock.Text>().firstOrNull()?.text.orEmpty()
@@ -1020,7 +1031,7 @@ class ReaderViewModel @JvmOverloads constructor(app: Application,
             bookmarkDao.insert(
                 com.hanreader.app.Bookmark(
                     bookId = o.entity.id, chapterIndex = chapter.index, blockIndex = block,
-                    chapterTitle = chapter.title, snippet = text.replace('\n', ' ').take(60)
+                    chapterTitle = chapter.title, snippet = bookmarkExcerpt(text, char)
                 )
             )
         }

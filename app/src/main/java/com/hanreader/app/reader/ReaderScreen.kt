@@ -8,6 +8,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
@@ -174,6 +176,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     val engine by vm.engine.collectAsState()
     val known by vm.knownWords.collectAsState()
     val marked by vm.markedKnown.collectAsState()
+    val meaningOnly by vm.meaningOnly.collectAsState()
     val speed by vm.speed.collectAsState()
     val loadingState by vm.loadingState.collectAsState()
     // Keep the document launcher alive if loading completes while the file picker is open.
@@ -231,7 +234,8 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     }
     // A search match to mark in the text, and the place to return to after a jump.
     var highlight by remember { mutableStateOf<SearchHit?>(null) }
-    var returnTo by remember { mutableStateOf<ReaderReturnPoint?>(null) }
+    var returnPath by remember(book.entity.id) { mutableStateOf<List<ReaderReturnPoint>>(emptyList()) }
+    var scene by remember(book.entity.id) { mutableStateOf<ReadingScene?>(null) }
     // Chapters whose «трудная глава» note was already shown in this session.
     var hardShown by remember(book.entity.id) { mutableStateOf(setOf<Int>()) }
     // Shows paragraph [block] at character [char] (the page holding it); set by the page or scroll view.
@@ -246,7 +250,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
 
     var wikiTarget by remember(book.entity.id) { mutableStateOf<WikiNoteTarget?>(null) }
     LaunchedEffect(book.chapter?.index) { wikiTarget = null }
-    val sheetOpen = showAppearance || showToc || showKnowledge || showPrepare || selection != null || summaryOpen != null || wikiTarget != null
+    val sheetOpen = showVoiceSettings || scene != null || showAppearance || showToc || showKnowledge || showPrepare || selection != null || summaryOpen != null || wikiTarget != null
     // Reading aloud: one sentence at a time, the page follows the voice.
     val readAloud = remember(context, language, book.entity.id) { ReadAloud(context, language = language) }
     DisposableEffect(readAloud) { onDispose { readAloud.close() } }
@@ -281,7 +285,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
         return
     }
     // A card over the text pauses the voice; closing it goes on reading.
-    val speechCovered = selection != null || bookNote != null || wikiTarget != null || showKnowledge || showPrepare || summaryOpen != null
+    val speechCovered = scene != null || selection != null || bookNote != null || wikiTarget != null || showKnowledge || showPrepare || summaryOpen != null
     var resumeAfterSheet by remember { mutableStateOf(false) }
     LaunchedEffect(speechCovered) {
         if (speechCovered) {
@@ -335,6 +339,17 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     LaunchedEffect(playback.playing) {
         while (playback.playing) { playback.tick(); kotlinx.coroutines.delay(40) }
         playback.tick()
+    }
+    LaunchedEffect(readAloud.active, playback.audioOnly) {
+        if (readAloud.active && playback.audioOnly) { playback.pause(); playback.closeAudioOnly() }
+    }
+    if (timeline != null && playback.audioOnly && !readAloud.active) {
+        com.hanreader.app.media.RecordingListeningScreen(playback) { ch, para, char ->
+            chrome = false
+            if (ch == chapter?.index) vm.savePosition(ch, mediaBlocks.getOrNull(para) ?: para, char)
+            else vm.goToChapter(ch, block = para, char = char)
+        }
+        return
     }
     // (block, characters, a single word) heard now in this chapter.
     val mediaSpoken: Triple<Int, IntRange, Boolean>? = run {
@@ -578,8 +593,13 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     val pinyinFilter = remember(selectivePinyin, unknownSet, known, names) {
         if (selectivePinyin) UnknownGlossFilter(unknownSet, known, names) else null
     }
+    val readingForms = chapterWork(chapterScope, emptySet<String>(), meaningOnly, chapter, adaptive, pinyinMode) {
+        if (adaptive || pinyinMode != PinyinMode.UNKNOWN) emptySet() else meaningReadingForms(chapter, meaningOnly)
+    }
     val hidePinyinFor = when (pinyinMode) {
-        PinyinMode.UNKNOWN -> if (adaptive) null else knownHere
+        PinyinMode.UNKNOWN -> if (adaptive) null else remember(knownHere, readingForms) {
+            if (readingForms.isEmpty()) knownHere else knownHere - readingForms
+        }
         PinyinMode.RECOMMENDED -> chapterWords - recommendedSet
         else -> null
     }
@@ -778,14 +798,16 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
             hidePinyinFor = if (showPinyin) hidePinyinFor else null,
             saved = if (free) emptySet() else studying,
             hideReading = if (pinyinFilter != null) {
-                { token -> pinyinFilter.hidePinyin(token.text, matcher.isDirectlyKnown(token), null) }
+                { token -> token.text in names || (!token.meaningMarked(meaningOnly) &&
+                    pinyinFilter.hidePinyin(token.text, matcher.isDirectlyKnown(token), null)) }
             } else if (wantReading) {
                 { token ->
                     val unknown = vocabulary?.unknown.orEmpty()
                     val key = if (token.jaReading == null) token.text else ContextRules.key(token.pinyin).substringBefore('/')
-                    vocabulary == null || token.text !in hintableWords || token.text in names || hideAdaptiveReading(
-                        adaptivePage?.at(i, token), token.text in marked || key in marked,
-                        token.text in unknown || key in unknown, appearance.restoreFailedReading)
+                    vocabulary == null || token.text !in hintableWords || token.text in names ||
+                        (!token.meaningMarked(meaningOnly) && hideAdaptiveReading(
+                            adaptivePage?.at(i, token), token.text in marked || key in marked,
+                            token.text in unknown || key in unknown, appearance.restoreFailedReading))
                 }
             } else null,
             selection = selection?.takeIf { it.block == i }?.let { it.first..it.last },
@@ -843,6 +865,8 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
             android.widget.Toast.makeText(context, "В разделе нет текста для озвучки", android.widget.Toast.LENGTH_SHORT).show()
         }
     })
+    val voiceNav = voiceNavigation(readAloud, playback, timeline, mediaBlocks, chapter, encounterSpans,
+        book.entity, scrollToSpeech, { ch, b, c -> vm.goToChapter(ch, block = b, char = c) }, { chrome = false })
     readAloud.onChapterEnd = {
         val c = chapter
         com.hanreader.app.TtsLog.add("SCREEN", "конец главы: на экране глава ${c?.index} из $chapterCount" +
@@ -868,34 +892,43 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
         val char = readAloud.confirmedOffset ?: speech.start
         scrollToSpeech?.invoke(speech.block, char)
     }
-    LaunchedEffect(readAloud.audible, readAloud.confirmedOffset, readAloud.playing, scrollToSpeech) {
-        if (readAloud.playing) followSpeech(readAloud.audible)
+    LaunchedEffect(readAloud.audible, readAloud.confirmedOffset, readAloud.playing, scrollToSpeech, voiceNav.follow) {
+        if (voiceNav.follow && readAloud.playing) followSpeech(readAloud.audible)
     }
     val mediaCue = timeline?.sentences?.getOrNull(playback.sentence)
     // Chapter loading follows sentence changes. Word updates only move within the loaded chapter.
-    LaunchedEffect(playback.sentence, playback.playing, scrollToSpeech) {
-        if (!playback.playing) return@LaunchedEffect
+    LaunchedEffect(playback.sentence, playback.playing, scrollToSpeech, voiceNav.follow) {
+        if (!voiceNav.follow || !playback.playing) return@LaunchedEffect
         val cue = mediaCue ?: return@LaunchedEffect
         val c = chapter ?: return@LaunchedEffect
         if (cue.chapter != c.index) vm.goToChapter(cue.chapter, block = cue.paragraph, char = cue.span.start)
     }
-    LaunchedEffect(mediaCue, playback.followOffset, playback.playing, chapter, scrollToSpeech) {
-        if (!playback.playing) return@LaunchedEffect
+    LaunchedEffect(mediaCue, playback.followOffset, playback.playing, chapter, scrollToSpeech, voiceNav.follow) {
+        if (!voiceNav.follow || !playback.playing) return@LaunchedEffect
         val cue = mediaCue ?: return@LaunchedEffect
         if (cue.chapter == chapter?.index) {
             val char = playback.followOffset ?: cue.span.start
             mediaBlocks.getOrNull(cue.paragraph)?.let { scrollToSpeech?.invoke(it, char) }
         }
     }
-    val pauseSpeechForNavigation = { if (readAloud.playing) readAloud.pause() }
+    fun pauseForJump() {
+        resumeAfterSheet = false
+        resumeMediaAfterSheet = false
+        if (readAloud.playing) readAloud.pause()
+        if (playback.playing) playback.pause()
+    }
+    val pauseSpeechForNavigation = { if (voiceNav.follow) pauseForJump() }
 
-    /** Jump to a paragraph, remembering where the reader was. */
-    fun jump(toChapter: Int, toBlock: Int, toChar: Int = 0) {
+    fun jump(toChapter: Int, toBlock: Int, toChar: Int = 0, returning: Boolean = false, bookmark: String? = null) {
         val cur = chapter ?: return
-        returnTo = book.returnPoint()
-        pauseSpeechForNavigation()
+        if (toChapter == cur.index && blockJump == null) return
+        returnPath = if (returning) returnPath.dropLast(1) else returnPath.beforeJump(
+            visibleAnchor(book.returnPoint(), cur.index, encounterSpans),
+            ReaderReturnPoint(toChapter, toBlock, toChar)
+        )
+        if (voiceNav.follow || toChapter != cur.index) pauseForJump()
         chrome = false
-        if (toChapter == cur.index) blockJump?.invoke(toBlock, toChar) else vm.goToChapter(toChapter, block = toBlock, char = toChar)
+        if (toChapter == cur.index) blockJump?.invoke(toBlock, toChar) else vm.goToChapter(toChapter, block = toBlock, char = toChar, bookmark = bookmark)
     }
     val chapterBookmarks = bookmarks.filter { it.chapterIndex == chapter?.index }
     val pageBookmark = chapterBookmarks.firstOrNull { it.blockIndex in progress.firstBlock..progress.lastBlock }
@@ -903,7 +936,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     // The player panel takes the top of the screen; the text starts below it.
     var mediaPanelHeight by remember { mutableStateOf(0.dp) }
     val density = androidx.compose.ui.platform.LocalDensity.current
-    val textBars = if (timeline == null) bars else PaddingValues(
+    val textBars = if (timeline == null || readAloud.active) bars else PaddingValues(
         start = bars.calculateLeftPadding(androidx.compose.ui.unit.LayoutDirection.Ltr),
         top = bars.calculateTopPadding() + mediaPanelHeight,
         end = bars.calculateRightPadding(androidx.compose.ui.unit.LayoutDirection.Ltr),
@@ -975,8 +1008,8 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
                     ChapterFooter(
                         chapter = chapter, matcher = matcher, names = names, engine = engine, count = chapterCount,
                         engineMs = engine?.loadMs,
-                        onPrev = { vm.goToChapter(chapter.index - 1) },
-                        onNext = { vm.goToChapter(chapter.index + 1) }
+                        onPrev = { pauseForJump(); vm.goToChapter(chapter.index - 1) },
+                        onNext = { pauseForJump(); vm.goToChapter(chapter.index + 1) }
                     )
                 },
                 onTap = { chrome = !chrome },
@@ -990,9 +1023,10 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
             )
         }
 
-        if (timeline != null) {
+        if (timeline != null && !readAloud.active) {
             val screenHeight = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp
             com.hanreader.app.media.MediaPanel(
+                voiceNav = voiceNav,
                 playback = playback,
                 video = timeline.book.video,
                 maxVideoHeight = screenHeight * 0.35f,
@@ -1005,73 +1039,95 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
         }
 
         // ---- the menu over the text ----
-        AnimatedVisibility(chrome, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.TopCenter)) {
-            Column(
-                Modifier.fillMaxWidth().background(scheme.surface)
-                    .windowInsetsPadding(WindowInsets.systemBarsIgnoringVisibility.only(WindowInsetsSides.Top))
-            ) {
-                ReaderTopBar(
-                    title = chapter?.title ?: book.entity.title,
-                    subtitle = book.entity.title,
-                    pinyinMode = pinyinMode,
-                    onBack = onClose,
-                    onToc = { showToc = true },
-                    onPinyin = vm::setPinyinMode,
-                    appearanceOpen = showAppearance,
-                    onAppearance = { showAppearance = true },
-                    reading = readAloud.active,
-                    onReadAloud = {
-                        val c = chapter
-                        if (readAloud.active) readAloud.stop()
-                        else if (c != null) {
-                            val visible = encounterSpans.firstOrNull()
-                            val here = book.entity.chapterIndex == c.index
-                            val block = visible?.block ?: if (here) book.entity.blockIndex else 0
-                            val char = visible?.start ?: if (here) book.entity.charOffset else 0
-                            readAloud.start(c, block, char)
-                            chrome = false
-                        }
-                    },
-                    bookmarked = pageBookmark != null,
-                    onBookmark = {
-                        val c = chapter ?: return@ReaderTopBar
-                        val existing = pageBookmark
-                        if (existing != null) vm.removeBookmark(existing.id) else vm.addBookmark(c, progress.firstBlock)
+        AnimatedVisibility(chrome, enter = fadeIn(), exit = fadeOut()) {
+            // Measure the lower controls in the space left by the top bar, also in landscape
+            // and with enlarged system type. Both panels can scroll independently.
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
+                    Column(
+                        Modifier.fillMaxWidth().heightIn(max = this@BoxWithConstraints.maxHeight * .55f).background(scheme.surface)
+                            .windowInsetsPadding(WindowInsets.systemBarsIgnoringVisibility.only(WindowInsetsSides.Top)).verticalScroll(rememberScrollState())
+                    ) {
+                        ReaderTopBar(
+                            onCollapse = { chrome = false },
+                            voiceNav = voiceNav,
+                            title = chapter?.title ?: book.entity.title,
+                            subtitle = book.entity.title,
+                            pinyinMode = pinyinMode,
+                            onBack = onClose,
+                            onToc = { showToc = true },
+                            onPinyin = vm::setPinyinMode,
+                            appearanceOpen = showAppearance,
+                            onAppearance = { showAppearance = true },
+                            reading = readAloud.active,
+                            onReadAloud = {
+                                val c = chapter
+                                if (readAloud.active) readAloud.stop()
+                                else if (c != null) {
+                                    val visible = encounterSpans.firstOrNull()
+                                    val here = book.entity.chapterIndex == c.index
+                                    val block = visible?.block ?: if (here) book.entity.blockIndex else 0
+                                    val char = visible?.start ?: if (here) book.entity.charOffset else 0
+                                    if (playback.playing) playback.pause()
+                                    readAloud.start(c, block, char)
+                                    chrome = false
+                                }
+                            },
+                            bookmarked = pageBookmark != null,
+                            onBookmark = {
+                                val c = chapter ?: return@ReaderTopBar
+                                val existing = pageBookmark
+                                if (existing != null) vm.removeBookmark(existing.id) else {
+                                    val at = visibleAnchor(book.returnPoint(), c.index, encounterSpans)
+                                    vm.addBookmark(c, at.block, at.charOffset)
+                                }
+                            }
+                        )
+                        HorizontalDivider(color = scheme.outlineVariant)
                     }
-                )
-                HorizontalDivider(color = scheme.outlineVariant)
+                    ReaderBottomPanel(
+                        onScene = chapter?.let { current -> {
+                            scene = readingScene(current, encounterSpans, names)
+                            chrome = false
+                        } },
+                        bookVoiceLabel = voiceNav.bookSource,
+                        onRecording = if (timeline != null && !readAloud.active && playback.canListenWithoutText)
+                            ({ if (!readAloud.active) { chrome = false; playback.listenWithoutText() } }) else null,
+                        progress = progress,
+                        chapterIndex = chapter?.index ?: 0,
+                        chapterCount = chapterCount,
+                        coverage = coverage,
+                        appearance = appearance,
+                        onJump = { target ->
+                            highlight = null
+                            if (jumpToPage != null) chapter?.let {
+                                returnPath = returnPath.beforeJump(visibleAnchor(book.returnPoint(), it.index, encounterSpans))
+                            }
+                            pauseSpeechForNavigation()
+                            jumpToPage?.invoke(target)
+                        },
+                        onPrevChapter = { chapter?.let { if (it.index > 0) { highlight = null; jump(it.index - 1, 0) } } },
+                        onNextChapter = { chapter?.let { if (it.index < chapterCount - 1) { highlight = null; jump(it.index + 1, 0) } } },
+                        onToc = { showToc = true },
+                        onPrepare = { showPrepare = true },
+                        onListening = startListening
+                    )
+                }
             }
         }
-        AnimatedVisibility(chrome, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.BottomCenter)) {
-            ReaderBottomPanel(
-                progress = progress,
-                chapterIndex = chapter?.index ?: 0,
-                chapterCount = chapterCount,
-                coverage = coverage,
-                appearance = appearance,
-                onJump = { target ->
-                    chapter?.let { returnTo = book.returnPoint() }
-                    pauseSpeechForNavigation()
-                    jumpToPage?.invoke(target)
-                },
-                onPrevChapter = { chapter?.let { if (it.index > 0) vm.goToChapter(it.index - 1) } },
-                onNextChapter = { chapter?.let { if (it.index < chapterCount - 1) vm.goToChapter(it.index + 1) } },
-                onToc = { showToc = true },
-                onPrepare = { showPrepare = true },
-                onListening = startListening
-            )
-        }
-        val back = returnTo
-        if (back != null && !chrome) {
+        val back = returnPath.lastOrNull()
+        if (back != null && !chrome && !sheetOpen && undo == null && (!readAloud.active || readAloud.message.isEmpty())) {
             ReturnPill(
-                onReturn = { jump(back.chapter, back.block, back.charOffset); returnTo = null },
-                onDismiss = { returnTo = null },
+                section = back.chapter + 1,
+                onReturn = { highlight = null; jump(back.chapter, back.block, back.charOffset, returning = true) },
+                onDismiss = { returnPath = emptyList() },
                 modifier = Modifier.align(Alignment.BottomCenter).padding(bars).padding(bottom = 36.dp)
             )
         }
         // A chapter well below comfortable reading: offer to prepare its words, once, for a few seconds.
         val cov = coverage
-        val hard = !free && chapter != null && cov != null && cov.total >= 50 && cov.percent < 90 && chapter.index !in hardShown
+        val hasRoomForSuggestion = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp >= 480
+        val hard = hasRoomForSuggestion && !free && chapter != null && cov != null && cov.total >= 50 && cov.percent < 90 && chapter.index !in hardShown
         LaunchedEffect(chapter?.index, hard) {
             if (hard) { delay(9_000); chapter?.let { hardShown = hardShown + it.index } }
         }
@@ -1086,26 +1142,20 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
         if (readAloud.active && !chrome) {
             ReadAloudBar(
                 readAloud,
-                onSeek = { if (!readAloud.playing) scope.launch { followSpeech(readAloud.current) } },
+                voiceNav = voiceNav,
+                onSeek = { if (voiceNav.follow && !readAloud.playing) scope.launch { followSpeech(readAloud.current) } },
                 onListening = startListening,
                 modifier = Modifier.align(Alignment.TopCenter).padding(top = bars.calculateTopPadding())
                     .padding(horizontal = 8.dp).height(HEADER_H)
             )
-            if (readAloud.message.isNotEmpty()) {
-                val messageContext = LocalContext.current
-                Snackbar(Modifier.align(Alignment.BottomCenter).padding(bars), action = {
-                    TextButton(onClick = { readAloud.logState("ОТЧЁТ после сообщения"); com.hanreader.app.shareTtsLog(messageContext) }) {
-                        Text("Журнал")
-                    }
-                }) { Text(readAloud.message) }
-            }
+            ReadAloudMessage(readAloud, Modifier.align(Alignment.BottomCenter).padding(bars))
         }
         val pending = undo
         if (pending != null && !sheetOpen && !chrome) {
             LaunchedEffect(pending) { delay(5_000); undo = null }
             Snackbar(Modifier.align(Alignment.BottomCenter).padding(bars), action = {
                 TextButton(onClick = { undo = null; pending.second() }) { Text("Отменить") }
-            }) { Text("Знаю · ${pending.first}", maxLines = 1) }
+            }) { Text("Отметка · ${pending.first}", maxLines = 1) }
         }
     }
 
@@ -1120,7 +1170,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
             chapter = summaryChapter, items = sumItems, engine = sumEngine, percent = coverage?.takeIf { it.total > 0 }?.percent,
             meanings = summaryMeanings, tappedAt = tappedHere.toMap(),
             onKnown = vm::setKnown,
-            onSave = { item, group, translation, sentence ->
+            onSave = { item, group, translation, sentence, done ->
                 val token = (summaryChapter.blocks[group?.block ?: item.block] as? ReaderBlock.Text)?.tokens?.let { tokens ->
                     if (group != null) tokens.firstOrNull { it.start == group.start } else tokens.getOrNull(item.token)
                 }
@@ -1130,7 +1180,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
                 vm.saveWord(ReaderSave(
                     word = item.key, reading = pinyin ?: sumEngine.reading(item.key).orEmpty(), translation = translation, sentence = sentence,
                     bookId = book.entity.id, bookTitle = book.entity.title, chapterIndex = chapter.index, chapterTitle = chapter.title
-                )) {}
+                ), done)
             },
             onHelp = { summaryOpen = null; chrome = false; revealHints = true },
             onChangeBook = {
@@ -1147,7 +1197,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
             onDismiss = { showPrepare = false })
     }
 
-    if (showVoiceSettings) ReaderVoiceSettings(readAloud) { showVoiceSettings = false }
+    if (showVoiceSettings) ReaderVoiceSettings(readAloud, playback) { showVoiceSettings = false }
     if (showAppearance) {
         AppearanceSheet(
             onDismiss = { showAppearance = false },
@@ -1173,7 +1223,9 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
             onBookmark = { b ->
                 showToc = false
                 highlight = null
-                jump(b.chapterIndex, b.blockIndex)
+                val char = if (chapter?.index == b.chapterIndex)
+                    chapter.blocks.getOrNull(b.blockIndex).bookmarkOffset(b.snippet) else 0
+                jump(b.chapterIndex, b.blockIndex, char, bookmark = b.snippet)
             },
             onRemoveBookmark = { vm.removeBookmark(it.id) },
             highlights = highlights,
@@ -1181,7 +1233,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
                 showToc = false
                 highlight = null
                 // A highlight of the whole book has no one place to open.
-                if (h.chapterIndex >= 0) jump(h.chapterIndex, h.blockIndex)
+                if (h.chapterIndex >= 0) jump(h.chapterIndex, h.blockIndex, h.startChar)
                 else bookNote = Triple(h, -1, -1)
             },
             onRemoveHighlight = { vm.removeHighlight(it.id) },
@@ -1197,10 +1249,12 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
             onHit = { h ->
                 showToc = false
                 highlight = h
-                jump(h.chapter, h.block)
+                jump(h.chapter, h.block, h.start)
             }
         )
     }
+
+    scene?.let { ReaderSceneSheet(it) { scene = null } }
 
     if (showKnowledge) BookKnowledgeSheet(vm, book, highlights,
         initialEntry = knowledgeEntry,
@@ -1412,6 +1466,19 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
             isKnown = matcher::isKnown,
             markOf = vm::knownMark,
             speaker = speaker,
+            appearance = appearance,
+            temporaryHelp = revealHints,
+            onSelectiveReading = { vm.setPinyinMode(PinyinMode.UNKNOWN) },
+            bookVoiceLabel = voiceNav.source,
+            onMeaningOnly = { word ->
+                val previous = unit?.let { requests.markFor(it) }
+                undo = null
+                markHere(word, true)
+                revealHints = false
+                vm.markMeaningWithUndo(word) { old, next ->
+                    undo = word to { vm.undoMark(old, next) { markHere(word, previous) } }
+                }
+            },
             onKnown = { word, value ->
                 val previous = unit?.let { requests.markFor(it) }
                 undo = null
@@ -1483,6 +1550,8 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
                     if (para >= 0) playback.playSentence(tl.sentenceFor(chapter.index, para, block.tokens[sel.first].start))
                 } else {
                     resumeAfterSheet = false
+                    resumeMediaAfterSheet = false
+                    if (playback.playing) playback.pause()
                     readAloud.startSentence(chapter, sel.block, block.tokens[sel.first].start)
                 }
                 selection = null

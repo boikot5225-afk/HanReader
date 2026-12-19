@@ -4,6 +4,10 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -58,13 +62,24 @@ enum class WordFilter(val title: String) {
     ALL("Все"),
     NEW("Новые"),
     HARD("Трудные"),
-    LEARNED("Выучены");
+    LEARNED("Интервал от 30 дней");
 
     fun accepts(card: WordCard): Boolean = when (this) {
         ALL -> true
         NEW -> card.introducedAt == 0L && card.recentErrors() == 0
         HARD -> card.recentErrors() > 0
         LEARNED -> card.isLearned() && card.recentErrors() == 0
+    }
+}
+
+/** The chips and their results must count the same set of search matches. */
+internal fun matchingCards(cards: List<WordCard>, search: String): List<WordCard> {
+    val query = search.trim()
+    if (query.isEmpty()) return cards
+    return cards.filter { card ->
+        card.word.contains(query, ignoreCase = true) ||
+            card.reading.contains(query, ignoreCase = true) ||
+            card.translation.contains(query, ignoreCase = true)
     }
 }
 
@@ -78,7 +93,7 @@ private fun rowShape(index: Int, count: Int): Shape {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun DictionaryScreen(
     cards: List<WordCard>,
@@ -90,6 +105,7 @@ fun DictionaryScreen(
     filter: WordFilter,
     onFilter: (WordFilter) -> Unit,
     onImport: () -> Unit,
+    onRead: () -> Unit,
     onHanziStudy: (() -> Unit)? = null,
 ) {
     var review by remember(language) { mutableStateOf<List<SenseItem>?>(null) }
@@ -102,18 +118,9 @@ fun DictionaryScreen(
     var contextError by remember { mutableStateOf("") }
     var contextSaving by remember { mutableStateOf(false) }
     var search by rememberSaveable(language) { mutableStateOf("") }
-    val counts = remember(cards) { WordFilter.entries.associateWith { f -> cards.count { f.accepts(it) } } }
-    val filtered = remember(cards, search, filter) {
-        val query = search.trim()
-        cards.filter { card ->
-            filter.accepts(card) && (
-                query.isEmpty() ||
-                    card.word.contains(query, ignoreCase = true) ||
-                    card.reading.contains(query, ignoreCase = true) ||
-                    card.translation.contains(query, ignoreCase = true)
-                )
-        }
-    }
+    val matches = remember(cards, search) { matchingCards(cards, search) }
+    val counts = remember(matches) { WordFilter.entries.associateWith { f -> matches.count { f.accepts(it) } } }
+    val filtered = remember(matches, filter) { matches.filter(filter::accepts) }
 
     review?.let { items ->
         Box(Modifier.fillMaxSize().padding(padding)) {
@@ -121,85 +128,79 @@ fun DictionaryScreen(
         }
         return
     }
-    Column(Modifier.fillMaxSize().padding(padding)) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.Bottom
+    BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
+        val low = maxHeight < 300.dp && maxWidth >= 450.dp
+        LazyColumn(
+            Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp)
         ) {
-            Text("Словарь", style = MaterialTheme.typography.headlineLarge, modifier = Modifier.weight(1f))
-            if (onHanziStudy != null) TextButton(onClick = onHanziStudy) {
-                Text(if (language.startsWith("ja")) "Кандзи и кана" else "Иероглифы")
-            }
-            Text(
-                "${cards.size} " + RussianText.plural(cards.size, "слово", "слова", "слов"),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 6.dp)
-            )
-        }
-        if (cards.isEmpty()) {
-            Panel(Modifier.fillMaxWidth().padding(16.dp)) {
-                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Словарь пуст", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        "Скопируй карточки из ИИ и вставь их во вкладке «Импорт».",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+            if (cards.isEmpty()) item { EmptyCards(low, onRead, onImport) }
+            item {
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    if (cards.isNotEmpty()) Text(
+                        "Словарь · ${cards.size} " + RussianText.plural(cards.size, "слово", "слова", "слов"),
+                        style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(vertical = 8.dp)
                     )
-                    BigButton("Перейти к импорту", onClick = onImport)
+                    if (onHanziStudy != null) TextButton(onClick = onHanziStudy) {
+                        Text(if (language.startsWith("ja")) "Кандзи и кана" else "Иероглифы")
+                    }
                 }
             }
-        } else {
-            OutlinedTextField(
-                value = search,
-                onValueChange = { search = it },
-                placeholder = { Text("Слово, транскрипция или перевод") },
-                leadingIcon = { Icon(LexiconIcons.Search, contentDescription = null) },
-                trailingIcon = {
-                    if (search.isNotEmpty()) {
-                        IconButton(onClick = { search = "" }) {
-                            Icon(LexiconIcons.Close, contentDescription = "Очистить поиск")
+            if (cards.isNotEmpty()) {
+                item {
+                    OutlinedTextField(
+                        value = search,
+                        onValueChange = { search = it },
+                        placeholder = { Text("Слово, транскрипция или перевод") },
+                        leadingIcon = { Icon(LexiconIcons.Search, contentDescription = null) },
+                        trailingIcon = {
+                            if (search.isNotEmpty()) {
+                                IconButton(onClick = { search = "" }) {
+                                    Icon(LexiconIcons.Close, contentDescription = "Очистить поиск")
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        shape = CircleShape,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = MaterialTheme.colorScheme.surface,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outline
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        WordFilter.entries.forEach { option ->
+                            val selected = option == filter
+                            val count = counts[option] ?: 0
+                            FilterChip(
+                                selected = selected,
+                                onClick = { onFilter(option) },
+                                label = { Text(option.title + " · " + count) },
+                                shape = CircleShape,
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.inverseSurface,
+                                    selectedLabelColor = MaterialTheme.colorScheme.inverseOnSurface
+                                ),
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = selected,
+                                    borderColor = MaterialTheme.colorScheme.outline,
+                                    selectedBorderColor = Color.Transparent
+                                )
+                            )
                         }
                     }
-                },
-                singleLine = true,
-                shape = CircleShape,
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = MaterialTheme.colorScheme.surface,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                    unfocusedBorderColor = MaterialTheme.colorScheme.outline
-                ),
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
-            )
-            Row(
-                Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                WordFilter.entries.forEach { option ->
-                    val selected = option == filter
-                    val count = counts[option] ?: 0
-                    FilterChip(
-                        selected = selected,
-                        onClick = { onFilter(option) },
-                        label = { Text(if (option == WordFilter.ALL) option.title else option.title + " · " + count) },
-                        shape = CircleShape,
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.inverseSurface,
-                            selectedLabelColor = MaterialTheme.colorScheme.inverseOnSurface
-                        ),
-                        border = FilterChipDefaults.filterChipBorder(
-                            enabled = true,
-                            selected = selected,
-                            borderColor = MaterialTheme.colorScheme.outline,
-                            selectedBorderColor = Color.Transparent
-                        )
-                    )
                 }
-            }
-            LazyColumn(
-                Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp)
-            ) {
                 if (filtered.isNotEmpty()) item {
                     TextButton(onClick = { review = senseItems(filtered, examples) }) { Text("Проверить переводы") }
+                }
+                if (filter == WordFilter.LEARNED) item {
+                    Text("Интервал узнавания от 30 дней. Слова с отметкой «Трудные» не учитываются.",
+                        style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 12.dp))
                 }
                 if (filter == WordFilter.HARD) item {
                     Text("Две ошибки за пять последних попыток одного навыка. Два успеха подряд снимают отметку. Учитываются ответы с версии 0.44.",
@@ -392,34 +393,32 @@ private fun WordRow(card: WordCard, shape: Shape, showDivider: Boolean, onClick:
         modifier = Modifier.fillMaxWidth()
     ) {
         Column {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
+            val stacked = LocalDensity.current.fontScale > 1.3f
+            val content: @Composable (Modifier) -> Unit = { meaningWidth ->
                 Text(
-                    card.word,
-                    fontFamily = WordFont,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 22.sp,
-                    lineHeight = 28.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(min = 56.dp, max = 140.dp)
+                    card.word, fontFamily = WordFont, fontWeight = FontWeight.SemiBold,
+                    fontSize = 22.sp, lineHeight = 28.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    modifier = if (stacked) Modifier.fillMaxWidth() else Modifier.widthIn(min = 56.dp, max = 130.dp)
                 )
-                Column(Modifier.weight(1f)) {
-                    Text(card.translation, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Column(meaningWidth) {
+                    Text(card.translation, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     if (card.reading.isNotEmpty()) {
                         Text(
-                            card.reading,
-                            style = MaterialTheme.typography.bodySmall,
+                            card.reading, style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            maxLines = 2, overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
                 ProgressDots(card.successfulReviews, hard = card.recentErrors() > 0)
+            }
+            val row = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)
+            if (stacked) {
+                Column(row, verticalArrangement = Arrangement.spacedBy(6.dp)) { content(Modifier.fillMaxWidth()) }
+            } else {
+                Row(row, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    content(Modifier.weight(1f))
+                }
             }
             if (showDivider) {
                 HorizontalDivider(

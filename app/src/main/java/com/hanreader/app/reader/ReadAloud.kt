@@ -125,7 +125,16 @@ class ReadAloud internal constructor(
     private var recordingFailed = false
     private val voiceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private fun selectedVoice() = if (trackAudio) Kokoro.choice(app, language) else null
-    private var selection = selectedVoice()
+    private var selection by mutableStateOf(selectedVoice())
+    internal val bookSource get() = selection?.bookLabel() ?: "Android"
+    internal var followVoice by mutableStateOf(prefs.getBoolean("follow_voice", true))
+        private set
+
+    internal fun changeFollow(enabled: Boolean) {
+        followVoice = enabled
+        prefs.edit().putBoolean("follow_voice", enabled).apply()
+    }
+
     private val remote get() = selection?.takeUnless { it.mode == Kokoro.Mode.ANDROID }?.voice
     private var fallback = false
     internal var voiceStatus by mutableStateOf("")
@@ -197,6 +206,7 @@ class ReadAloud internal constructor(
     internal var estimatedTracking by mutableStateOf(false)
         private set
     internal val estimatesSpeechWords = language != Languages.ENGLISH && language != Languages.SPANISH
+    internal val canRetry get() = active && !playing && message.isNotBlank()
     private var shownMessage by mutableStateOf("")
     var message: String
         get() = shownMessage
@@ -712,7 +722,8 @@ class ReadAloud internal constructor(
         publish()
         val useRemote = remote != null && !fallback
         if (useRemote && !supportsKokoro(s.text)) {
-            kokoroFailure("текст не подходит для выбранного языка или слишком длинный")
+            kokoroFailure(if (s.text.length > 180) "фраза длиннее 180 знаков"
+                else "в этой фразе есть знаки, которые голос выбранного языка не поддерживает")
             return
         }
         if (!useRemote) {
@@ -856,7 +867,7 @@ class ReadAloud internal constructor(
         if (selection?.mode != Kokoro.Mode.AUTO) {
             pause()
             voiceStatus = "Kokoro"
-            message = "Kokoro · $reason. ▶ — повторить, ⏭ — пропустить."
+            message = "Kokoro · $reason. Чтение на паузе, переход на Android отключён."
             return
         }
         fallback = true

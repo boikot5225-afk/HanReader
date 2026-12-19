@@ -18,6 +18,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -181,6 +182,14 @@ private fun plural(n: Int, one: String, few: String, many: String): String {
     }
 }
 
+// Keep the original meaning and example across retries, even if a translation arrives meanwhile.
+private data class SummarySave(
+    val group: MeaningGroup?,
+    val translation: String,
+    val sentence: String,
+    val failed: Boolean = false
+)
+
 /**
  * The review: each word first without its translation (remember it, then look), then the meaning
  * here and the sentence of the chapter, and «Знаю» / «Не знаю» / «В карточки». Manual marks apply
@@ -196,7 +205,7 @@ internal fun ChapterSummarySheet(
     percent: Int?,
     onKnown: (String, Boolean) -> Unit,
     /** The item, and the meaning it is saved with: translation, reading and sentence of this chapter. */
-    onSave: (SummaryItem, MeaningGroup?, String, String) -> Unit,
+    onSave: (SummaryItem, MeaningGroup?, String, String, (Result<Boolean>) -> Unit) -> Unit,
     onDismiss: () -> Unit,
     meanings: ChapterMeanings? = null,
     tappedAt: Map<String, Pair<Int, Int>> = emptyMap(),
@@ -204,7 +213,11 @@ internal fun ChapterSummarySheet(
     onChangeBook: (() -> Unit)? = null
 ) {
     val startPercent = remember(chapter.index, items) { percent }
+    val outcomes = rememberOutcomes(engine.info.tag)
+    var transfer by remember(chapter.index, items) { mutableStateOf<ChapterTransfer?>(null) }
+    var offered by remember(chapter.index, items) { mutableStateOf(false) }
     val decided = remember(chapter.index, items) { mutableStateMapOf<String, SummaryDecision>() }
+    val saves = remember(chapter.index, items) { mutableStateMapOf<String, SummarySave>() }
     val listState = rememberLazyListState()
     var session by remember(chapter.index, items) { mutableStateOf<ChapterRecall?>(null) }
     // Resolve each entry once for the list and the practice, off the main thread. An updated
@@ -214,7 +227,18 @@ internal fun ChapterSummarySheet(
             value = withContext(Dispatchers.Default) { reviewWords(chapter, items, meanings, tappedAt) }
         }
     }
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    // The lazy list measures to the expanded height. A half-open sheet can put an entire
+    // action row below the visible screen even when the list reports it as in view.
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        val practice = transfer
+        if (practice != null) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
+                TextButton(onClick = onDismiss) { Text("Читать дальше") }
+                val trial = remember(practice) { Trial(SenseProgress(), fresh = true, now = System.currentTimeMillis()) }
+                TransferSession(practice.item, trial, { transfer = null }, practice.prompt)
+            }
+            return@ModalBottomSheet
+        }
         val current = session
         if (current != null) {
             ChapterRecallPanel(current, onChange = { session = it }, onBook = onDismiss)
@@ -232,10 +256,15 @@ internal fun ChapterSummarySheet(
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary
                     )
                 }
+                val next = chapterTransfer(engine.info.tag, words.orEmpty(), decided, outcomes)
+                if (next != null && !offered) {
+                    OutlinedButton(onClick = { offered = true; transfer = next }) { Text("Вспомнить в другой фразе · " + next.prompt.shown) }
+                }
+                TextButton(onClick = onDismiss) { Text("Читать дальше") }
                 if (onHelp != null && onChangeBook != null) ChapterResponse(onDismiss, onHelp, onChangeBook)
                 ChapterPractice(chapter, engine.info.tag)
                 CompareContexts(engine.info.tag, (tappedAt.keys + items.map { it.key }).toList())
-                TransferEntry(engine.info.tag, focus = items.flatMap { listOf(it.key, it.shown) }.toSet() + tappedAt.keys)
+                TransferEntry(engine.info.tag, focus = tappedAt.keys + items.flatMap { listOf(it.key, it.shown) })
                 // Read the asynchronous results in this item. A header that captures the
                 // initial empty queue can otherwise outlive the loading state of the rows.
                 val start = ChapterRecall.start(words.orEmpty(), decided)
@@ -255,14 +284,28 @@ internal fun ChapterSummarySheet(
             }
             items(words.orEmpty(), key = { it.item.key }) { word ->
                 val item = word.item
-                SummaryRow(chapter, item, engine, decided[item.key]?.label, word.groups,
+                SummaryRow(chapter, item, engine, decided[item.key], word.groups, saves[item.key],
                     onKnown = { known ->
+                        if (saves[item.key]?.failed == false) return@SummaryRow
+                        saves.remove(item.key)
                         onKnown(item.key, known)
                         decided[item.key] = if (known) SummaryDecision.KNOWN else SummaryDecision.NEEDS_HELP
                     },
-                    onSave = { group, translation, sentence ->
-                        onSave(item, group, translation, sentence)
-                        decided[item.key] = SummaryDecision.SAVED
+                    onSave = save@{ group, translation, sentence ->
+                        val previous = saves[item.key]
+                        if (previous?.failed == false || item.key in decided) return@save
+                        val request = previous?.copy(failed = false) ?: SummarySave(group, translation, sentence)
+                        saves[item.key] = request
+                        onSave(item, request.group, request.translation, request.sentence) done@{ result ->
+                            if (saves[item.key] !== request) return@done
+                            val created = result.getOrNull()
+                            if (created == null) {
+                                saves[item.key] = request.copy(failed = true)
+                            } else {
+                                saves.remove(item.key)
+                                decided[item.key] = if (created) SummaryDecision.SAVED else SummaryDecision.EXISTING
+                            }
+                        }
                     })
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }
@@ -277,8 +320,9 @@ private fun SummaryRow(
     chapter: ChapterContent,
     item: SummaryItem,
     engine: LanguageModule,
-    decision: String?,
+    decision: SummaryDecision?,
     groups: List<MeaningGroup>,
+    save: SummarySave?,
     onKnown: (Boolean) -> Unit,
     onSave: (MeaningGroup?, String, String) -> Unit
 ) {
@@ -320,12 +364,23 @@ private fun SummaryRow(
             Text(sentence, style = MaterialTheme.typography.bodyMedium, fontFamily = WordFont, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (decision != null) {
-            Text("✓ $decision", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            Text("✓ ${decision.label}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            if (decision == SummaryDecision.SAVED || decision == SummaryDecision.EXISTING) {
+                Text("Практика · Учить → Вторая встреча", style = MaterialTheme.typography.bodySmall)
+            }
+        } else if (save?.failed == false) {
+            Text("Сохраняю…", style = MaterialTheme.typography.labelLarge)
         } else {
+            if (save != null) {
+                Text("Не удалось сохранить карточку. Можно повторить с тем же примером.",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+            }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { onKnown(true) }) { Text("Знаю") }
                 OutlinedButton(onClick = { onKnown(false) }) { Text("Не знаю") }
-                TextButton(onClick = { onSave(top, translation, sentence) }) { Text("В карточки") }
+                TextButton(onClick = { onSave(top, translation, sentence) }) {
+                    Text(if (save == null) "В карточки" else "Повторить сохранение")
+                }
             }
         }
     }

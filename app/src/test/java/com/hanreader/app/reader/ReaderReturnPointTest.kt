@@ -66,9 +66,14 @@ class ReaderReturnPointTest {
             compose.runOnIdle { checkNotNull(jump).invoke(0) }
             waitForPage { page == 0 }
             assertEquals(0, book.entity.charOffset)
+            // A result within the same page does not trigger the pager's settled-page flow.
+            compose.runOnIdle { checkNotNull(jumpToText).invoke(0, 2) }
+            waitForPage { book.entity.charOffset == 2 }
+            assertEquals(0, page)
             compose.runOnIdle { checkNotNull(jumpToText).invoke(back.block, back.charOffset) }
-            waitForPage { page == originalPage }
-            assertTrue(book.entity.charOffset in 1..back.charOffset)
+            waitForPage { page == originalPage && book.entity.charOffset == back.charOffset }
+            compose.waitForIdle()
+            assertEquals(back.charOffset, book.entity.charOffset)
         } finally {
             source.close()
             Languages.current = previous

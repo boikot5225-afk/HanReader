@@ -61,9 +61,7 @@ import com.hanreader.app.ReaderKeys
 import com.hanreader.app.ReadingMode
 import com.hanreader.app.zh.TokenKind
 import kotlinx.coroutines.FlowPreview
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.debounce
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -234,6 +232,15 @@ internal fun PagedChapter(
             val saved = remember { intArrayOf(savedBlock, savedChar) }
             val pager = rememberPagerState(initialPage = lead + Paginator.pageFor(list, savedBlock, savedChar)) { total }
             val scope = rememberCoroutineScope()
+            val positionListener by rememberUpdatedState(onPosition)
+            fun saveAt(block: Int, char: Int) {
+                if (saved[0] == block && saved[1] == char) return
+                saved[0] = block
+                saved[1] = char
+                val listener = positionListener
+                if (listener != null) listener(chapter.index, block, char)
+                else vm?.savePosition(chapter.index, block, char)
+            }
             fun turn(by: Int) {
                 manualNavigation?.invoke()
                 val target = (pager.currentPage + by).coerceIn(0, total - 1)
@@ -245,8 +252,14 @@ internal fun PagedChapter(
             DisposableEffect(pager) {
                 registerJump { page -> scope.launch { pager.scrollToPage(lead + page.coerceIn(0, list.size - 1)) } }
                 registerBlockJump { block, char ->
-                    val target = lead + Paginator.pageFor(list, block, char)
-                    if (pager.currentPage != target) scope.launch { pager.scrollToPage(target) }
+                    val offset = chapter.blocks.getOrNull(block).sourceOffset(char)
+                    val target = lead + Paginator.pageFor(list, block, offset)
+                    scope.launch {
+                        if (pager.currentPage != target || pager.isScrollInProgress) pager.scrollToPage(target)
+                        // A search hit can be on this very page. Its exact address must survive
+                        // reflow, reopening the book and switching to continuous scrolling.
+                        if (pager.currentPage == target && block in chapter.blocks.indices) saveAt(block, offset)
+                    }
                 }
                 registerSpeechScroll { block, char ->
                     val target = lead + Paginator.pageFor(list, block, char)
@@ -282,10 +295,8 @@ internal fun PagedChapter(
                         else -> {
                             val page = list[p - lead]
                             shownChars = page.chars
-                            if (Paginator.pageFor(list, saved[0], saved[1]) != p - lead) {
-                                saved[0] = page.firstBlock; saved[1] = page.firstChar
-                                if (onPosition != null) onPosition(chapter.index, page.firstBlock, page.firstChar)
-                                else vm?.savePosition(chapter.index, page.firstBlock, page.firstChar)
+                            if (saved[0] !in chapter.blocks.indices || Paginator.pageFor(list, saved[0], saved[1]) != p - lead) {
+                                saveAt(page.firstBlock, page.firstChar)
                             }
                             val left = list.subList(p - lead, list.size).sumOf { it.chars }
                             val blocks = page.items.filter { it !is PageItem.Banner }.map { it.block }
@@ -374,6 +385,11 @@ internal fun PagedChapter(
     }
 }
 
+private data class ScrollFrame(val item: Int, val pixels: Int)
+
+// Identity separates successive seeks, even if they land on the same line.
+private class ScrollMove(val moving: Boolean = false, val landing: ScrollFrame? = null)
+
 /** Scroll mode: the chapter as one long column. */
 @OptIn(FlowPreview::class)
 @Composable
@@ -399,66 +415,108 @@ internal fun ScrollChapter(
 ) {
     val density = LocalDensity.current
     val paragraphPx = with(density) { appearance.paragraphSpacing.dp.toPx() }
-    val listState = rememberLazyListState()
-    val scope = rememberCoroutineScope()
-    val blockChars = remember(chapter) {
-        chapter.blocks.map { b -> if (b is ReaderBlock.Text) b.tokens.sumOf { t -> if (t.kind == TokenKind.HAN) t.text.length else 0 } else 0 }
+    val listState = key(book.entity.id, chapter.index) { rememberLazyListState() }
+    val scope = key(listState, encounterViewport) { rememberCoroutineScope() }
+    val blocks = chapter.blocks
+    val charsLeft = remember(blocks) {
+        IntArray(blocks.size + 1).apply {
+            for (i in blocks.indices.reversed()) {
+                val tokens = (blocks[i] as? ReaderBlock.Text)?.tokens.orEmpty()
+                this[i] = this[i + 1] + tokens.sumOf { if (it.kind == TokenKind.HAN) it.text.length else 0 }
+            }
+        }
     }
     val manualNavigation by rememberUpdatedState(onManualNavigation)
-    val speechTop by rememberUpdatedState(with(density) { (bars.calculateTopPadding() + HEADER_H).toPx() })
-    val speechBottom by rememberUpdatedState(with(density) { bars.calculateBottomPadding().toPx() })
+    val currentBook by rememberUpdatedState(book.entity)
+    val currentSpeed by rememberUpdatedState(speed)
+    val progress by rememberUpdatedState(onProgress)
+    val safeTop by rememberUpdatedState(with(density) { (bars.calculateTopPadding() + HEADER_H).toPx() })
+    val safeBottom by rememberUpdatedState(with(density) { bars.calculateBottomPadding().toPx() })
+    fun frame() = ScrollFrame(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
+    var move by remember(listState) { mutableStateOf(ScrollMove(landing = frame())) }
+
+    suspend fun seek(target: Int, char: Int, speech: Boolean = false, restore: Boolean = false) {
+        val block = target.coerceIn(0, blocks.size)
+        val text = blocks.getOrNull(block) as? ReaderBlock.Text
+        val offset = text.sourceOffset(char)
+        val drawn = if (speech || offset > 0) text?.drawnOffset(offset) else null
+        val knownLine = drawn?.let { encounterViewport.lineBounds(block, it) }
+        if (speech && knownLine != null && knownLine.top >= encounterViewport.viewport.top + safeTop &&
+            knownLine.bottom <= encounterViewport.viewport.bottom - safeBottom) return
+
+        val request = ScrollMove(moving = true)
+        move = request
+        try {
+            // Item 0 is the chapter banner. A whole paragraph is one lazy item, even if
+            // it spans many screens. Wait for its measured lines when it was off screen.
+            if (knownLine == null) listState.scrollToItem(block + 1)
+            if (drawn != null) {
+                val line = knownLine ?: kotlinx.coroutines.withTimeoutOrNull(1_000) {
+                    snapshotFlow { encounterViewport.lineBounds(block, drawn) }.filterNotNull().first()
+                }
+                if (move !== request) return
+                if (line != null) listState.scrollBy(line.top - encounterViewport.viewport.top - safeTop)
+            }
+            if (move === request && !restore && block in blocks.indices) vm.savePosition(chapter.index, block, offset)
+        } finally {
+            // Preserve the exact hit even when the chapter ends too soon to put it at the top.
+            if (move === request) move = ScrollMove(landing = frame().takeIf { block in blocks.indices })
+        }
+    }
     LaunchedEffect(listState) {
-        listState.interactionSource.interactions.collect { if (it is DragInteraction.Start) manualNavigation() }
+        listState.interactionSource.interactions.collect {
+            if (it is DragInteraction.Start) {
+                if (move.moving) move = ScrollMove()
+                manualNavigation()
+            }
+        }
     }
     DisposableEffect(listState, encounterViewport) {
-        registerSpeechScroll { block, char ->
-            var line = encounterViewport.lineBounds(block, char)
-            if (line == null) {
-                listState.scrollToItem(block + 1)
-                line = kotlinx.coroutines.withTimeoutOrNull(300) {
-                    snapshotFlow { encounterViewport.lineBounds(block, char) }.filterNotNull().first()
-                }
-            }
-            if (line != null) {
-                val top = encounterViewport.viewport.top + speechTop
-                val bottom = encounterViewport.viewport.bottom - speechBottom
-                if (line.top < top || line.bottom > bottom) listState.scrollBy(line.top - top)
-            }
-        }
-        registerJump { block -> scope.launch { listState.scrollToItem(block.coerceIn(0, chapter.blocks.size) + 1) } }
-        registerBlockJump { block, char ->
-            val item = block.coerceIn(0, chapter.blocks.size) + 1
-            // Already on screen (reading aloud moved within it): stay; a jump from elsewhere scrolls.
-            val visible = listState.layoutInfo.visibleItemsInfo.any { it.index == item }
-            if (char == 0 || !visible) scope.launch { listState.scrollToItem(item) }
-        }
+        registerSpeechScroll { block, char -> seek(block, char, speech = true) }
+        registerJump { block -> scope.launch { seek(block, 0) } }
+        registerBlockJump { block, char -> scope.launch { seek(block, char) } }
         onDispose { registerJump(null); registerBlockJump(null); registerSpeechScroll(null) }
     }
-    // Restore the saved position once per chapter, then keep saving it while scrolling.
-    LaunchedEffect(chapter.index) {
-        val target = if (chapter.index == book.entity.chapterIndex) book.entity.blockIndex else 0
-        // Item 0 is the chapter banner, paragraph i is item i + 1.
-        if (target > 0) listState.scrollToItem(target.coerceIn(0, chapter.blocks.size) + 1)
-        var saved = target
-        // Reading time in scroll mode: paragraphs passed forward since the last stop, and the time it took.
-        var readFrom = target
-        var readAt = System.currentTimeMillis()
-        snapshotFlow { listState.firstVisibleItemIndex }
-            .distinctUntilChanged()
+    LaunchedEffect(listState, encounterViewport) {
+        val saved = currentBook
+        if (chapter.index == saved.chapterIndex && (saved.blockIndex > 0 || saved.charOffset > 0)) {
+            seek(saved.blockIndex, saved.charOffset, restore = true)
+        }
+    }
+    // Cancelling a restore with a drag must not cancel subsequent progress tracking.
+    LaunchedEffect(listState, encounterViewport) {
+        var previous: ScrollMove? = null
+        var shown = emptyList<WikiVisibleSpan>()
+        var readAt = 0L
+        snapshotFlow { move to frame() }
             .debounce(400)
-            .collect { first ->
-                val block = (first - 1).coerceIn(0, (chapter.blocks.size - 1).coerceAtLeast(0))
-                // Still the restored paragraph: keep the exact spot saved in page mode.
-                if (block != saved) { saved = block; vm.savePosition(chapter.index, block) }
-                val now = System.currentTimeMillis()
-                if (block > readFrom) vm.recordPage(blockChars.subList(readFrom, block).sum(), now - readAt)
-                readFrom = block
+            .collect { (navigation, stop) ->
+                if (move !== navigation || navigation.moving) return@collect
+                val first = (stop.item - 1).coerceIn(0, blocks.lastIndex.coerceAtLeast(0))
+                val visible = encounterViewport.visible()
+                val line = if (blocks.getOrNull(first) is ReaderBlock.Text) {
+                    visible.firstOrNull { it.block in first..blocks.lastIndex }
+                } else null
+                val block = line?.block ?: first
+                val char = line?.start ?: 0
+                val now = android.os.SystemClock.elapsedRealtime()
+                // A seek always starts a new reading interval. Only a subsequent manual
+                // scroll can earn credit for text that was actually on the screen.
+                if (previous === navigation) {
+                    vm.recordPage(scrollCharsPassed(blocks, shown, block, char), now - readAt)
+                }
+                if ((previous === navigation || stop != navigation.landing) &&
+                    (block != currentBook.blockIndex || char != currentBook.charOffset)) {
+                    vm.savePosition(chapter.index, block, char)
+                }
+                previous = navigation
+                shown = visible
                 readAt = now
-                val left = blockChars.drop(block).sum()
-                onProgress(
+                val last = (listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: stop.item) - 1
+                progress(
                     ReadingProgress(
-                        block, chapter.blocks.size.coerceAtLeast(1), minutesLeft(left, speed), pages = false,
-                        firstBlock = block, lastBlock = (first + listState.layoutInfo.visibleItemsInfo.size - 2).coerceAtLeast(block)
+                        block, blocks.size.coerceAtLeast(1), minutesLeft(charsLeft[block], currentSpeed), pages = false,
+                        firstBlock = block, lastBlock = last.coerceAtMost(blocks.lastIndex).coerceAtLeast(block)
                     )
                 )
             }

@@ -35,12 +35,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.hanreader.app.LexiconIcons
+import com.hanreader.app.reader.RecordingNavigationDialog
+import com.hanreader.app.reader.VoiceNavigation
 
 /** The recording above the text: the picture for a video, then the time line and the phrase buttons. */
 @Composable
-fun MediaPanel(playback: MediaPlayback, video: Boolean, maxVideoHeight: androidx.compose.ui.unit.Dp,
+internal fun MediaPanel(playback: MediaPlayback, video: Boolean, maxVideoHeight: androidx.compose.ui.unit.Dp,
                onRelink: () -> Unit, onUserSeek: () -> Unit, modifier: Modifier = Modifier,
-               originalTranscript: String? = null) {
+               originalTranscript: String? = null, voiceNav: VoiceNavigation? = null) {
+    var showNavigation by remember { mutableStateOf(false) }
+    if (showNavigation && voiceNav != null) {
+        RecordingNavigationDialog(voiceNav) { showNavigation = false }
+    }
     var showOriginal by remember(originalTranscript) { mutableStateOf(false) }
     if (showOriginal && originalTranscript != null) {
         val pieces = remember(originalTranscript) { originalTranscript.split("\n\n") }
@@ -87,7 +93,7 @@ fun MediaPanel(playback: MediaPlayback, video: Boolean, maxVideoHeight: androidx
                 }
                 IconButton(onClick = playback::toggle, enabled = playback.ready) {
                     Icon(if (playback.playing) LexiconIcons.Pause else LexiconIcons.Play,
-                        contentDescription = if (playback.playing) "Пауза" else "Играть", tint = MaterialTheme.colorScheme.primary)
+                        contentDescription = if (playback.playing) "Пауза" else "Слушать исходную запись", tint = MaterialTheme.colorScheme.primary)
                 }
                 IconButton(onClick = { playback.next(); onUserSeek() }, enabled = playback.ready) {
                     Icon(LexiconIcons.SkipForward, contentDescription = "Следующая фраза")
@@ -97,7 +103,7 @@ fun MediaPanel(playback: MediaPlayback, video: Boolean, maxVideoHeight: androidx
                         contentDescription = if (playback.loop) "Повтор фразы включён" else "Повторять фразу",
                         tint = if (playback.loop) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
                 }
-                TextButton(onClick = { playback.pauseAfter = !playback.pauseAfter }) {
+                TextButton(onClick = { playback.pauseAfter = !playback.pauseAfter }, modifier = Modifier.weight(1f)) {
                     Text("Пауза\nпосле фразы", style = MaterialTheme.typography.labelSmall,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                         color = if (playback.pauseAfter) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
@@ -109,8 +115,14 @@ fun MediaPanel(playback: MediaPlayback, video: Boolean, maxVideoHeight: androidx
                     Text(playback.speed.toString().removeSuffix(".0") + "×")
                 }
             }
-            if (originalTranscript != null) TextButton(onClick = { showOriginal = true }, modifier = Modifier.align(Alignment.End)) {
-                Text("Исходная расшифровка", style = MaterialTheme.typography.labelSmall)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                if (voiceNav != null) TextButton(onClick = { showNavigation = true }, modifier = Modifier.weight(1f)) {
+                    Icon(LexiconIcons.Settings, "Звук и текст")
+                    Text(voiceNav.source, Modifier.padding(start = 6.dp), style = MaterialTheme.typography.labelMedium)
+                }
+                if (originalTranscript != null) TextButton(onClick = { showOriginal = true }, modifier = Modifier.weight(1f)) {
+                    Text("Исходная расшифровка", style = MaterialTheme.typography.labelSmall)
+                }
             }
         }
     }

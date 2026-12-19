@@ -40,6 +40,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,10 +75,8 @@ private val SAMPLE = ReaderBlock.Text(
     Languages.CHINESE.appearanceSample,
     heading = false,
     tokens = listOf(
-        t("那天", 0), t("晚上", 2), t("一直", 4), t("在", 6), t("下雨", 7), p("。", 9),
-        t("街灯", 10, "jiēdēng"), t("很", 12), t("暗", 13, "àn"), p("，", 14), t("他", 15), t("站", 16),
-        t("在", 17), t("门口", 18), p("，", 20), t("等", 21), t("一个", 22), t("不会", 24), t("来", 26),
-        t("的", 27), t("人", 28), p("。", 29)
+        t("门口", 0, "mén", "kǒu"), t("的", 2, "de"), t("街灯", 3, "jiē", "dēng"),
+        t("很", 5, "hěn"), t("暗", 6, "àn"), p("。", 7)
     )
 )
 
@@ -85,10 +85,8 @@ private val JAPANESE_SAMPLE = ReaderBlock.Text(
     Languages.JAPANESE.appearanceSample,
     heading = false,
     tokens = listOf(
-        j("その", 0), j("夜", 2, "よる"), j("は", 3), j("雨", 4, "あめ"), j("が", 5), j("ずっと", 6), j("降っていた", 9, "ふ"), p("。", 14),
-        j("街灯", 15, "がいとう"), j("は", 17), j("暗く", 18, "くら"), p("、", 20), j("彼", 21, "かれ"), j("は", 22), j("来る", 23, "く"),
-        j("はず", 25), j("の", 27), j("ない", 28), j("人", 30, "ひと"), j("を", 31), j("戸口", 32, "とぐち"), j("で", 34),
-        j("待っていた", 35, "ま"), p("。", 40)
+        j("雨", 0, "あめ"), j("の", 1), j("夜", 2, "よる"), p("、", 3),
+        j("街灯", 4, "がいとう"), j("が", 6), j("光る", 7, "ひか"), p("。", 9)
     )
 )
 
@@ -108,8 +106,41 @@ private fun spacedSample(language: LanguageInfo): ReaderBlock.Text {
 /** Chinese settings (pinyin, tones, characters) are shown only when reading Chinese. */
 private val chinese: Boolean get() = Languages.current == Languages.CHINESE
 
-private fun t(w: String, at: Int, pinyin: String = "") = RToken(w, pinyin, TokenKind.HAN, at, at + w.length, true)
+private fun t(w: String, at: Int, vararg syllables: String) =
+    RToken(w, syllables.joinToString(""), TokenKind.HAN, at, at + w.length, true, syllables = syllables.toList())
 private fun p(w: String, at: Int) = RToken(w, "", TokenKind.PUNCT, at, at + w.length, false)
+
+/** A self-contained example. Neither dictionary lookups nor the reader's history are involved. */
+internal class AppearancePreview(language: LanguageInfo) {
+    val sample = when (language) {
+        Languages.CHINESE -> SAMPLE
+        Languages.JAPANESE -> JAPANESE_SAMPLE
+        else -> spacedSample(language)
+    }
+    val known = language.appearanceKnownWords.firstOrNull()
+    val newWords = when (language) {
+        Languages.CHINESE -> mapOf("街灯" to "фонарь", "暗" to "тусклый")
+        Languages.JAPANESE -> mapOf("街灯" to "фонарь", "夜" to "ночь")
+        Languages.ENGLISH -> mapOf("waiting" to "ожидая", "night" to "ночь")
+        Languages.SPANISH -> mapOf("farola" to "фонарь", "noche" to "ночь")
+        else -> emptyMap()
+    }
+    val recommended = newWords.entries.take(1).associate { it.toPair() }
+    private val words = sample.tokens.mapTo(mutableSetOf()) { it.text }
+
+    fun translations(mode: GlossMode) = when (mode) {
+        GlossMode.OFF -> null
+        GlossMode.UNKNOWN -> newWords
+        GlossMode.RECOMMENDED -> recommended
+    }
+
+    fun hiddenReadings(mode: PinyinMode) = when (mode) {
+        PinyinMode.ALL -> null
+        PinyinMode.UNKNOWN -> words - newWords.keys
+        PinyinMode.RECOMMENDED -> words - recommended.keys
+        PinyinMode.OFF -> words
+    }
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -143,17 +174,32 @@ internal fun ReadingProfilePicker(a: Appearance) {
     }
 }
 
+/** Adjust only visual settings. A trial never changes the live page until explicitly applied. */
+internal enum class ReaderAdjustment(val title: String) {
+    SMALL("Мелко"), CROWDED("Тесно"), PALE("Бледно");
+
+    fun applyTo(a: Appearance): Appearance = when (this) {
+        SMALL -> a.copy(
+            fontSize = (a.fontSize + 2).coerceIn(Appearance.FONT_SIZES),
+            glossScale = (a.glossScale + 0.04f).coerceIn(Appearance.GLOSS_SCALE),
+            pinyinScale = (a.pinyinScale + 0.04f).coerceIn(Appearance.PINYIN_SCALE)
+        )
+        CROWDED -> a.copy(
+            lineSpacing = (a.lineSpacing + 0.10f).coerceIn(Appearance.LINE_SPACING),
+            margin = (a.margin - 4).coerceIn(Appearance.MARGINS)
+        )
+        PALE -> a.copy(highContrastHints = true)
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AppearanceSheet(onDismiss: () -> Unit, levelText: String? = null, showChapterTools: Boolean = true,
     onVoice: (() -> Unit)? = null, onRevealHints: (() -> Unit)? = null) {
     val a by AppearanceStore.appearance.collectAsState()
     val language = Languages.current
-    val sample = remember(language) { when (language) {
-        Languages.CHINESE -> SAMPLE
-        Languages.JAPANESE -> JAPANESE_SAMPLE
-        else -> spacedSample(language)
-    } }
+    val preview = remember(language) { AppearancePreview(language) }
+    val cjk = language.readingTitle != null
     val spec = LocalThemeSpec.current
     val scheme = MaterialTheme.colorScheme
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
@@ -167,34 +213,48 @@ fun AppearanceSheet(onDismiss: () -> Unit, levelText: String? = null, showChapte
             if (onVoice != null) TextButton(onClick = onVoice) { Text("Озвучка книг · Android / Kokoro") }
 
             // Live preview
+            var trial by remember(a) { mutableStateOf(a) }
             val measurer = rememberTextMeasurer(cacheSize = 0)
             val han = WordFont
-            val metrics = rememberRubyMetrics(measurer, a, spec, han)
-            // Illustrate the two independent rows without opening a dictionary or recording an encounter.
-            val sampleGlosses = remember(language, a.gloss) {
-                val words = when (language) {
-                    Languages.CHINESE -> mapOf("街灯" to "фонарь", "等" to "ждать")
-                    Languages.JAPANESE -> mapOf("街灯" to "фонарь", "夜" to "ночь")
-                    Languages.ENGLISH -> mapOf("waiting" to "ожидая", "night" to "ночь")
-                    Languages.SPANISH -> mapOf("farola" to "фонарь", "noche" to "ночь")
-                    else -> emptyMap()
-                }
-                when (a.gloss) {
-                    GlossMode.OFF -> null
-                    GlossMode.UNKNOWN -> words
-                    GlossMode.RECOMMENDED -> words.entries.take(1).associate { it.toPair() }
-                }
+            val metrics = rememberRubyMetrics(measurer, trial, spec, han)
+            if (preview.known != null && preview.recommended.isNotEmpty()) {
+                Text("В примере «${preview.known}» уже знакомо, «${preview.recommended.keys.first()}» — новое слово.",
+                    style = MaterialTheme.typography.bodyMedium, color = scheme.onSurface)
             }
             Box(
                 Modifier.fillMaxWidth().background(spec.background).border(1.dp, spec.border, RoundedCornerShape(spec.corner))
-                    .padding(horizontal = a.margin.coerceAtMost(28).dp, vertical = 14.dp)
+                    .padding(horizontal = trial.margin.dp, vertical = 14.dp)
             ) {
                 RubyParagraph(
-                    sample, metrics, showPinyin = language.readingTitle != null && a.pinyinMode != PinyinMode.OFF,
-                    hidePinyinFor = language.appearanceKnownWords.takeIf { a.pinyinMode != PinyinMode.ALL },
-                    saved = language.appearanceKnownWords, glossFor = sampleGlosses,
-                    selection = null, colors = rubyColors(a, spec), onTap = {}
+                    preview.sample, metrics, showPinyin = cjk && a.pinyinMode != PinyinMode.OFF,
+                    hidePinyinFor = remember(preview, a.pinyinMode) { preview.hiddenReadings(a.pinyinMode) },
+                    saved = emptySet(), glossFor = preview.translations(a.gloss),
+                    unknownMarks = preview.newWords.keys.takeIf { a.markUnknown },
+                    recommendedMarks = preview.recommended.keys.takeIf { a.markRecommended },
+                    selection = null, colors = rubyColors(trial, spec), onTap = {}, dictionaryActions = false
                 )
+            }
+            Column {
+                Section("Подобрать оформление")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ReaderAdjustment.entries.forEach { adjustment ->
+                        val next = adjustment.applyTo(trial)
+                        FilterChip(
+                            selected = adjustment == ReaderAdjustment.PALE && trial.highContrastHints,
+                            enabled = next != trial && (adjustment != ReaderAdjustment.PALE ||
+                                a.gloss != GlossMode.OFF || cjk && a.pinyinMode != PinyinMode.OFF),
+                            onClick = { trial = next },
+                            label = { Text(adjustment.title) }
+                        )
+                    }
+                }
+                if (trial != a) {
+                    Text("Изменения видны только в примере.", style = MaterialTheme.typography.bodySmall)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = { AppearanceStore.update { trial } }) { Text("Применить") }
+                        TextButton(onClick = { trial = a }) { Text("Отменить") }
+                    }
+                }
             }
 
             if (showChapterTools) {
@@ -289,7 +349,7 @@ fun AppearanceSheet(onDismiss: () -> Unit, levelText: String? = null, showChapte
                     SwitchRow(fadeLabel, a.glossFade) { on -> AppearanceStore.update { it.copy(glossFade = on) } }
                 }
                 Text(
-                    "Короткая подсказка может не подходить по смыслу. Нажми на слово, чтобы свериться со словарём.",
+                    "Если перевод не помещается, над словом появится многоточие. В книге нажми на него или на слово, чтобы открыть словарь.",
                     style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant
                 )
             }
@@ -301,7 +361,7 @@ fun AppearanceSheet(onDismiss: () -> Unit, levelText: String? = null, showChapte
             }
             if (language == Languages.SPANISH) {
                 Text("Вариант испанского", style = MaterialTheme.typography.bodyLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     com.hanreader.app.es.EsVariant.entries.forEach { v ->
                         FilterChip(selected = a.esVariant == v, onClick = { AppearanceStore.update { it.copy(esVariant = v) } }, label = { Text(v.title) })
                     }
@@ -319,7 +379,7 @@ fun AppearanceSheet(onDismiss: () -> Unit, levelText: String? = null, showChapte
             }
             if (chinese && a.tones != ToneColors.OFF) {
                 val pal = if (spec.dark) Tones.DARK else Tones.LIGHT
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     listOf("1 mā", "2 má", "3 mǎ", "4 mà", "· ma").forEachIndexed { i, t ->
                         Text(t, color = pal[i], style = MaterialTheme.typography.bodyMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
                     }
@@ -343,14 +403,17 @@ fun AppearanceSheet(onDismiss: () -> Unit, levelText: String? = null, showChapte
             }
 
             Section(if (chinese) "Шрифт иероглифов" else "Шрифт")
+            if (language == Languages.JAPANESE) {
+                Text("Шрифт общий с китайским. Для недостающих знаков телефон подберёт замену.",
+                    style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+            }
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 val current = a.hanFontFor(spec)
-                // Chinese faces for Chinese, book faces for Latin letters (Spanish); each language keeps its choice.
-                HanFont.offered(chinese).forEach { f ->
-                    FontRow(f, selected = current == f) { AppearanceStore.update { if (chinese) it.copy(hanFont = f) else it.copy(latinFont = f) } }
+                HanFont.offered(language).forEach { f ->
+                    FontRow(f, selected = current == f) { AppearanceStore.update { it.withReaderFont(language, f) } }
                 }
-                if ((if (chinese) a.hanFont else a.latinFont) != null) {
-                    TextButton(onClick = { AppearanceStore.update { if (chinese) it.copy(hanFont = null) else it.copy(latinFont = null) } }) { Text("Шрифт по теме") }
+                if ((if (cjk) a.hanFont else a.latinFont) != null) {
+                    TextButton(onClick = { AppearanceStore.update { it.withReaderFont(language, null) } }) { Text("Шрифт по теме") }
                 }
             }
 
@@ -368,12 +431,15 @@ fun AppearanceSheet(onDismiss: () -> Unit, levelText: String? = null, showChapte
                 a.margin.toFloat(), Appearance.MARGINS.first.toFloat()..Appearance.MARGINS.last.toFloat()) { v ->
                 AppearanceStore.update { it.copy(margin = v.roundToInt()) }
             }
+            SwitchRow("Повышенный контраст подсказок", a.highContrastHints) { on ->
+                AppearanceStore.update { it.copy(highContrastHints = on) }
+            }
             LabeledSlider("Размер перевода над словами", String.format(Locale.ROOT, "%.0f%%", a.glossScale * 100),
                 a.glossScale, Appearance.GLOSS_SCALE) { v -> AppearanceStore.update { it.copy(glossScale = (v * 50).roundToInt() / 50f) } }
-            if (chinese) LabeledSlider("Размер пиньиня", String.format(Locale.ROOT, "%.0f%%", a.pinyinScale * 100),
+            if (cjk) LabeledSlider(if (chinese) "Размер пиньиня" else "Размер фуриганы", String.format(Locale.ROOT, "%.0f%%", a.pinyinScale * 100),
                 a.pinyinScale, Appearance.PINYIN_SCALE) { v -> AppearanceStore.update { it.copy(pinyinScale = (v * 50).roundToInt() / 50f) } }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextAlignMode.entries.forEach { m ->
                     FilterChip(selected = a.align == m, onClick = { AppearanceStore.update { it.copy(align = m) } }, label = { Text(m.title) })
                 }
@@ -386,7 +452,7 @@ fun AppearanceSheet(onDismiss: () -> Unit, levelText: String? = null, showChapte
                     hanFont = defaults.hanFont, latinFont = defaults.latinFont, fontSize = defaults.fontSize,
                     lineSpacing = defaults.lineSpacing, paragraphSpacing = defaults.paragraphSpacing,
                     margin = defaults.margin, align = defaults.align, indent = defaults.indent, pinyinScale = defaults.pinyinScale,
-                    glossScale = defaults.glossScale
+                    glossScale = defaults.glossScale, highContrastHints = defaults.highContrastHints
                 ) }
             }) { Text("Сбросить настройки текста") }
         }
@@ -422,16 +488,22 @@ private fun Section(title: String) {
 @Composable
 private fun ThemeCard(theme: ReaderTheme, selected: Boolean, onClick: () -> Unit) {
     val s = theme.resolve(isSystemInDarkTheme()).spec
+    val language = Languages.current
+    val (reading, example) = when (language) {
+        Languages.CHINESE -> "hànzì" to "汉字"
+        Languages.JAPANESE -> "よる" to "夜"
+        else -> " " to "Aa"
+    }
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(14.dp),
         color = s.background,
         border = BorderStroke(if (selected) 2.dp else 1.dp, if (selected) MaterialTheme.colorScheme.primary else s.border),
-        modifier = Modifier.width(112.dp).height(118.dp)
+        modifier = Modifier.width(112.dp).heightIn(min = 118.dp)
     ) {
         Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(if (chinese) "hàn" else " ", color = s.pinyin, fontFamily = s.pinyinFont, fontSize = 11.sp)
-            Text(if (chinese) "汉字" else "Aa", color = s.text, fontFamily = (if (chinese) s.defaultHanFont else s.defaultLatinFont).family, fontSize = 24.sp)
+            Text(reading, color = s.pinyin, fontFamily = s.pinyinFont, fontSize = 11.sp)
+            Text(example, color = s.text, fontFamily = (if (language.readingTitle != null) s.defaultHanFont else s.defaultLatinFont).family, fontSize = 24.sp)
             Box(Modifier.width(28.dp).height(3.dp).background(s.accent))
             Spacer(Modifier.weight(1f))
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -452,11 +524,11 @@ private fun FontRow(font: HanFont, selected: Boolean, onClick: () -> Unit) {
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(font.sampleFor(chinese), fontFamily = font.family, fontSize = 24.sp, modifier = Modifier.widthIn(min = 112.dp))
+        Text(font.sampleFor(Languages.current), fontFamily = font.family, fontSize = 24.sp, modifier = Modifier.weight(0.9f))
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(font.title, style = MaterialTheme.typography.bodyLarge)
-            Text(font.style, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+            Text(font.style, style = MaterialTheme.typography.bodySmall, color = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant)
         }
         if (selected) Icon(LexiconIcons.Check, contentDescription = "Выбран", tint = scheme.primary)
     }

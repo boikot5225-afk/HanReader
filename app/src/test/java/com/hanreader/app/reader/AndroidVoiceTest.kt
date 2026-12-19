@@ -98,6 +98,8 @@ class AndroidVoiceTest {
         try {
             Languages.current = Languages.CHINESE
             compose.setContent { MaterialTheme { VoiceDialog(onDismiss = {}) } }
+            compose.onNodeWithText("Книга и аудирование · Android").assertIsDisplayed()
+            compose.onNodeWithText("Словарь и карточки · Android").assertIsDisplayed()
             compose.onNodeWithText("✓ Android").assertIsDisplayed()
             compose.onNodeWithText("Kokoro · Yunjian").assertDoesNotExist()
             compose.onNodeWithText("Kokoro").assertIsNotEnabled()

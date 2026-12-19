@@ -42,8 +42,11 @@ internal fun CompactDictionary(
                 fontWeight = FontWeight.SemiBold, modifier = Modifier.semantics { heading() })
             if (subtitle.isNotBlank()) Text(subtitle, style = MaterialTheme.typography.bodyLarge, color = colors.primary)
         }
-        IconButton(onClick = onSpeak) {
-            Icon(LexiconIcons.Volume, if (isPhrase) "Озвучить выражение" else "Озвучить слово")
+        TextButton(onClick = onSpeak, contentPadding = PaddingValues(horizontal = 4.dp)) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(LexiconIcons.Volume, if (isPhrase) "Озвучить выражение" else "Озвучить слово")
+                Text("Android", style = MaterialTheme.typography.labelMedium)
+            }
         }
         IconButton(onClick = onDismiss) { Icon(LexiconIcons.Close, "Вернуться к чтению") }
     }

@@ -100,7 +100,7 @@ class ChapterRecallUiTest {
             MaterialTheme {
                 ChapterSummarySheet(chapter, items, engine, null,
                     onKnown = { _, _ -> error("Practice cannot alter knowledge") },
-                    onSave = { _, _, _, _ -> error("Practice cannot add cards") },
+                    onSave = { _, _, _, _, _ -> error("Practice cannot add cards") },
                     onDismiss = { error("Completing practice should return to the summary") },
                     meanings = meanings, tappedAt = mapOf("bank" to (block to line.lastIndexOf("bank"))))
             }
@@ -116,5 +116,69 @@ class ChapterRecallUiTest {
         tap("Завершить")
         compose.onNodeWithText(start).assertExists()
         compose.onNodeWithText("берег").assertDoesNotExist()
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w412dp-h915dp-xhdpi")
+    fun saveWaitsForStorageAndRetriesTheSameExampleAfterFailure() = checkSave(created = false)
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w412dp-h915dp-xhdpi")
+    fun successAcknowledgesANewCardOnlyAfterTheWrite() = checkSave(created = true)
+
+    private fun checkSave(created: Boolean) {
+        val engine = com.hanreader.app.en.EnBookContextAuditTest.engine
+        val line = "He entered the bank. We reached the bank of the river."
+        val chapter = ChapterBuilder.build(com.hanreader.app.epub.TxtBook(line.toByteArray(), "test"), 0, engine)
+        val items = ChapterSummary.items(chapter, engine, null, 3, { _, _ -> false }, { _, _ -> false }, setOf("bank"))
+            .filter { it.key == "bank" }
+        val block = items.single().block
+        val lookup = ContextMeanings.here(1, 0, block, line.lastIndexOf("bank"))
+        val meanings = mutableStateOf(ChapterMeanings(1, chapter, engine, mapOf(lookup to "берег"), emptyList()))
+        val requests = mutableListOf<Pair<String, String>>()
+        val callbacks = mutableListOf<(Result<Boolean>) -> Unit>()
+        compose.setContent {
+            MaterialTheme {
+                ChapterSummarySheet(chapter, items, engine, null,
+                    onKnown = { _, _ -> error("No knowledge change") },
+                    onSave = { _, _, translation, sentence, done ->
+                        requests += translation to sentence
+                        callbacks += done
+                    }, onDismiss = {}, meanings = meanings.value,
+                    tappedAt = mapOf("bank" to (block to line.lastIndexOf("bank"))))
+            }
+        }
+        compose.waitUntil(10_000L) { compose.onAllNodesWithText("В карточки").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitForIdle()
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("В карточки"))
+        tap("В карточки")
+        compose.onNodeWithText("Сохраняю…").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("В карточки").assertDoesNotExist()
+        compose.onNodeWithText("✓", substring = true).assertDoesNotExist()
+        if (created) {
+            compose.runOnIdle { callbacks.single()(Result.success(true)) }
+            compose.onNodeWithText("✓ Карточка создана").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("Учить → Вторая встреча", substring = true).assertExists()
+            compose.onNodeWithText("В карточки").assertDoesNotExist()
+            return
+        }
+        compose.runOnIdle {
+            assertEquals(listOf("берег" to "We reached the bank of the river."), requests)
+            callbacks.single()(Result.failure(IllegalStateException()))
+            meanings.value = ChapterMeanings(1, chapter, engine, mapOf(lookup to "берег реки"), emptyList())
+        }
+        compose.waitUntil(10_000L) { compose.onAllNodesWithText("Повторить сохранение").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("✓", substring = true).assertDoesNotExist()
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Повторить сохранение"))
+        tap("Повторить сохранение")
+        compose.runOnIdle {
+            assertEquals(2, requests.size)
+            assertEquals(requests[0], requests[1])
+            callbacks.first()(Result.success(true)) // A stale completion cannot confirm the retry.
+        }
+        compose.onNodeWithText("Сохраняю…").assertExists()
+        compose.runOnIdle { callbacks.last()(Result.success(false)) }
+        compose.onNodeWithText("✓ Пример в существующей карточке").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Повторить сохранение").assertDoesNotExist()
     }
 }

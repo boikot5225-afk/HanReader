@@ -6,6 +6,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -60,7 +66,7 @@ import com.hanreader.app.reader.ReaderScreen
 import com.hanreader.app.reader.ReaderViewModel
 import kotlinx.coroutines.delay
 
-private enum class Tab(val title: String) {
+internal enum class Tab(val title: String) {
     READ("Читать"),
     DIARY("Дневник"),
     TODAY("Учить"),
@@ -310,6 +316,7 @@ fun LexiconScreen(vm: LexiconViewModel = viewModel(), reader: ReaderViewModel = 
                                 tab = Tab.WORDS
                             },
                             onImport = { tab = Tab.IMPORT },
+                            onRead = { tab = Tab.READ },
                             onHanziStudy = if (writingScript != null) {
                                 { session = ReviewMode.WRITING }
                             } else null,
@@ -326,6 +333,7 @@ fun LexiconScreen(vm: LexiconViewModel = viewModel(), reader: ReaderViewModel = 
                             filter = wordFilter,
                             onFilter = { wordFilter = it },
                             onImport = { tab = Tab.IMPORT },
+                            onRead = { tab = Tab.READ },
                             onHanziStudy = if (writingScript != null) {
                                 { hanziStudy = true }
                             } else null,
@@ -349,8 +357,7 @@ private fun TopBar(
     Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)
         .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            AppTitle()
-            Spacer(Modifier.weight(1f))
+            Box(Modifier.weight(1f)) { AppTitle() }
             IconButton(onClick = onSettings) {
                 Icon(
                     LexiconIcons.Settings,
@@ -377,7 +384,11 @@ private fun AppTitle() {
             Text("汉读", style = MaterialTheme.typography.titleLarge, fontFamily = WordFont, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.width(8.dp))
             Text("HanReader", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        } else Text(appTitle(), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+        } else Text(
+            appTitle(), style = if (LocalDensity.current.fontScale > 1.5f) MaterialTheme.typography.titleMedium
+                else MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -447,24 +458,57 @@ private fun LanguagePicker(selected: String, onSelect: (String) -> Unit) {
 }
 
 @Composable
-private fun BottomNav(selected: Tab, onSelect: (Tab) -> Unit) {
-    Column {
-        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-        NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLow, tonalElevation = 0.dp) {
-            Tab.entries.forEach { option ->
-                NavigationBarItem(
-                    selected = selected == option,
-                    onClick = { onSelect(option) },
-                    icon = { Icon(option.icon(), contentDescription = null) },
-                    label = { Text(option.title) },
-                    colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = MaterialTheme.colorScheme.onSurface,
-                        selectedTextColor = MaterialTheme.colorScheme.onSurface,
-                        indicatorColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+internal fun BottomNav(selected: Tab, onSelect: (Tab) -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        // Measure the localized labels using the same font and scale as the actual bar.
+        val measurer = rememberTextMeasurer()
+        val labelStyle = MaterialTheme.typography.labelMedium
+        val widest = Tab.entries.maxOf { measurer.measure(it.title, style = labelStyle, maxLines = 1).size.width }
+        // NavigationBar allocates equal slots separated by 8 dp. Keep at least a 48 dp touch target.
+        val slot = (maxWidth - 8.dp * (Tab.entries.size - 1)) / Tab.entries.size
+        val compact = slot < 48.dp || with(LocalDensity.current) { widest.toDp() + 1.dp > slot }
+        val tabs = if (compact) listOf(Tab.READ, Tab.TODAY) else Tab.entries
+        var showMore by remember(compact) { mutableStateOf(false) }
+        val colors = NavigationBarItemDefaults.colors(
+            selectedIconColor = MaterialTheme.colorScheme.onSurface,
+            selectedTextColor = MaterialTheme.colorScheme.onSurface,
+            indicatorColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Column {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+            NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLow, tonalElevation = 0.dp) {
+                tabs.forEach { option ->
+                    NavigationBarItem(
+                        selected = selected == option, onClick = { onSelect(option) },
+                        icon = { Icon(option.icon(), contentDescription = null) },
+                        label = { Text(option.title, style = labelStyle) }, colors = colors
                     )
-                )
+                }
+                if (compact) {
+                    val otherSelected = selected !in tabs
+                    NavigationBarItem(
+                        modifier = Modifier.semantics { if (otherSelected) stateDescription = selected.title },
+                        selected = otherSelected, onClick = { showMore = true },
+                        icon = { Icon(if (otherSelected) selected.icon() else LexiconIcons.ListBullets, contentDescription = null) },
+                        label = { Text("Ещё", style = labelStyle) }, colors = colors
+                    )
+                }
+            }
+        }
+        if (compact) Box(Modifier.align(Alignment.TopEnd)) {
+            DropdownMenu(expanded = showMore, onDismissRequest = { showMore = false }) {
+                Tab.entries.filterNot { it in tabs }.forEach { option ->
+                    DropdownMenuItem(
+                        text = { Text(option.title) },
+                        onClick = { showMore = false; onSelect(option) },
+                        leadingIcon = { Icon(option.icon(), contentDescription = null) },
+                        trailingIcon = {
+                            if (selected == option) Icon(LexiconIcons.Check, contentDescription = "Выбрано")
+                        }
+                    )
+                }
             }
         }
     }
@@ -476,20 +520,24 @@ private fun LearningSettingsDialog(
     vm: LexiconViewModel,
     onClose: () -> Unit
 ) {
+    var voices by remember { mutableStateOf(false) }
+    if (voices) com.hanreader.app.reader.VoiceDialog(onDismiss = { voices = false })
     AlertDialog(
         onDismissRequest = onClose,
         containerColor = MaterialTheme.colorScheme.surface,
-        title = {
-            Text(
-                "Настройки · " + (languages.firstOrNull { it.tag == settings.language }?.title ?: ""),
-                style = MaterialTheme.typography.headlineSmall
-            )
-        },
+        title = { Text("Настройки", style = MaterialTheme.typography.titleLarge) },
         text = {
             Column(
                 Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                com.hanreader.app.ai.AiSettingsSection()
+                TextButton(onClick = { voices = true }) { Text("Озвучка книг · Android / Kokoro") }
+                com.hanreader.app.images.CardImageSettingsSection()
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                languages.firstOrNull { it.tag == settings.language }?.let { language ->
+                    Text(language.title, style = MaterialTheme.typography.titleMedium)
+                }
                 Overline("Новые слова в день")
                 Text(
                     "Общий лимит на узнавание и письмо. Старые повторения не ограничены.",
@@ -522,7 +570,7 @@ private fun LearningSettingsDialog(
                 Text("После трёх карточек узнавания может появиться задание на слух, обратный перевод или пропуск в предложении. До пяти заданий за занятие.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Overline("Автоматическая озвучка")
+                Overline("Карточки · Android")
                 Text(
                     "Слово или пример звучат при появлении карточки. В режиме письма ответ озвучивается после проверки.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -555,13 +603,10 @@ private fun LearningSettingsDialog(
                     steps = 5
                 )
                 Text(
-                    "Все параметры сохраняются для каждого языка отдельно.",
+                    "Параметры обучения сохраняются для каждого языка отдельно.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall
                 )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                com.hanreader.app.ai.AiSettingsSection()
-                com.hanreader.app.images.CardImageSettingsSection()
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 BackupSection(vm)
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)

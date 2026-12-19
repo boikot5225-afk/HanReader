@@ -15,6 +15,26 @@ import org.robolectric.annotation.Config
 class ReadingProfilePreferencesTest {
     private val app get() = ApplicationProvider.getApplicationContext<Application>()
 
+    @Test fun adaptiveHintsAreSeededOnlyForAVerifiedNewInstallation() {
+        val prefs = AppearancePreferences(app)
+        assertEquals(Appearance(), prefs.readAtLaunch(0, 0))
+        assertEquals(Appearance(), prefs.readAtLaunch(10, 11))
+        val initial = prefs.readAtLaunch(10, 10)
+        assertEquals(ReadingProfile.ADAPTIVE, initial.profile)
+        assertEquals(GlossMode.UNKNOWN, initial.gloss)
+        assertEquals(PinyinMode.UNKNOWN, initial.pinyinMode)
+        assertEquals(0.50f, initial.glossScale, 0f)
+        assertEquals(initial, AppearancePreferences(app).readAtLaunch(10, 15))
+        val custom = initial.copy(gloss = GlossMode.OFF, highContrastHints = true, glossScale = 0.62f)
+        prefs.write(custom)
+        assertEquals(custom, AppearancePreferences(app).readAtLaunch(10, 10))
+    }
+
+    @Test fun restoredLegacyReadingChoiceDisablesNewDefaults() {
+        app.getSharedPreferences("reader_settings", 0).edit().putString("pinyin", "OFF").apply()
+        assertEquals(Appearance(pinyinMode = PinyinMode.OFF), AppearancePreferences(app).readAtLaunch(10, 10))
+    }
+
     @Test fun pronunciationRecoveryIsOptInAndProfileLocal() {
         val prefs = AppearancePreferences(app)
         val adaptive = prefs.withProfile(Appearance(), ReadingProfile.ADAPTIVE)

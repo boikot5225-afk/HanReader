@@ -31,6 +31,11 @@ class MediaPlayback(private val context: Context) {
     var videoWidth by mutableIntStateOf(0); private set
     var videoHeight by mutableIntStateOf(0); private set
     var error by mutableStateOf<String?>(null); private set
+    internal var audioOnly by mutableStateOf(false); private set
+    internal val canListenWithoutText get() = ready && error == null && !timeline?.sentences.isNullOrEmpty()
+    // The player waits at the next cue after a practice pause. Keep the one just heard for replay.
+    private var heard by mutableIntStateOf(-1)
+    internal val listeningSentence get() = if (audioOnly && heard >= 0) heard else sentence
     /** The sentence being heard (an index into [MediaTimeline.sentences]), -1 before the first. */
     var sentence by mutableIntStateOf(-1); private set
     var word by mutableStateOf<MediaSpan?>(null); private set
@@ -60,10 +65,14 @@ class MediaPlayback(private val context: Context) {
                 pendingSeek?.let { ms -> seekTo(ms) }
                 pendingSeek = null
             }
-            p.setOnVideoSizeChangedListener { _, w, h -> videoWidth = w; videoHeight = h }
-            p.setOnCompletionListener { playing = false }
-            p.setOnErrorListener { _, _, _ ->
+            p.setOnVideoSizeChangedListener { source, w, h ->
+                if (source === player) { videoWidth = w; videoHeight = h }
+            }
+            p.setOnCompletionListener { if (it === player) playing = false }
+            p.setOnErrorListener { source, _, _ ->
+                if (source !== player) return@setOnErrorListener true
                 error = "Не удалось воспроизвести запись."
+                ready = false
                 playing = false
                 true
             }
@@ -80,16 +89,35 @@ class MediaPlayback(private val context: Context) {
         runCatching { player?.setSurface(s) }
     }
 
-    fun play() {
+    internal fun listenWithoutText() {
+        if (!canListenWithoutText || audioOnly) return
+        audioOnly = true
+        if (!playing) play()
+    }
+
+    internal fun closeAudioOnly() {
+        if (!audioOnly) return
+        val lastHeard = timeline?.sentences?.getOrNull(heard)
+        audioOnly = false
+        heard = -1
+        if (lastHeard != null && ready) seekTo(lastHeard.span.t0)
+    }
+
+    fun play() = start(restartAtEnd = true)
+
+    private fun start(restartAtEnd: Boolean) {
         val p = player ?: return
         if (!ready) return
-        val tl = timeline
-        if (tl != null && position >= duration - 300 && duration > 0) seekTo(0)
-        runCatching {
-            p.start()
-            p.playbackParams = p.playbackParams.setSpeed(speed)
-            playing = true
+        heard = -1
+        if (restartAtEnd && position >= duration - 300 && duration > 0) seekTo(0)
+        if (runCatching { p.start() }.isFailure) {
+            error = "Не удалось начать воспроизведение записи."
+            playing = false
+            return
         }
+        playing = true
+        // Some devices play correctly but reject playbackParams. Keep the pause button working.
+        setRate(speed)
     }
 
     fun pause() {
@@ -103,9 +131,11 @@ class MediaPlayback(private val context: Context) {
         speed = value
         // Changing the speed of a paused player starts it on some phones: only while playing.
         if (playing) runCatching { player?.let { it.playbackParams = it.playbackParams.setSpeed(value) } }
+            .onFailure { speed = 1f }
     }
 
     fun seekTo(ms: Long) {
+        heard = -1
         val p = player ?: return
         val target = ms.coerceIn(0, if (duration > 0) duration else Long.MAX_VALUE)
         if (!ready) { pendingSeek = target; return }
@@ -120,7 +150,7 @@ class MediaPlayback(private val context: Context) {
         val cue = tl.sentences.getOrNull(index) ?: return
         seekTo(cue.span.t0)
         sentence = index
-        play()
+        start(restartAtEnd = false)
     }
 
     fun next() = playSentence((sentence + 1).coerceAtMost((timeline?.sentences?.lastIndex ?: 0)))
@@ -132,7 +162,7 @@ class MediaPlayback(private val context: Context) {
         if (cue != null && position - cue.span.t0 > 1500) playSentence(sentence) else playSentence((sentence - 1).coerceAtLeast(0))
     }
 
-    fun replay() = playSentence(sentence.coerceAtLeast(0))
+    fun replay() = playSentence(listeningSentence.coerceAtLeast(0))
 
     fun tick() {
         val p = player ?: return
@@ -143,9 +173,11 @@ class MediaPlayback(private val context: Context) {
         val current = tl.sentences.getOrNull(sentence)
         if (playing && current != null && (loop || pauseAfter) && pos >= endOf(sentence)) {
             if (loop) { seekTo(current.span.t0); return }
+            val finished = sentence
             pause()
-            // Waiting at the start of the next sentence: «play» goes on from there.
-            tl.sentences.getOrNull(sentence + 1)?.let { seekTo(it.span.t0); sentence += 1 }
+            // seekTo updates sentence too: incrementing it again skips a cue.
+            tl.sentences.getOrNull(finished + 1)?.let { seekTo(it.span.t0); sentence = finished + 1 }
+            if (audioOnly) heard = finished
             word = null
             return
         }
@@ -170,6 +202,8 @@ class MediaPlayback(private val context: Context) {
     }
 
     fun release() {
+        audioOnly = false
+        heard = -1
         playing = false
         ready = false
         followOffset = null

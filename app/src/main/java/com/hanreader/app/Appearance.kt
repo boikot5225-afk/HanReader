@@ -1,6 +1,8 @@
 package com.hanreader.app
 
 import android.content.Context
+import com.hanreader.app.lang.LanguageInfo
+import com.hanreader.app.lang.Languages
 import com.hanreader.app.reader.PinyinMode
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.darkColorScheme
@@ -62,11 +64,17 @@ enum class HanFont(val title: String, val style: String, val sample: String, val
     SYSTEM("Системный", "как в телефоне", "雨夜的灯");
 
     /** The sample in the language being read. */
-    fun sampleFor(chinese: Boolean): String = if (chinese) sample else "La lluvia"
+    fun sampleFor(language: LanguageInfo): String = when (language) {
+        Languages.CHINESE -> sample
+        Languages.JAPANESE -> "雨の夜"
+        Languages.ENGLISH -> "Rain"
+        else -> "Lluvia"
+    }
 
     /** Faces offered for the language being read. */
     companion object {
-        fun offered(chinese: Boolean): List<HanFont> = entries.filter { it == SYSTEM || it.latin != chinese }
+        fun offered(language: LanguageInfo): List<HanFont> =
+            entries.filter { it == SYSTEM || it.latin == (language.readingTitle == null) }
     }
 
     val family: FontFamily
@@ -276,7 +284,9 @@ data class Appearance(
     /** Only a direct tap in the book. Range selections and notes keep the full sheet. */
     val compactDictionary: Boolean = profile != ReadingProfile.INTENSIVE,
     /** Optional exception to a known mark, only for a matching reading that needed help. */
-    val restoreFailedReading: Boolean = false
+    val restoreFailedReading: Boolean = false,
+    /** Use the foreground ink for translation and uncoloured pronunciation rows. */
+    val highContrastHints: Boolean = false
 ) {
     /** A temporary reveal expands only the channels the reader has enabled. */
     internal fun withTemporaryHelp() = copy(
@@ -285,9 +295,13 @@ data class Appearance(
         glossFade = false
     )
 
-    fun hanFontFor(spec: ThemeSpec): HanFont =
-        if (com.hanreader.app.lang.Languages.current.readingTitle != null) hanFont?.takeIf { !it.latin } ?: spec.defaultHanFont
-        else latinFont ?: spec.defaultLatinFont
+    /** Japanese and Chinese share a face, independently of the Latin-script languages. */
+    fun hanFontFor(spec: ThemeSpec, language: LanguageInfo = Languages.current): HanFont =
+        if (language.readingTitle != null) hanFont?.takeIf { !it.latin } ?: spec.defaultHanFont
+        else latinFont?.takeIf { it.latin || it == HanFont.SYSTEM } ?: spec.defaultLatinFont
+
+    internal fun withReaderFont(language: LanguageInfo, font: HanFont?): Appearance =
+        if (language.readingTitle != null) copy(hanFont = font) else copy(latinFont = font)
 
     companion object {
         val FONT_SIZES = 16..34
@@ -313,7 +327,9 @@ object AppearanceStore {
         if (settings != null) return
         val preferences = AppearancePreferences(context.applicationContext)
         settings = preferences
-        publish(preferences.read())
+        @Suppress("DEPRECATION")
+        val info = runCatching { context.packageManager.getPackageInfo(context.packageName, 0) }.getOrNull()
+        publish(preferences.readAtLaunch(info?.firstInstallTime ?: 0L, info?.lastUpdateTime ?: 0L))
     }
 
     internal fun reload(context: Context) = publish(AppearancePreferences(context).read())
@@ -340,6 +356,16 @@ internal class AppearancePreferences(context: Context) {
     private val p = context.getSharedPreferences("reader_appearance", Context.MODE_PRIVATE)
     private val legacy = context.getSharedPreferences("reader_settings", Context.MODE_PRIVATE)
 
+    /** Seed only a verified new installation. A restore, update or unknown install date keeps the old defaults. */
+    fun readAtLaunch(firstInstallTime: Long, lastUpdateTime: Long): Appearance {
+        if (firstInstallTime > 0L && firstInstallTime == lastUpdateTime && p.all.isEmpty() && legacy.all.isEmpty()) {
+            val initial = withProfile(Appearance(glossScale = 0.50f), ReadingProfile.ADAPTIVE)
+            write(initial)
+            return initial
+        }
+        return read()
+    }
+
     fun read(): Appearance {
         val d = Appearance()
         val profile = ReadingProfile.entries.firstOrNull { it.name == p.getString("profile", null) }
@@ -355,6 +381,7 @@ internal class AppearancePreferences(context: Context) {
             indent = p.getBoolean("indent", d.indent),
             pinyinScale = p.getFloat("pinyinScale", d.pinyinScale).coerceIn(Appearance.PINYIN_SCALE),
             glossScale = p.getFloat("glossScale", d.glossScale).coerceIn(Appearance.GLOSS_SCALE),
+            highContrastHints = p.getBoolean("highContrastHints", d.highContrastHints),
             mode = ReadingMode.entries.firstOrNull { it.name == p.getString("mode", null) } ?: d.mode,
             volumeKeys = p.getBoolean("volumeKeys", d.volumeKeys),
             keepScreenOn = p.getBoolean("keepScreenOn", d.keepScreenOn),
@@ -405,6 +432,7 @@ internal class AppearancePreferences(context: Context) {
             putBoolean("indent", next.indent)
             putFloat("pinyinScale", next.pinyinScale)
             putFloat("glossScale", next.glossScale)
+            putBoolean("highContrastHints", next.highContrastHints)
             putString("mode", next.mode.name)
             putBoolean("volumeKeys", next.volumeKeys)
             putBoolean("keepScreenOn", next.keepScreenOn)
