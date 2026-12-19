@@ -36,11 +36,7 @@ internal class ReadAloudMedia(context: Context, private val reader: ReadAloud) {
     private var hasFocus = false
     /** Paused for a moment (a call, a navigator's prompt): play again when it is over. */
     private var resumeOnGain = false
-    private val focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-        .setAudioAttributes(ATTRIBUTES)
-        .setWillPauseWhenDucked(true)
-        .setOnAudioFocusChangeListener({ change -> onFocusChange(change) }, main)
-        .build()
+    private var focusRequest: AudioFocusRequest? = null
     private val session = MediaSession(app, "AmautaReadAloud").apply {
         setCallback(object : MediaSession.Callback() {
             override fun onPlay() { log("кнопка гарнитуры/экрана блокировки: ▶"); reader.resume() }
@@ -52,9 +48,10 @@ internal class ReadAloudMedia(context: Context, private val reader: ReadAloud) {
     }
     private val noisy = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && reader.playing) {
+            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && (reader.playing || resumeOnGain)) {
                 log("наушники отключены — пауза")
-                reader.pause()
+                resumeOnGain = false
+                if (reader.playing) reader.pause()
             }
         }
     }
@@ -65,9 +62,21 @@ internal class ReadAloudMedia(context: Context, private val reader: ReadAloud) {
     private var released = false
 
     fun requestFocus(): Boolean {
-        if (hasFocus) return true
-        val result = runCatching { audio?.requestAudioFocus(focusRequest) }.getOrNull()
-        hasFocus = result == null || result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        if (released) return false
+        if (focusRequest != null) return hasFocus
+        // An old listener can still have a queued callback when a new session starts.
+        lateinit var request: AudioFocusRequest
+        request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+            .setAudioAttributes(ATTRIBUTES)
+            .setWillPauseWhenDucked(true)
+            .setOnAudioFocusChangeListener({ change ->
+                if (focusRequest === request) onFocusChange(change)
+            }, main)
+            .build()
+        val result = runCatching { audio?.requestAudioFocus(request) }.getOrNull()
+        hasFocus = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        if (hasFocus) focusRequest = request
+        else runCatching { audio?.abandonAudioFocusRequest(request) }
         log("запрос аудиофокуса: ${when (result) {
             AudioManager.AUDIOFOCUS_REQUEST_GRANTED -> "выдан"
             AudioManager.AUDIOFOCUS_REQUEST_DELAYED -> "отложен"
@@ -77,10 +86,19 @@ internal class ReadAloudMedia(context: Context, private val reader: ReadAloud) {
         return hasFocus
     }
 
+    private fun abandonFocus() {
+        resumeOnGain = false
+        hasFocus = false
+        val request = focusRequest ?: return
+        focusRequest = null
+        runCatching { audio?.abandonAudioFocusRequest(request) }
+    }
+
     /** The reader paused (by hand or for good): a regained focus must not start it again. */
     fun paused() { resumeOnGain = false }
 
     private fun onFocusChange(change: Int) {
+        if (!reader.active || released) return
         log("аудиофокус: ${when (change) {
             AudioManager.AUDIOFOCUS_LOSS -> "потерян"
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> "временно потерян"
@@ -90,12 +108,13 @@ internal class ReadAloudMedia(context: Context, private val reader: ReadAloud) {
         }}, играет=${reader.playing}, продолжить после=$resumeOnGain")
         when (change) {
             AudioManager.AUDIOFOCUS_LOSS -> {
-                hasFocus = false
+                abandonFocus()
                 if (reader.playing) reader.pause()
-                resumeOnGain = false
             }
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK ->
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                hasFocus = false
                 if (reader.playing) { reader.pause(); resumeOnGain = true }
+            }
             AudioManager.AUDIOFOCUS_GAIN -> {
                 hasFocus = true
                 if (resumeOnGain && reader.active) { resumeOnGain = false; reader.resume() }
@@ -107,8 +126,7 @@ internal class ReadAloudMedia(context: Context, private val reader: ReadAloud) {
     fun update() {
         if (released) return
         if (!reader.active) {
-            resumeOnGain = false
-            if (hasFocus) { runCatching { audio?.abandonAudioFocusRequest(focusRequest) }; hasFocus = false }
+            abandonFocus()
             session.isActive = false
             setNoisy(false)
             if (wakeLock?.isHeld == true) wakeLock.release()
@@ -132,7 +150,8 @@ internal class ReadAloudMedia(context: Context, private val reader: ReadAloud) {
             .putString(MediaMetadata.METADATA_KEY_ARTIST, reader.title)
             .build())
         session.isActive = true
-        setNoisy(reader.playing)
+        // Keep listening during a call too. Unplugging then must cancel automatic resume on speaker.
+        setNoisy(true)
         // While reading, the screen may go off: keep the processor awake for the next sentence.
         if (reader.playing) wakeLock?.acquire(30 * 60_000L) else if (wakeLock?.isHeld == true) wakeLock.release()
         if (!serviceStarted) {

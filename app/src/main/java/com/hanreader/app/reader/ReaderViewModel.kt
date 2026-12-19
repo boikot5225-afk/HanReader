@@ -177,6 +177,8 @@ class ReaderViewModel @JvmOverloads constructor(app: Application,
     }
 
     private val openMutex = Mutex()
+    // Room may read the previous offset while a page turn is still queued for writing.
+    private val positionWrites = java.util.concurrent.ConcurrentHashMap<Long, kotlinx.coroutines.Job>()
     private var openingJob: kotlinx.coroutines.Job? = null
     private val preparedChapters = PreparedChapterCache()
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
@@ -805,6 +807,7 @@ class ReaderViewModel @JvmOverloads constructor(app: Application,
                 kotlinx.coroutines.withTimeout(loadTimeoutMs) {
                     // Opening an external file must not hold the publication lock: a
                     // provider ignoring cancellation must not block the next book.
+                    positionWrites[id]?.join()
                     val entity = books.get(id) ?: throw EpubException("missing")
                     val epub = withContext(Dispatchers.IO) {
                         bookOpener(File(booksDir, entity.fileName)).also { acquired = it }
@@ -918,7 +921,14 @@ class ReaderViewModel @JvmOverloads constructor(app: Application,
         val current = _open.value ?: return
         val entity = current.entity.copy(chapterIndex = chapter, blockIndex = block, charOffset = char)
         _open.value = current.copy(entity = entity)
-        viewModelScope.launch { books.savePosition(entity.id, chapter, block, char) }
+        val id = entity.id
+        val previous = positionWrites[id]
+        val save = viewModelScope.launch {
+            previous?.join()
+            books.savePosition(id, chapter, block, char)
+        }
+        positionWrites[id] = save
+        save.invokeOnCompletion { positionWrites.remove(id, save) }
     }
 
     fun closeBook() {

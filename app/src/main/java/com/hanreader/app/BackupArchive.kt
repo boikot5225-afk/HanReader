@@ -6,6 +6,8 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
+import java.util.Calendar
+import java.util.GregorianCalendar
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
@@ -67,10 +69,14 @@ object BackupArchive {
     fun write(out: OutputStream, backup: Backup, booksDir: File, imagesDir: File? = null) {
         val limits = Limits()
         val budget = Budget(limits)
+        // ZIP stores local DOS time. Keep the same 2000-01-01 midnight bytes as UTC
+        // on every device, so changing time zones cannot look like a cloud edit.
+        val cloudTime = if (backup.exportedAt == 0L) GregorianCalendar(2000, Calendar.JANUARY, 1).timeInMillis else null
+        fun entry(name: String) = ZipEntry(name).apply { if (cloudTime != null) time = cloudTime }
         ZipOutputStream(out.buffered()).use { zip ->
             fun add(name: String, source: File, limit: Long) {
                 if (!source.isFile || source.length() == 0L) invalid("В библиотеке отсутствует файл.")
-                zip.putNextEntry(ZipEntry(name).apply { if (backup.exportedAt == 0L) time = 946684800000L })
+                zip.putNextEntry(entry(name))
                 source.inputStream().use { budget.copy(it, zip, limit) }
                 zip.closeEntry()
             }
@@ -83,7 +89,7 @@ object BackupArchive {
                 if (f.isFile) add(IMAGES + f.name, f, limits.image)
             }
             // An incomplete export must never look like a valid backup without its pictures.
-            zip.putNextEntry(ZipEntry(JSON).apply { if (backup.exportedAt == 0L) time = 946684800000L })
+            zip.putNextEntry(entry(JSON))
             budget.copy(BackupFormat.encode(backup).byteInputStream(), zip, limits.json)
             zip.closeEntry()
         }

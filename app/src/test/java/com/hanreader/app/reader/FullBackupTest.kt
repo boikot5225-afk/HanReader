@@ -99,6 +99,7 @@ class FullBackupTest {
             db.highlightDao().insert(com.hanreader.app.Highlight(bookId = bookId, chapterIndex = -1, blockIndex = 0,
                 startChar = 0, endChar = 0, color = 2, note = "Вечер и ночь", text = "夜晚", chapterTitle = "Во всей книге"))
             db.statsDao().addReading(20261105, 600_000, 2_000)
+            db.statsDao().putProgress(com.hanreader.app.BookProgress(bookId, 20261104, 54))
             db.statsDao().putProgress(com.hanreader.app.BookProgress(bookId, 20261105, 61))
         }
 
@@ -118,7 +119,11 @@ class FullBackupTest {
         val cardId = runBlocking { db.cardDao().allCards().first().id }
         val picture = com.hanreader.app.images.CardImageStore.get(app).file(cardId)
         picture.parentFile!!.mkdirs()
-        picture.writeText("original")
+        val loopback = System.getenv("AMAUTA_TEST_LOOPBACK")
+        // In the disposable cloud test, exercise both a full 2 MiB block and a short final block.
+        val original = if (loopback == null) "original".toByteArray()
+            else kotlin.random.Random(239).nextBytes(2 * 1024 * 1024 + 256 * 1024 + 91)
+        picture.writeBytes(original)
         val out = File(app.cacheDir, "copy.zip")
         var exported: Result<Int>? = null
         lexicon.exportBackup(Uri.fromFile(out)) { exported = it }
@@ -127,7 +132,7 @@ class FullBackupTest {
         ZipFile(out).use { z -> assertTrue(z.entries().toList().map { it.name }.containsAll(listOf("backup.json", "books/" + runBlocking { db.bookDao().get(bookId)!!.fileName }))) }
 
         // Optional local-only integration test. Two fresh devices, one disposable PostgreSQL profile.
-        val cloud = System.getenv("AMAUTA_TEST_LOOPBACK")?.let { endpoint ->
+        val cloud = loopback?.let { endpoint ->
             require(endpoint.startsWith("http://127.0.0.1:"))
             val first = com.hanreader.app.CloudSync(app, System.getenv("AMAUTA_TEST_FIRST"), endpoint)
             val second = com.hanreader.app.CloudSync(app, System.getenv("AMAUTA_TEST_SECOND"), endpoint)
@@ -150,6 +155,9 @@ class FullBackupTest {
                 first.synchronize()
                 assertEquals(2L,first.revision)
                 assertEquals("OFF",appearance.getString("ADAPTIVE.pinyin",null))
+                assertTrue(picture.readBytes().contentEquals(original))
+                first.synchronize()
+                assertEquals(2L, first.history().getLong("revision"))
                 first.schedule(false)
                 second.fetch(1)
             }
@@ -189,7 +197,7 @@ class FullBackupTest {
         lexicon.restoreBackup(backup) { restored = it }
         waitFor { restored != null }
         restored!!.getOrThrow()
-        assertEquals("original", picture.readText())
+        assertTrue(picture.readBytes().contentEquals(original))
         assertEquals(historyBefore, runBlocking { db.wordHistoryDao().snapshot() })
         assertEquals(false, app.getSharedPreferences("word-history", 0).getBoolean("enabled", true))
         runBlocking { db.wordHistoryDao().record(historyBatch) }
@@ -210,7 +218,12 @@ class FullBackupTest {
         val source = runBlocking { db.cardDao().allSources() }.single { it.sentence.contains("老板") }
         assertEquals("门开了，老板看了他一眼。", source.sentence)
         assertEquals(2_000, runBlocking { db.statsDao().allDays() }.single { it.day == 20261105 }.readChars)
-        assertEquals(61, runBlocking { db.statsDao().allProgress() }.single { it.bookId == bookId }.percent)
+        // Progress is daily. Background analysis may also have captured today's reading.
+        val restoredDays = runBlocking { db.statsDao().allProgress() }.filter { it.bookId == bookId }
+        assertEquals(54, restoredDays.single { it.day == 20261104 }.percent)
+        assertEquals(61, restoredDays.single { it.day == 20261105 }.percent)
+        assertEquals(backup.library!!.progress.filter { it.bookId == bookId }.sortedBy { it.day },
+            restoredDays.sortedBy { it.day })
         // The restored book opens.
         val again = ReaderViewModel(app)
         again.openBook(bookId)

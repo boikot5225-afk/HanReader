@@ -2,6 +2,8 @@ package com.hanreader.app.reader
 
 import android.app.Application
 import android.content.Context
+import android.content.Intent
+import android.media.AudioManager
 import android.os.Bundle
 import android.os.Looper
 import android.speech.tts.TextToSpeech
@@ -978,6 +980,71 @@ class ReadAloudTest {
         tts.utteranceProgressListener.onStart(id)
         tts.utteranceProgressListener.onDone(id)
         shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    @Test
+    @Config(shadows = [ManualTtsShadow::class])
+    fun headphonesUnpluggedDuringAnInterruptionCancelAutomaticListeningResume() {
+        val (reader, _) = newManualReader()
+        try {
+            assertTrue(reader.startListening(chapter, 0, 0))
+            val audio = app.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            val focus = shadowOf(audio).lastAudioFocusRequest.listener
+            focus.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+            assertFalse(reader.playing)
+            focus.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
+            assertTrue(reader.playing)
+
+            focus.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+            app.sendBroadcast(Intent(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
+            shadowOf(Looper.getMainLooper()).idle()
+            focus.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
+            assertFalse(reader.playing)
+            reader.resume()
+            assertTrue(reader.playing)
+        } finally { reader.close() }
+    }
+
+    @Test
+    @Config(shadows = [ManualTtsShadow::class])
+    fun lateAudioFocusGainAfterStopCannotBypassTheNextFocusRequest() {
+        val (reader, _) = newManualReader()
+        val audio = shadowOf(app.getSystemService(Context.AUDIO_SERVICE) as AudioManager)
+        try {
+            assertTrue(reader.startListening(chapter, 0, 0))
+            val focus = audio.lastAudioFocusRequest.listener
+            focus.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+            reader.stop()
+            focus.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
+            assertFalse(reader.playing)
+
+            audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
+            reader.startSentence(chapter, 0, 0)
+            assertFalse(reader.playing)
+            val rejected = audio.lastAudioFocusRequest.listener
+            focus.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
+            reader.resume()
+            assertFalse(reader.playing)
+            rejected.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
+            reader.resume()
+            assertFalse(reader.playing)
+
+            audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+            reader.resume()
+            assertTrue(reader.playing)
+            val current = audio.lastAudioFocusRequest.listener
+            focus.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS)
+            assertTrue(reader.playing)
+            current.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS)
+            assertFalse(reader.playing)
+            current.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
+            audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
+            reader.resume()
+            assertFalse(reader.playing)
+        } finally {
+            audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+            reader.close()
+        }
     }
 
     @Test

@@ -121,6 +121,27 @@ class ReaderLoadingTest {
         assertEquals(next, vm.open.value!!.entity.id)
     }
 
+    @Test fun reopeningAfterFastPageTurnsRestoresOnlyThatBooksLatestPosition() {
+        val text = "A bird flew past the window. ".repeat(20)
+        val vm = ReaderViewModel(app, bookOpener = { TxtBook(text.toByteArray(), "test") })
+        compose.activity.viewModelStore.put("reader", vm)
+        val first = book()
+        val second = book()
+        vm.openBook(first)
+        await { vm.open.value?.chapter != null }
+
+        for (page in 1..12) vm.savePosition(0, 0, page * 20)
+        vm.closeBook()
+        vm.openBook(first)
+        await { vm.open.value?.chapter != null }
+        assertEquals(240, vm.open.value!!.entity.charOffset)
+
+        vm.openBook(second)
+        await { vm.open.value?.chapter != null }
+        assertEquals(0, vm.open.value!!.entity.charOffset)
+        vm.closeBook()
+    }
+
     @Test fun retryReplacesFailedDictionaryAndPublishesTheRecoveredEngine() {
         val gate = java.util.concurrent.CountDownLatch(1)
         val unavailable = object : android.content.ContextWrapper(app) {

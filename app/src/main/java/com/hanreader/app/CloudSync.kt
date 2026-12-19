@@ -20,6 +20,8 @@ import java.net.HttpURLConnection
 private const val CHUNK = 2097152
 private const val JOB = 48001
 private val transfers = Mutex()
+// A manual restore records its result from another client, outside the transfer mutex.
+private val cursorLock = Any()
 // A cold background job may receive changes. Never swap files under an open reader.
 @Volatile internal var readerStarted = false
 internal fun digest48(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes)
@@ -73,15 +75,22 @@ internal fun restoreAppearance(context: Context, raw: String) {
 internal class CloudSync(
     private val app: Application,
     private val token: String,
-    private val endpoint: String
+    private val endpoint: String,
+    private val connect: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection }
 ) {
     constructor(app: Application) : this(app,
         AmautaDevice.token(app) ?: error("Сначала подключи устройство в настройках Amauta."), AmautaDevice.BASE)
     init { require(endpoint == AmautaDevice.BASE || endpoint.startsWith("http://127.0.0.1:") && URL(endpoint).host == "127.0.0.1") }
     private val prefs = app.getSharedPreferences("cloud48",0)
     private val identity = digest48(token.toByteArray())
+    private data class Cursor(val owner: String?, val version: Long) {
+        fun revisionFor(device: String) = if (owner == device) version else 0L
+    }
+    private val cursor get() = synchronized(cursorLock) {
+        Cursor(prefs.getString("identity", null), prefs.getLong("rev", 0))
+    }
     val automatic get() = prefs.getString("auto",null) == identity
-    val revision get() = if (prefs.getString("identity",null) == identity) prefs.getLong("rev",0) else 0L
+    val revision get() = cursor.revisionFor(identity)
 
     fun schedule(enable: Boolean, twoWay: Boolean = false) {
         val jobs = app.getSystemService(JobScheduler::class.java)
@@ -91,11 +100,13 @@ internal class CloudSync(
                 .setRequiresBatteryNotLow(true).setPeriodic(21600000L).build()
             check(jobs.schedule(job) == JobScheduler.RESULT_SUCCESS)
         } else jobs.cancel(JOB)
-        prefs.edit().putBoolean("twoWay",twoWay).putString("auto",if (enable) identity else null).apply()
+        synchronized(cursorLock) {
+            prefs.edit().putBoolean("twoWay",twoWay).putString("auto",if (enable) identity else null).apply()
+        }
     }
 
     private fun request(path: String, body: ByteArray? = null, binary: Boolean = false): ByteArray {
-        val con = URL(endpoint + "/" + path).openConnection() as HttpURLConnection
+        val con = connect(URL(endpoint + "/" + path))
         try {
             con.instanceFollowRedirects = false
             con.connectTimeout = 15000
@@ -135,8 +146,17 @@ internal class CloudSync(
 
     fun history() = json("history")
     fun record(version: Long, hash: String? = null) {
+        store(version, hash, null)
+    }
+
+    private fun stillCurrent(expected: Cursor?) = expected == null || automatic && cursor == expected
+
+    // Never let a delayed background response overwrite a later manual choice.
+    private fun store(version: Long, hash: String?, expected: Cursor?) = synchronized(cursorLock) {
+        if (!stillCurrent(expected)) return@synchronized false
         prefs.edit().putString("identity",identity).putLong("rev",version).putString("hash",hash)
             .putString("status","Версия №$version · " + java.text.DateFormat.getDateTimeInstance().format(java.util.Date())).apply()
+        true
     }
 
     private suspend fun writeSnapshot(file: File) {
@@ -147,16 +167,29 @@ internal class CloudSync(
         file.outputStream().use { BackupArchive.write(it,data,File(app.filesDir,"books"),CardImageStore.get(app).dir) }
     }
 
-    private suspend fun unchanged(expected: JSONArray): Boolean {
+    private fun partsHash(parts: List<String>) = digest48(parts.joinToString().toByteArray())
+
+    private data class Manifest(val bytes: Long, val parts: List<String>)
+
+    private fun manifest(version: Long): Manifest {
+        val info = json("version/$version")
+        val parts = info.getJSONArray("parts")
+        val size = info.getLong("bytes")
+        require(size in 1..2100L*1024*1024 && parts.length().toLong() == (size + CHUNK - 1) / CHUNK)
+        val digest = Regex("[a-f0-9]{64}")
+        return Manifest(size, List(parts.length()) { parts.getString(it).also { key -> require(key.matches(digest)) } })
+    }
+
+    private suspend fun unchanged(expected: List<String>): Boolean {
         val file = File.createTempFile("check",".zip",app.cacheDir)
         try {
             writeSnapshot(file)
             RandomAccessFile(file,"r").use { input ->
-                for (i in 0 until expected.length()) {
+                for (part in expected) {
                     if (input.filePointer == input.length()) return false
                     val bytes = ByteArray(minOf(CHUNK.toLong(),input.length()-input.filePointer).toInt())
                     input.readFully(bytes)
-                    if (digest48(bytes) != expected.getString(i)) return false
+                    if (digest48(bytes) != part) return false
                 }
                 return input.filePointer == input.length()
             }
@@ -165,36 +198,49 @@ internal class CloudSync(
 
     suspend fun synchronize() {
         if (!automatic) return
-        val base = revision
+        val start = cursor
+        val base = start.revisionFor(identity)
         val latest = history().getLong("revision")
         if (base == latest) {
-            push(base,true)
+            upload(base, start)
             return
         }
         check(base > 0 && latest > base && !readerStarted && prefs.getBoolean("twoWay",false)) {
             "В облаке новая версия. Открой список копий."
         }
-        transfers.withLock {
-            val expected = json("version/$base").getJSONArray("parts")
-            val incoming = download(latest)
+        val duplicate = transfers.withLock {
+            val expected = manifest(base)
+            val head = manifest(latest)
+            // Another device may have published the same archive again. Keep local edits.
+            if (head == expected) {
+                currentCoroutineContext().ensureActive()
+                check(prefs.getBoolean("twoWay", false))
+                return@withLock store(latest, partsHash(head.parts), start)
+            }
+            val incoming = download(head)
             try {
                 currentCoroutineContext().ensureActive()
                 val job = currentCoroutineContext().job
                 check(history().getLong("revision")==latest)
                 restoreSnapshot(app,incoming) {
                     // Executed inside Room transaction and RestoreSession lock, before replacing any data.
-                    check(!readerStarted && automatic && revision==base && unchanged(expected)) {
+                    check(!readerStarted && automatic && revision==base && unchanged(expected.parts)) {
                         "Есть изменения на обоих устройствах. Выбери копию вручную."
                     }
                     job.ensureActive()
-                    check(!readerStarted && automatic)
+                    check(!readerStarted && automatic && revision == base && prefs.getBoolean("twoWay", false))
                 }
-                record(latest)
+                store(latest, partsHash(head.parts), start)
             } finally { incoming.stagingDir?.deleteRecursively() }
+            false
         }
+        if (duplicate) upload(latest, Cursor(identity, latest))
     }
 
-    suspend fun push(base: Long, background: Boolean = false) = transfers.withLock {
+    suspend fun push(base: Long, background: Boolean = false) = upload(base, if (background) cursor else null)
+
+    private suspend fun upload(base: Long, expected: Cursor?) = transfers.withLock {
+        check(expected == null || expected.revisionFor(identity) == base && stillCurrent(expected))
         val remote = history()
         check(base == remote.getLong("revision")) { "На другом устройстве новая версия. Открой список копий." }
         val file = File.createTempFile("outgoing",".zip",app.cacheDir)
@@ -207,43 +253,46 @@ internal class CloudSync(
                     return ByteArray(minOf(CHUNK.toLong(),input.length()-input.filePointer).toInt()).also { input.readFully(it) }
                 }
                 val parts = List(((input.length()+CHUNK-1)/CHUNK).toInt()) { digest48(block(it)) }
-                val hash = digest48(parts.joinToString().toByteArray())
-                if (background && revision == base && prefs.getString("hash",null)==hash && !remote.getBoolean("requested"))
-                    return@withLock base
+                val hash = partsHash(parts)
+                if (expected != null && base > 0 && !remote.getBoolean("requested")) {
+                    // Manual restores and older clients only recorded the revision.
+                    val saved = prefs.getString("hash", null)
+                    if (hash == (saved ?: partsHash(manifest(base).parts))) {
+                        if (saved == null) store(base, hash, expected)
+                        return@withLock base
+                    }
+                }
                 val manifest = JSONObject().put("base",base).put("parts",JSONArray(parts))
                 val missing = json("missing",manifest).getJSONArray("missing")
                 for (i in 0 until missing.length()) {
                     currentCoroutineContext().ensureActive()
-                    check(!background || automatic)
+                    check(stillCurrent(expected))
                     val digest = missing.getString(i)
                     val index = parts.indexOf(digest)
                     check(index >= 0)
                     check(JSONObject(String(request("block",block(index),true))).getString("digest")==digest)
                 }
                 currentCoroutineContext().ensureActive()
-                check(!background || automatic)
-                json("commit",manifest).getLong("revision").also { record(it,hash) }
+                check(stillCurrent(expected))
+                json("commit",manifest).getLong("revision").also { store(it, hash, expected) }
             }
         } finally { file.delete() }
     }
 
-    suspend fun fetch(version: Long): Backup = transfers.withLock { download(version) }
+    suspend fun fetch(version: Long): Backup = transfers.withLock { download(manifest(version)) }
 
-    private suspend fun download(version: Long): Backup {
-        val info = json("version/$version")
-        val parts = info.getJSONArray("parts")
-        val size = info.getLong("bytes")
-        require(parts.length() in 1..1050 && size in 1..2100L*1024*1024 && size < app.cacheDir.usableSpace)
+    private suspend fun download(info: Manifest): Backup {
+        val size = info.bytes
+        require(size < app.cacheDir.usableSpace)
         val file = File.createTempFile("incoming",".zip",app.cacheDir)
         val dir = File(app.cacheDir,"restore/"+UUID.randomUUID())
         var success = false
         try {
             file.outputStream().use { out ->
-                for (i in 0 until parts.length()) {
+                for ((i, digest) in info.parts.withIndex()) {
                     currentCoroutineContext().ensureActive()
-                    val digest = parts.getString(i)
-                    require(digest.matches(Regex("[a-f0-9]{64}")))
                     val bytes = request("block/$digest")
+                    require(bytes.size.toLong() == minOf(CHUNK.toLong(), size - i.toLong()*CHUNK))
                     require(digest48(bytes)==digest)
                     out.write(bytes)
                 }

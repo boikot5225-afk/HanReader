@@ -278,7 +278,7 @@ object BackupFormat {
                     practiceResults = c.optString("practiceResults", ""),
                 )
             }
-            val examplesJson = root.optJSONArray("examples") ?: JSONArray()
+            val examplesJson = root.optionalArray("examples") ?: JSONArray()
             val examples = (0 until examplesJson.length()).map { i ->
                 val e = examplesJson.getJSONObject(i)
                 CardExample(
@@ -319,7 +319,7 @@ object BackupFormat {
                         o?.optString("language", "")?.ifEmpty { null } ?: com.hanreader.app.lang.Languages.legacyOf(w))
                 }.filter { it.word.isNotEmpty() }.distinctBy { it.language to it.word }
             }
-            val sources = root.optJSONArray("sources")?.let { arr ->
+            val sources = root.optionalArray("sources")?.let { arr ->
                 val ids = cards.mapTo(HashSet()) { it.id }
                 (0 until arr.length()).map { i ->
                     val w = arr.getJSONObject(i)
@@ -330,7 +330,7 @@ object BackupFormat {
                     )
                 }.filter { it.cardId in ids }
             }
-            val library = root.optJSONObject("library")?.let { decodeLibrary(it) }
+            val library = if (root.has("library")) decodeLibrary(root.getJSONObject("library")) else null
             val activity = root.optJSONArray("activity")?.let { arr ->
                 (0 until arr.length()).map { i ->
                     val d = arr.getJSONObject(i)
@@ -366,10 +366,13 @@ object BackupFormat {
             validateAi(checks, library)
             val history = if (root.has("wordHistory")) WordHistoryBackupFormat.decode(root.getJSONObject("wordHistory")) else null
             WordHistoryBackupFormat.validate(history, library)
-            fun writing(name: String) = root.optJSONObject(name)?.let { section ->
-                fun texts(key: String) = section.optJSONObject(key)?.let { items ->
-                    items.keys().asSequence().take(100_000).associateWith { items.get(it).toString() }
-                }.orEmpty()
+            fun writing(name: String) = if (!root.has(name)) null else root.getJSONObject(name).let { section ->
+                fun texts(key: String): Map<String, String> {
+                    if (key != "profiles" && !section.has(key)) return emptyMap()
+                    val items = section.getJSONObject(key)
+                    if (items.length() > 100_000) throw BackupFormatException("Слишком много записей о письме в копии")
+                    return items.keys().asSequence().associateWith { sign -> writingText(key, items.get(sign)) }
+                }
                 com.hanreader.app.writing.HanziBackup(texts("profiles"), texts("ink"), texts("parts"))
             }
             val hanzi = writing("hanzi")
@@ -382,6 +385,38 @@ object BackupFormat {
         } catch (e: JSONException) {
             throw BackupFormatException("Файл копии повреждён: " + (e.message ?: "неверная структура"))
         }
+    }
+
+    // The writing store clears old data before parsing these texts. Check the shapes
+    // saved by savePart, save and rememberInk before accepting the replacement.
+    private fun writingText(key: String, item: Any): String {
+        if (key == "ink") {
+            val drawing = item as? JSONArray ?: JSONArray(item.toString())
+            for (s in 0 until drawing.length()) {
+                val stroke = drawing.getJSONArray(s)
+                for (p in 0 until stroke.length()) {
+                    val point = stroke.getJSONArray(p)
+                    if (point.length() != 2 || (0..1).any { (point.get(it) as? Number)?.toFloat()?.isFinite() != true }) {
+                        throw BackupFormatException("Файл копии повреждён: неверная точка штриха")
+                    }
+                }
+            }
+            return drawing.toString()
+        }
+        val record = item as? JSONObject ?: JSONObject(item.toString())
+        fun validateSkill(values: JSONArray) {
+            // Successes, attempts and the next review time (milliseconds).
+            if (values.length() != 3 || values.get(0) !is Int || values.get(1) !is Int ||
+                values.get(2).let { it !is Int && it !is Long }) {
+                throw BackupFormatException("Файл копии повреждён: неверный прогресс письма")
+            }
+        }
+        if (key == "parts") validateSkill(record.getJSONArray("skill"))
+        else if (record.has("skills")) {
+            val skills = record.getJSONObject("skills")
+            for (name in skills.keys()) validateSkill(skills.getJSONArray(name))
+        }
+        return record.toString()
     }
 
     private fun validateAi(checks: List<AiCheck>?, library: LibraryBackup?) {
@@ -405,9 +440,13 @@ object BackupFormat {
         }
     }
 
+    // Older copies omit some lists. A malformed list must not silently erase related data.
+    private fun JSONObject.optionalArray(name: String) = if (has(name)) getJSONArray(name) else null
+
     private fun decodeLibrary(lib: JSONObject): LibraryBackup {
-        fun arr(name: String) = lib.optJSONArray(name) ?: JSONArray()
-        val booksJson = arr("books")
+        fun arr(name: String) = lib.optionalArray(name) ?: JSONArray()
+        // A present library replaces all books and files. Only an explicit [] means empty.
+        val booksJson = lib.getJSONArray("books")
         val books = (0 until booksJson.length()).map { i ->
             val b = booksJson.getJSONObject(i)
             BookEntity(

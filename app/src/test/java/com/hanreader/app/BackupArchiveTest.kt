@@ -44,6 +44,71 @@ class BackupArchiveTest {
     }
 
     @Test
+    fun malformedLibraryCannotActAsAnEmptyReplacement() {
+        fun manifest(section: String) =
+            """{"format":"lexicon-backup","version":9,"cards":[],"library":$section}""".toByteArray()
+        for (section in listOf("{}", "[]", """{"books":null}""", """{"books":{}}""",
+            """{"books":[],"highlights":false}""")) {
+            val json = manifest(section)
+            assertThrows(BackupFormatException::class.java) { read(json) }
+            assertThrows(BackupFormatException::class.java) { read(zip("backup.json" to json)) }
+        }
+        val wordsOnly = """{"format":"lexicon-backup","version":1,"cards":[]}"""
+        assertEquals(null, read(wordsOnly.toByteArray()).library)
+        val empty = """{"format":"lexicon-backup","version":2,"cards":[],"library":{"books":[]}}"""
+        assertTrue(read(empty.toByteArray()).library!!.books.isEmpty())
+    }
+
+    @Test
+    fun malformedCardRelationsCannotActAsEmptyLists() {
+        for (key in listOf("examples", "sources")) {
+            val json = """{"format":"lexicon-backup","version":9,"cards":[],"$key":{}}"""
+            assertThrows(BackupFormatException::class.java) { read(json.toByteArray()) }
+        }
+    }
+
+    @Test
+    fun malformedWritingCannotResetProgress() {
+        for (script in listOf("hanzi", "kanji")) {
+            fun manifest(data: String) =
+                """{"format":"lexicon-backup","version":9,"cards":[],"$script":$data}""".toByteArray()
+            for (section in listOf("{}", """{"profiles":[]}""", """{"profiles":{"字":true}}""",
+                """{"profiles":{},"ink":{"字":false}}""", """{"profiles":{},"parts":[]}""")) {
+                assertThrows(BackupFormatException::class.java) { read(manifest(section)) }
+            }
+            val old = read(manifest("""{"profiles":{"字":"{}"}}"""))
+            assertEquals(setOf("字"), (old.hanzi ?: old.kanji)!!.profiles.keys)
+        }
+    }
+
+    @Test
+    fun validateWritingProgressAndStrokePointsBeforeRestore() {
+        for (script in listOf("hanzi", "kanji")) {
+            fun readSection(data: String) = read(
+                """{"format":"lexicon-backup","version":9,"cards":[],"$script":$data}""".toByteArray()
+            )
+            for (section in listOf(
+                """{"profiles":{},"parts":{"青":{}}}""",
+                """{"profiles":{},"parts":{"青":{"skill":[1,2]}}}""",
+                """{"profiles":{},"parts":{"青":{"skill":[1,2,false]}}}""",
+                """{"profiles":{"字":{"skills":{"Memory":[1]}}}}""",
+                """{"profiles":{},"ink":{"字":[1]}}""",
+                """{"profiles":{},"ink":{"字":[[[0.1]]]}}""",
+                """{"profiles":{},"ink":{"字":[[[false,0.5]]]}}""",
+                """{"profiles":{},"ink":{"字":[[[1e80,0.5]]]}}"""
+            )) {
+                assertThrows(BackupFormatException::class.java) { readSection(section) }
+            }
+            val valid = readSection(
+                """{"profiles":{},"parts":{"青":{"skill":[1,2,1800000000000]}},"ink":{"字":[[[0.1,0.2]]],"𠂊":[]}}"""
+            )
+            val writing = (valid.hanzi ?: valid.kanji)!!
+            assertEquals("[]", writing.ink["𠂊"])
+            assertEquals(setOf("青"), writing.parts.keys)
+        }
+    }
+
+    @Test
     fun cardPicturesTravelWithTheirCards() {
         val card = WordCard(id = 7, language = "zh", word = "银行", reading = "yín háng", translation = "банк", example = "", exampleTranslation = "")
         val jpeg = byteArrayOf(0xFF.toByte(), 0xD8.toByte()) + ByteArray(20) { 1 }
