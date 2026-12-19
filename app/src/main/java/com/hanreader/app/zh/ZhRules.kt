@@ -62,7 +62,7 @@ class ZhRules private constructor(
         return when (t.text) {
             "夏初" -> "начало лета"
             "夏" -> if (XIA_TITLE.containsMatchIn(after(tokens, i))) "Ся (фамилия)" else null
-            "表" -> if (after(tokens, i).startsWith("敬意")) "выражать" else null
+            "表" -> if (RESPECT.containsMatchIn(after(tokens, i))) "выражать" else null
             "打算" -> when {
                 prev == "什么" || prev == "何" -> "планы"
                 prev == "的" && (next == null || next == "是") -> "планы"
@@ -195,6 +195,7 @@ class ZhRules private constructor(
 
     companion object {
         private val LOCAL_PATTERNS = setOf("打算", "一家", "后", "开", "夏", "夏初", "表")
+        private val RESPECT = Regex("^(?:(?:特别|格外|深深|由衷|崇高)的)?(?:敬意|谢意|崇敬|崇奉|感谢|歉意|同情|敬佩)")
         private val XIA_TITLE = Regex("^(?:家(?:的|人|兄弟|姐妹)|先生|女士|老师|教授|医生|[一二三四五六七八九十]?(?:爷|奶奶|太太|小姐|少爷))")
         private val ESTABLISHMENTS = setOf("书店", "餐厅", "饭店", "商店", "咖啡馆", "酒店", "公司", "医院",
             "银行", "工厂", "超市", "餐馆", "小店", "旅馆", "店", "出版社", "药店")

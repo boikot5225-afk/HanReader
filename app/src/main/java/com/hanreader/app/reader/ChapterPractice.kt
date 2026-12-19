@@ -136,3 +136,32 @@ internal fun ChapterPractice(chapter: ChapterContent, language: String) {
         }
     }
 }
+
+/** A voluntary choice about the next action. No grade or inference about a person's level. */
+@Composable
+internal fun ChapterResponse(onContinue: () -> Unit, onHelp: () -> Unit, onChange: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    TextButton(onClick = { open = true }) { Text("Как читалось?") }
+    if (!open) return
+    AlertDialog(
+        onDismissRequest = { open = false },
+        title = { Text("Как читалось?") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Выбери, что сделать дальше. Уровень и отметки слов сохранятся.")
+                OutlinedButton(onClick = { open = false; onContinue() }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Легко следить за событиями · читать дальше")
+                }
+                OutlinedButton(onClick = { open = false; onHelp() }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Нужны пояснения · показать подсказки на 15 секунд")
+                }
+                OutlinedButton(onClick = { open = false; onChange() }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Хочу сменить тему · выбрать другую книгу")
+                }
+                Text("Показываются только включённые виды подсказок. При выборе другой книги место сохранится.",
+                    style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = { TextButton(onClick = { open = false }) { Text("Закрыть") } }
+    )
+}

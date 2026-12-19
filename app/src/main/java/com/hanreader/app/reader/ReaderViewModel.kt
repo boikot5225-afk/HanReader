@@ -81,6 +81,8 @@ class ReaderViewModel @JvmOverloads constructor(app: Application,
     private val bookOpener: suspend (File) -> BookSource = { BookFiles.open(it) },
     private val pageLoader: suspend (String) -> com.hanreader.app.web.WebArticle = ::downloadArticle) : AndroidViewModel(app) {
     private val db = LexiconDatabase.get(app)
+    /** One-shot navigation request, consumed by the library on return from a chapter. */
+    internal var suggestAfter: Long? = null
     private val books = db.bookDao()
     private val cards = db.cardDao()
     private val knownDao = db.knownWordDao()

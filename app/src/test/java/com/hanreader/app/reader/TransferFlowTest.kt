@@ -58,6 +58,19 @@ class TransferFlowTest {
         }
     }
 
+    @Test fun switchingTopicsDoesNotGradeOrRequestHelp() {
+        var action = ""
+        compose.setContent { MaterialTheme {
+            ChapterResponse({ action = "continue" }, { action = "help" }, { action = "choose" })
+        } }
+        compose.onNodeWithText("Как читалось?").performClick()
+        tap("Хочу сменить тему · выбрать другую книгу")
+        compose.runOnIdle {
+            assertEquals("choose", action)
+            assertTrue(prefs.all.isEmpty())
+        }
+    }
+
     @Test fun optionalRetellingKeepsOnlyRatings() {
         val chapter = ChapterContent(0, "Проверка", listOf(ReaderBlock.Text("The sun is shining.", false, emptyList())), 0, 19)
         compose.setContent { MaterialTheme { ChapterPractice(chapter, language) } }

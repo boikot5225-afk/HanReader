@@ -28,6 +28,17 @@ class BookChoiceTest {
         assertEquals(shelf, bookPicks(shelf, emptyMap(), emptyMap(), ReadingGoal.INTEREST).map { it.book })
     }
 
+    @Test fun shortlistIsDiverseAndCanExcludeTheCurrentBook() {
+        val prefs = mapOf(3L to BookPreference(interested = true))
+        val fits = mapOf(2L to ReadingFit(99), 1L to ReadingFit(75))
+        val picks = bookPicks(shelf, prefs, fits, ReadingGoal.SHORTLIST)
+        assertEquals(listOf(3L, 2L, 1L), picks.map { it.book.id })
+        assertEquals(listOf(2L, 1L, 4L), bookPicks(shelf.filterNot { it.id == 3L }, prefs, fits, ReadingGoal.SHORTLIST)
+            .map { it.book.id })
+        assertEquals(1, bookPicks(shelf.take(1), prefs, fits, ReadingGoal.SHORTLIST).size)
+        assertTrue(bookPicks(emptyList(), prefs, fits, ReadingGoal.SHORTLIST).isEmpty())
+    }
+
     @Test fun difficultyIsOptionalAndExplicitJudgmentWins() {
         val fits = mapOf(1L to ReadingFit(99), 2L to ReadingFit(87), 3L to ReadingFit(90))
         val prefs = mapOf(1L to BookPreference(rating = TrialRating.HARD))

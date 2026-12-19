@@ -366,7 +366,15 @@ class EsEngine(
                 out[i] = t.copy(pinyin = "${v.entry.key}#действие в процессе")
                 continue
             }
-            // A dative with a task or a matching stressed pronoun. Compare "me toca la mano".
+            // A personal object can indicate affection. Keep "quiero a mi padre aquí" and
+            // "quiero a mi madre para ..." open when the complement continues.
+            if (lemma == "querer" && " л." in v.grammar && after == "a" &&
+                nextPart(tokens, i + 2) in setOf("mi", "mis", "tu", "tus", "su", "sus", "nuestra", "nuestro") &&
+                nextPart(tokens, i + 4) in FAMILY && nextPart(tokens, i + 6) in setOf(null, "y", "ni", "como", "mucho")) {
+                out[i] = t.copy(pinyin = "${v.entry.key}#любить")
+                continue
+            }
+            // A dative with a task or a stressed pronoun. Compare "me toca la mano".
             if (lemma == "tocar" && finiteThird(v) && before in setOf("me", "te", "le", "nos", "os", "les")) {
                 val emphasis = if (after == "a") words.getOrNull(k + 2)?.takeIf { linked(words[k+1], it) }
                     ?.let { tokens[it].text.lowercase() } else null
@@ -791,6 +799,8 @@ class EsEngine(
         private val MEETING = EsEntry("quedar con", "гл.", listOf("договориться о встрече"), emptyList())
         private val PERSONAL_NAMES = mapOf("Luis" to "Луис", "Marta" to "Марта")
         private val PERSONAL_COMPLEMENTS = setOf("él", "ella", "ellos", "ellas", "nosotros", "nosotras", "usted", "ustedes", "alguien")
+        private val FAMILY = setOf("madre", "padre", "padres", "hermano", "hermana", "hermanos", "hermanas",
+            "hijo", "hija", "hijos", "hijas", "abuela", "abuelo", "abuelos", "esposo", "esposa", "familia")
         private val PEOPLE = setOf("hermano", "hermana", "hermanos", "hermanas", "madre", "padre", "padres",
             "amigo", "amiga", "amigos", "amigas", "vecino", "vecina", "vecinos", "vecinas", "compañero",
             "compañera", "compañeros", "compañeras", "profesor", "profesora", "médico", "médica", "cliente", "clientes")

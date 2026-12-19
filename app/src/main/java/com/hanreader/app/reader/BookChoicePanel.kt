@@ -49,7 +49,8 @@ internal fun repeatedLookups(language: String): Map<String, Int> {
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 internal fun BookChoicePanel(
-    vm: ReaderViewModel, books: List<BookEntity>, initialTrial: Long?, onClose: () -> Unit, onOpen: (Long) -> Unit
+    vm: ReaderViewModel, books: List<BookEntity>, initialTrial: Long?, onClose: () -> Unit, onOpen: (Long) -> Unit,
+    alternativeTo: Long? = null
 ) {
     val language = Languages.current.tag
     val context = LocalContext.current
@@ -71,7 +72,7 @@ internal fun BookChoicePanel(
             .putString("sample-$key", preference.profile?.encode()).apply()
     }
     var trial by remember { mutableStateOf(initialTrial) }
-    var goal by remember { mutableStateOf(ReadingGoal.INTEREST) }
+    var goal by remember { mutableStateOf(ReadingGoal.SHORTLIST) }
     var author by remember { mutableStateOf("") }
     val known by vm.knownWords.collectAsState()
     val names by vm.userNames.collectAsState()
@@ -99,8 +100,8 @@ internal fun BookChoicePanel(
                 }
             }
         }
-        val choices = remember(books, ratings, fits, goal, author) {
-            bookPicks(books, ratings, fits.orEmpty(), goal, author)
+        val choices = remember(books, ratings, fits, goal, author, alternativeTo) {
+            bookPicks(books.filterNot { it.id == alternativeTo }, ratings, fits.orEmpty(), goal, author)
         }
         ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
             LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 28.dp),
@@ -116,7 +117,11 @@ internal fun BookChoicePanel(
                         OutlinedTextField(author, { author = it }, label = { Text("Имя или фамилия автора") },
                             singleLine = true, modifier = Modifier.fillMaxWidth())
                     }
+                    if (alternativeTo != null && books.none { it.id != alternativeTo }) {
+                        Text("Других книг на этом языке пока нет. Закрой подборку, чтобы добавить книгу.")
+                    }
                     Text(when (goal) {
+                        ReadingGoal.SHORTLIST -> "До трёх вариантов. По возможности подберём книгу по интересу или автору, вариант полегче и что-то новое. Попробуй отрывок без изменения закладки."
                         ReadingGoal.INTEREST -> "Отметь интересные книги. Они и другие книги этих авторов поднимутся в подборке."
                         ReadingGoal.REVIEW -> "Показываем совпадения во всей книге со словами из изучаемых карточек и отметок «Не знаю». Учитываем и слова, для которых словарь открывали в разных местах, впервые встреченных за 14 дней."
                         ReadingGoal.AUTHOR -> "Сначала авторы других открытых или отмеченных книг."

@@ -199,7 +199,9 @@ internal fun ChapterSummarySheet(
     onSave: (SummaryItem, MeaningGroup?, String, String) -> Unit,
     onDismiss: () -> Unit,
     meanings: ChapterMeanings? = null,
-    tappedAt: Map<String, Pair<Int, Int>> = emptyMap()
+    tappedAt: Map<String, Pair<Int, Int>> = emptyMap(),
+    onHelp: (() -> Unit)? = null,
+    onChangeBook: (() -> Unit)? = null
 ) {
     val startPercent = remember(chapter.index, items) { percent }
     val decided = remember(chapter.index, items) { mutableStateMapOf<String, SummaryDecision>() }
@@ -230,6 +232,7 @@ internal fun ChapterSummarySheet(
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary
                     )
                 }
+                if (onHelp != null && onChangeBook != null) ChapterResponse(onDismiss, onHelp, onChangeBook)
                 ChapterPractice(chapter, engine.info.tag)
                 CompareContexts(engine.info.tag, (tappedAt.keys + items.map { it.key }).toList())
                 TransferEntry(engine.info.tag, focus = items.flatMap { listOf(it.key, it.shown) }.toSet() + tappedAt.keys)

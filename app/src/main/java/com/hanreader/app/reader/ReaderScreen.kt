@@ -1127,6 +1127,12 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
                     bookId = book.entity.id, bookTitle = book.entity.title, chapterIndex = chapter.index, chapterTitle = chapter.title
                 )) {}
             },
+            onHelp = { summaryOpen = null; chrome = false; revealHints = true },
+            onChangeBook = {
+                summaryOpen = null
+                vm.suggestAfter = book.entity.id
+                onClose()
+            },
             onDismiss = { summaryOpen = null }
         )
     }

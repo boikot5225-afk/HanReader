@@ -26,6 +26,8 @@ class ZhContextRegressionTest {
         assertFalse(engine.chapter(listOf(s), TextOptions(blocked = setOf("公表")))(s).tokens.any { it.text == "公表" })
         assertFalse(engine.chapter(listOf("外公表示同意。"), TextOptions())("外公表示同意。").tokens.any { it.text == "公表" })
         assertEquals("выражать", sense(token("他向大家表敬意。", "表")))
+        assertEquals("выражать", sense(token("她向老师表由衷的谢意。", "表")))
+        assertNull(token("我看了一下表。", "表").contextMeaning)
     }
 
     @Test fun drivingNeedsAVehicleOrAnExplicitDriverInTheSameClause() {

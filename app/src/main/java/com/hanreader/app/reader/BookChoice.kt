@@ -39,7 +39,7 @@ internal fun readTrialText(source: BookSource, chapter: Int, block: Int, offset:
 }
 
 internal enum class ReadingGoal(val title: String) {
-    INTEREST("По интересу"), EASY("Полегче"), CHALLENGE("Посложнее"), REVIEW("Вернуться к словам"), AUTHOR("По автору")
+    SHORTLIST("Три варианта"), INTEREST("По интересу"), EASY("Полегче"), CHALLENGE("Посложнее"), REVIEW("Вернуться к словам"), AUTHOR("По автору")
 }
 
 internal enum class TrialRating(val title: String) {
@@ -197,6 +197,13 @@ internal fun bookPicks(
         .thenByDescending { it.fit.distinctReturns > 0 }
         .thenByDescending { it.ease }
     return when (goal) {
+        ReadingGoal.SHORTLIST -> {
+            val ordered = picks.sortedWith(standard)
+            val first = ordered.firstOrNull { it.preference.interested || it.familiarAuthor }
+            val easy = ordered.filter { it != first && it.ease != null }.maxByOrNull { it.ease!! }
+            val new = ordered.firstOrNull { it != first && it != easy && it.book.lastOpenedAt == 0L && !it.familiarAuthor }
+            (listOfNotNull(first, easy, new) + ordered).distinctBy { it.book.id }.take(3)
+        }
         ReadingGoal.INTEREST -> picks.sortedWith(standard)
         ReadingGoal.EASY -> picks.sortedWith(compareByDescending<BookPick> { it.ease }
             .thenByDescending { it.fit.percent }.then(standard))

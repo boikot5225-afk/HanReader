@@ -83,10 +83,13 @@ fun LibraryScreen(vm: ReaderViewModel, padding: PaddingValues, onOpen: (Long) ->
     val knownShare = remember(progressRows) { progressRows.groupBy { it.bookId }.mapValues { (_, r) -> r.maxBy { it.day }.percent } }
     val known by vm.knownWords.collectAsState()
     val levelMark by vm.levelMark.collectAsState()
-    var choosing by remember { mutableStateOf(false) }
+    var alternativeTo by remember { mutableStateOf(vm.suggestAfter) }
+    androidx.compose.runtime.LaunchedEffect(vm) { vm.suggestAfter = null }
+    var choosing by remember { mutableStateOf(alternativeTo != null) }
     var trial by remember { mutableStateOf<Long?>(null) }
     if (choosing || trial != null) {
-        BookChoicePanel(vm, books, trial, onClose = { choosing = false; trial = null }, onOpen = onOpen)
+        BookChoicePanel(vm, books, trial, onClose = { choosing = false; trial = null; alternativeTo = null },
+            onOpen = onOpen, alternativeTo = alternativeTo)
     }
     var showVoices by remember { mutableStateOf(false) }
     if (showVoices) VoiceDialog(onDismiss = { showVoices = false })

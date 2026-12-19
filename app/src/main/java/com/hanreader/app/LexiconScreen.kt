@@ -223,6 +223,12 @@ fun LexiconScreen(vm: LexiconViewModel = viewModel(), reader: ReaderViewModel = 
                 BookStatsScreen(reader, statsId, onClose = { bookStats = null })
             } else if (book != null) {
                 ReaderScreen(reader, onClose = {
+                    if (reader.suggestAfter != null) {
+                        tab = Tab.READ
+                        bookStats = null
+                        readingStats = false
+                        readingPractice = false
+                    }
                     reading = null
                     reader.closeBook()
                 })

@@ -17,6 +17,13 @@ class EsContextRegressionTest {
         return a.entry.lemma to engine.senses(a.entry).first()
     }
 
+    @Test fun affectionNeedsAPersonalObjectAndNoDesiredLocation() {
+        assertEquals("querer" to "любить", card("Quiero a mi hermana y a mis hermanos.", "Quiero"))
+        assertEquals("querer" to "любить", card("Ella quiere a su familia.", "quiere"))
+        assertEquals("querer" to "хотеть", card("Quiero a mi padre aquí.", "Quiero"))
+        assertEquals("querer" to "хотеть", card("Quiero volver a casa.", "Quiero"))
+    }
+
     @Test fun anAssignedTurnIsNeitherTouchNorMusic() {
         for (text in listOf("Hoy me toca lavar los platos.", "Hoy te toca a ti.", "Le toca hablar a la directora.")) {
             assertEquals(text, "tocar" to "наступать (об очереди)", card(text, "toca"))
