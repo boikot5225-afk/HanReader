@@ -10,7 +10,7 @@ import kotlin.math.*
  * Windows are approximate fractions of the trimmed word, not forced alignment.
  */
 internal object PhoneContrast {
-    private enum class Cue { SPECTRUM, RHYTHM, TONE }
+    private enum class Cue { SPECTRUM, RHYTHM, TONE, ASPIRATION }
     private data class Focus(val label: String, val from: Int, val to: Int, val cue: Cue = Cue.SPECTRUM)
 
     private fun focus(pair: SoundPair): Focus? = when (pair.a to pair.b) {
@@ -28,7 +28,7 @@ internal object PhoneContrast {
         "かこ" to "かんこ" -> Focus("Носовая мора ん", 20, 76, Cue.RHYTHM)
         "妈" to "麻" -> Focus("Первый и второй тон", 0, 100, Cue.TONE)
         "买" to "卖" -> Focus("Третий и четвёртый тон", 0, 100, Cue.TONE)
-        "八" to "趴" -> Focus("Придыхание в начале слога", 0, 35)
+        "八" to "趴" -> Focus("Придыхание в начале слога", 0, 35, Cue.ASPIRATION)
         "四" to "是" -> Focus("Начальные s и sh", 0, 40)
         else -> null
     }
@@ -50,6 +50,56 @@ internal object PhoneContrast {
 
     private val unclear = listOf("Не получилось уверенно различить варианты. Сравни оба образца на слух.")
 
+    // Give a production cue even offline. This measures the learner's contour
+    // independently of whether the synthesizer can model the contrast.
+    fun toneGuide(pair: SoundPair, second: Boolean, trace: VoiceTrace): List<String> {
+        if (focus(pair)?.cue != Cue.TONE || trace.clipping || !trace.timingReliable ||
+            trace.pauses != 0 || trace.millis !in 160..2400) return emptyList()
+        val notes = pitchProfile(trace) ?: return emptyList()
+        val target = if (second) pair.b else pair.a
+        val start = notes.take(3).average()
+        val middle = notes.slice(4..7).average()
+        val end = notes.takeLast(3).average()
+        fun arrow(delta: Double) = when {
+            delta > 1.0 -> "↗"
+            delta < -1.0 -> "↘"
+            else -> "→"
+        }
+        val action = when (target) {
+            "妈" -> "mā · удерживай ровный высокий звук без подъёма в конце."
+            "麻" -> "má · начни в середине своего диапазона и подними голос к концу."
+            "买" -> "mǎi · в отдельном слоге опусти голос к низкой точке, затем подними."
+            "卖" -> "mài · начни высоко и резко опусти голос."
+            else -> return emptyList()
+        }
+        return listOf("Твой голос · начало ${arrow(middle - start)} середина ${arrow(end - middle)} конец",
+            "Попробуй ещё раз · $action")
+    }
+
+    // Estimate the delay before sustained voicing, not a precise release time.
+    // Starting a voiced vowel earlier or later can change the spectral average
+    // enough to reverse this contrast across speakers.
+    private fun aspiration(clips: List<Clip>, pair: SoundPair, second: Boolean): List<String> {
+        val delays = clips.map { clip ->
+            val trace = clip.trace
+            val i = (0 until trace.pitch.size - 2).firstOrNull { k ->
+                trace.pitch[k] != null && trace.pitch[k + 1] != null && trace.pitch[k + 2] != null
+            } ?: return unclear
+            if (i > 7 || i * 2 > trace.pitch.size || trace.pitch.take(i).any { it != null }) return unclear
+            i
+        }
+        val (mine, first, secondDelay) = delays
+        if (first > 1 || secondDelay < 3 || secondDelay - first < 2) return unclear
+        val a = abs(mine - first)
+        val b = abs(mine - secondDelay)
+        if (mine == 2 || min(a, b) > 2 || a == b) return unclear
+        val closer = if (a < b) pair.a else pair.b
+        val target = if (second) pair.b else pair.a
+        val cue = if (target == pair.b) "Сравни выдох на ладони в pā и bā." else "В bā выдох слабее, чем в pā."
+        return listOf("Начало звука до устойчивого голоса · около ${mine * 20} мс (шаг 20 мс).",
+            "По времени ближе к образцу «$closer». $cue")
+    }
+
     fun feedback(pair: SoundPair, second: Boolean, mine: ShortArray, a: ByteArray, b: ByteArray): List<String> {
         val part = focus(pair) ?: return emptyList()
         val trace = SpeechAnalysis.analyze(mine)
@@ -59,6 +109,7 @@ internal object PhoneContrast {
         val right = decode(b) ?: return unclear
         val clips = listOf(user, left, right)
         if (clips.maxOf { it.trace.millis } > 2.5 * clips.minOf { it.trace.millis }) return unclear
+        if (part.cue == Cue.ASPIRATION) return aspiration(clips, pair, second)
         val tone = part.cue == Cue.TONE
         val profiles = clips.map { clip ->
             if (tone) pitchProfile(clip.trace) ?: return unclear else spectrumProfile(clip, part)
@@ -66,13 +117,7 @@ internal object PhoneContrast {
         // Some synthesizers give almost identical intonation to isolated
         // characters. Require evidence of the expected contrast in the models.
         if (tone && (!toneFits(pair.a, profiles[1]) || !toneFits(pair.b, profiles[2]))) {
-            val change = pitchChange(profiles[0]).roundToInt()
-            val movement = when {
-                change > 0 -> "выше примерно на $change полут."
-                change < 0 -> "ниже примерно на ${-change} полут."
-                else -> "примерно на высоте начала."
-            }
-            return listOf("Конец слога $movement", "В этих образцах тоны неясны. Попробуй другой голос.")
+            return listOf("В образцах тоны различаются недостаточно чётко. Ориентируйся на движение своего голоса.")
         }
         fun distance(i: Int, j: Int): Double {
             val x = profiles[i]
@@ -92,6 +137,7 @@ internal object PhoneContrast {
         val target = if (second) pair.b else pair.a
         val cue = when (part.cue) {
             Cue.TONE -> "Движение голоса"
+            Cue.ASPIRATION -> return unclear
             Cue.SPECTRUM -> "Спектр звука"
             Cue.RHYTHM -> "Ритм и спектр"
         }

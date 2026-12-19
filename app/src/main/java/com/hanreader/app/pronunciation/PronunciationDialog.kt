@@ -310,6 +310,9 @@ internal fun PronunciationDialog(
                             }
                             for (line in guidance) Text(line)
                         }
+                        if (!truncated && pair != null) {
+                            for (line in PhoneContrast.toneGuide(pair, phrase, mine)) Text(line)
+                        }
                         val contrastVoice = voice
                         if (!truncated && !mine.clipping && mine.timingReliable && pair != null && contrastVoice != null) {
                             Text("Для сравнения Kokoro получит только слова «${pair.a}» и «${pair.b}». Запись остаётся на телефоне.",

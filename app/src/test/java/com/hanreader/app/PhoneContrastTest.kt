@@ -91,6 +91,37 @@ class PhoneContrastTest {
         uncertain(PhoneContrast.feedback(pair, false, mine + ShortArray(7200) + mine, a, b))
     }
 
+    @Test fun localToneGuideSurvivesWeakModelsAndAvoidsGrading() {
+        val pair = SoundPair.drills("zh")[1]
+        val dip = glide(200.0, 125.0) + glide(125.0, 185.0)
+        val trace = SpeechAnalysis.analyze(dip)!!
+        val help = PhoneContrast.toneGuide(pair, false, trace)
+        assertTrue(help.first().contains("↘ середина ↗"))
+        assertTrue(help.last().contains("mǎi"))
+        assertTrue(PhoneContrast.toneGuide(pair, true, trace).last().contains("mài"))
+        assertTrue(PhoneContrast.toneGuide(pair, true, trace.copy(timingReliable = false)).isEmpty())
+        assertTrue(PhoneContrast.toneGuide(pair, false, trace.copy(clipping = true)).isEmpty())
+        assertTrue(PhoneContrast.toneGuide(pair, true, trace.copy(pauses = 1)).isEmpty())
+        assertTrue(PhoneContrast.toneGuide(SoundPair.drills("en").first(), false, trace).isEmpty())
+        uncertain(PhoneContrast.feedback(pair, false, dip, wav(dip), wav(dip)))
+    }
+
+    @Test fun aspirationUsesDelayAndDeclinesIdenticalOrReversedReferences() {
+        val pair = SoundPair.drills("zh")[2]
+        val random = kotlin.random.Random(37)
+        val hiss = ShortArray(1600) { random.nextInt(-3400, 3401).toShort() }
+        val short = band(1280, 300)
+        val long = hiss + short
+        // Include room silence so the aspiration itself is not the noise floor.
+        fun capture(x: ShortArray) = ShortArray(1600) + x + ShortArray(1600)
+        val a = wav(capture(short))
+        val b = wav(capture(long))
+        assertTrue(PhoneContrast.feedback(pair, true, capture(band(960, 240)), a, b).last().contains("ближе к образцу «八»"))
+        assertTrue(PhoneContrast.feedback(pair, false, capture(hiss + band(960, 260)), a, b).last().contains("ближе к образцу «趴»"))
+        uncertain(PhoneContrast.feedback(pair, false, short, a, a))
+        uncertain(PhoneContrast.feedback(pair, true, capture(long), b, a))
+    }
+
     private fun uncertain(lines: List<String>) {
         assertFalse(lines.isEmpty())
         assertTrue(lines.none { it.contains("ближе") || it.contains('%') })
