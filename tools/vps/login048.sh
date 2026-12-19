@@ -14,11 +14,13 @@ for f in admin.html cloud.py; do
 done
 (cd "$work"; sha256sum -c - <<'HASH'
 0166ca7739b16b3a6978f87ac8db37fe622f4c1df8ec057ef756a8b4740c759a  admin.html
-dfbde2b1e7aa4eb568bc7ce2b17ee3a16e728ae8efe1bd4e8716c8bbb85fccdb  cloud.py
+299067c9ecbb59a900fcbc99669a4ab21fbb393171e04bf15bfc1710c9b1a4a3  cloud.py
 HASH
 )
 if ! cmp -s cloud.py "$work/cloud.py" || ! cmp -s admin.html "$work/admin.html"; then
     case "$(sha256sum cloud.py | cut -d' ' -f1)" in
+        dfbde2b1e7aa4eb568bc7ce2b17ee3a16e728ae8efe1bd4e8716c8bbb85fccdb)
+            echo '0166ca7739b16b3a6978f87ac8db37fe622f4c1df8ec057ef756a8b4740c759a  admin.html' | sha256sum -c - ;;
         d5eca07c0ee931ff7b4956c392f7fd8c6c6f16cd4710ed4d81d05a8808b929d4)
             echo '86d705a02d3913616cfea710c56f521fd664dc48f877d82bbb6c8c9975b5e88a  admin.html' | sha256sum -c - ;;
         0bb81e40c1f3b06941286bcd6cf712f620129489a5a86587803d3c3c44300ce7)

@@ -605,6 +605,64 @@ def bootstrap(address,reset=False):
     return factor
 
 
+def terminal_digits():
+    import select
+    import sys
+    import termios
+    fd=sys.stdin.fileno()
+    saved=termios.tcgetattr(fd)
+    hidden=saved.copy()
+    hidden[3] &= ~termios.ECHO
+    try:
+        termios.tcsetattr(fd,termios.TCSAFLUSH,hidden)
+        print("Введи 6 цифр из новой записи и нажми Enter (ввод скрыт)",flush=True)
+        if not select.select([fd],[],[],180)[0]:
+            raise SystemExit("Время вышло. Привязка не изменена.")
+        return "".join(input().split())
+    finally:
+        termios.tcsetattr(fd,termios.TCSAFLUSH,saved)
+        print(flush=True)
+
+
+def setup_owner():
+    # Only the local operator can start enrollment. Never hold a DB lock during input.
+    with db() as q:
+        owner=q("SELECT id,email,factor FROM profiles WHERE role='owner' AND NOT blocked").fetchone()
+    if not owner:
+        raise SystemExit("Нет активного владельца.")
+    email=owner["email"]
+    candidate=pyotp.random_base32()
+    encrypted=seal(candidate.encode(),email)
+    factor=pyotp.TOTP(unseal(encrypted,email).decode())
+    print("После подтверждения прежние сеансы и подключения владельца будут отключены.")
+    print("Не пересылай ключ и коды. Добавь запись по времени (30 с, SHA-1), имя")
+    print("Amauta-"+secrets.token_hex(3))
+    print("Ключ для аутентификатора")
+    print(candidate,flush=True)
+    for _ in range(3):
+        digits=terminal_digits()
+        step=int(time.time())//30
+        if re.fullmatch("[0-9]{6}",digits) and factor.verify(digits,for_time=step*30):
+            break
+        print("Код не совпал. Проверь ключ и автоматическое время телефона.")
+    else:
+        raise SystemExit("Привязка не изменена.")
+    code=secrets.token_hex(6).upper()
+    with db() as q:
+        row=q("""UPDATE profiles SET factor=%s,last_step=%s
+                 WHERE id=%s AND email=%s AND role='owner' AND NOT blocked
+                 AND factor=%s RETURNING id""",
+              (encrypted,step,owner["id"],email,owner["factor"])).fetchone()
+        if not row:
+            raise SystemExit("Профиль уже изменён. Обновление отменено.")
+        q("UPDATE access_tokens SET revoked=true WHERE uid=%s",(row["id"],))
+        q("DELETE FROM challenges WHERE email=%s",(email,))
+        challenge(q,"email",email,code,10)
+    print("Привязка подтверждена. В кабинете используй СЛЕДУЮЩИЕ 6 цифр.")
+    print("Код входа на 10 минут")
+    print(code)
+
+
 def migrate(old=Path("/var/lib/amauta-gateway/devices.sqlite3")):
     # No legacy bearer can read or write a cloud profile. Keep existing speech and AI available.
     import sqlite3
@@ -635,6 +693,11 @@ if __name__=="__main__":
                 prune(q,item["id"])
             q("DELETE FROM challenges WHERE expires<now()")
             q("DELETE FROM access_tokens WHERE kind='web' AND expires<now()")
+    elif args.action=="login" and args.address=="setup":
+        import sys
+        if not sys.stdin.isatty() or not sys.stdout.isatty():
+            raise SystemExit("Нужен личный интерактивный терминал VPS.")
+        setup_owner()
     elif args.action=="login":
         with db() as q:
             owner=q("SELECT email FROM profiles WHERE role='owner'").fetchone()

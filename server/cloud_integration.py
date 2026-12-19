@@ -59,6 +59,32 @@ class Cloud(unittest.TestCase):
         self.assertEqual(get("me",self.user).status_code,200)
         self.assertEqual(get("users",self.admin).status_code,200)
 
+    def test_verified_setup(self):
+        candidate=pyotp.random_base32()
+        now=1234567890
+        digits=pyotp.TOTP(candidate).at(now)
+        email=self.owner_email
+        device=pair(self.admin).json()["token"]
+        code(email)
+        with patch.object(c.pyotp,"random_base32",return_value=candidate), \
+             patch.object(c.time,"time",return_value=now), patch("builtins.print") as output:
+            with patch.object(c,"terminal_digits",return_value=str((int(digits)+1)%1000000).zfill(6)):
+                with self.assertRaises(SystemExit):
+                    c.setup_owner()
+            self.assertEqual(get("users",self.admin).status_code,200)
+            with c.db() as q:
+                self.assertEqual(c.unseal(q("SELECT factor FROM profiles WHERE role='owner'").fetchone()["factor"],email).decode(),self.factor)
+                c.consume(q,"email",email,"test-code")
+            with patch.object(c,"terminal_digits",return_value=digits):
+                c.setup_owner()
+            primary=output.call_args.args[0]
+            self.assertRegex(primary,"^[A-F0-9]{12}$")
+            self.assertEqual(get("users",self.admin).status_code,401)
+            self.assertEqual(get("history",device).status_code,401)
+            self.assertEqual(post("login",email=email,code=primary,otp=digits).json()["detail"],"otp_reused")
+        with patch.object(c.time,"time",return_value=now+30):
+            self.assertEqual(post("login",email=email,code=primary,otp=pyotp.TOTP(candidate).at(now+30)).status_code,200)
+
     def test_login_diagnostics(self):
         email=self.owner_email
         code(email)
