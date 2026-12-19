@@ -402,7 +402,7 @@ class ReaderViewModel @JvmOverloads constructor(app: Application,
         // Simplified / traditional chosen in the settings: redraw the open chapter in that script.
         viewModelScope.launch {
             com.hanreader.app.AppearanceStore.appearance.map { it.script }.distinctUntilChanged().drop(1)
-                .collect { _open.value?.let { rebuildOpenChapter(it) } }
+                .collect { rebuildOpenChapter() }
         }
     }
 
@@ -859,7 +859,20 @@ class ReaderViewModel @JvmOverloads constructor(app: Application,
         }
     }
 
-    private fun rebuildOpenChapter(o: OpenBook) {
+    // During navigation OpenBook still carries the previous chapter. Rebuilding
+    // that chapter immediately would cancel the reader's pending page turn.
+    internal fun rebuildOpenChapter() {
+        val o = _open.value ?: return
+        val pending = chapterJob
+        if (pending?.isActive == true) {
+            viewModelScope.launch {
+                pending.join()
+                // Another turn or a different book supersedes this refresh.
+                if (pending === chapterJob && _open.value?.epub === o.epub) rebuildOpenChapter()
+            }
+            return
+        }
+        if (o.loading || o.error != null) return
         val c = o.chapter ?: return
         goToChapter(c.index, block = o.entity.blockIndex, char = o.entity.charOffset)
     }
@@ -1013,7 +1026,7 @@ class ReaderViewModel @JvmOverloads constructor(app: Application,
     fun setUserName(word: String, isName: Boolean) {
         viewModelScope.launch {
             if (isName) userNameDao.put(com.hanreader.app.UserName(word, language = lang)) else userNameDao.remove(lang, word)
-            _open.value?.let { rebuildOpenChapter(it) }
+            rebuildOpenChapter()
         }
     }
 
@@ -1334,7 +1347,7 @@ class ReaderViewModel @JvmOverloads constructor(app: Application,
     fun setSplit(word: String, split: Boolean) {
         viewModelScope.launch {
             if (split) splitDao.put(com.hanreader.app.UserSplit(word)) else splitDao.remove(word)
-            _open.value?.let { rebuildOpenChapter(it) }
+            rebuildOpenChapter()
         }
     }
 
@@ -1426,7 +1439,7 @@ class ReaderViewModel @JvmOverloads constructor(app: Application,
                 }
                 prefs.edit().putInt("analysis_v_$bookId", BookAnalyzer.VERSION).apply()
                 // Names found now are kept whole: rebuild the open chapter in place.
-                _open.value?.let { o -> if (o.entity.id == bookId && engine is ZhEngine) rebuildOpenChapter(o) }
+                if (_open.value?.entity?.id == bookId && engine is ZhEngine) rebuildOpenChapter()
                 _open.value?.let { o -> if (o.entity.id == bookId) _open.value = o.copy(entity = o.entity.copy(analyzedTokens = result.tokens)) }
                 snapshotProgress(bookId)
             }.onFailure {

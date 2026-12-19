@@ -74,6 +74,33 @@ class ReaderFlowTest {
     }
 
     @Test
+    fun analysisRefreshCannotReverseANewChapterOrOverrideANewerJump() {
+        val vm = ReaderViewModel(app)
+        var imported: Result<Long>? = null
+        vm.importBook(Uri.fromFile(sampleBook())) { imported = it }
+        waitFor { imported != null }
+        val id = imported!!.getOrThrow()
+        vm.openBook(id)
+        waitFor(60_000) { vm.open.value?.chapter != null && id !in vm.analysis.value }
+
+        // The second chapter is still loading when vocabulary analysis finishes.
+        vm.goToChapter(1, block = 1)
+        vm.rebuildOpenChapter()
+        waitFor { vm.open.value?.loading == false }
+        assertEquals(1, vm.open.value?.chapter?.index)
+        assertEquals(1, vm.open.value?.entity?.blockIndex)
+
+        // A further navigation request takes precedence over both operations.
+        vm.goToChapter(0)
+        vm.rebuildOpenChapter()
+        vm.goToChapter(1, block = 0)
+        waitFor { vm.open.value?.loading == false }
+        assertEquals(1, vm.open.value?.chapter?.index)
+        assertEquals(0, vm.open.value?.entity?.blockIndex)
+        vm.closeBook()
+    }
+
+    @Test
     fun importOpenSaveAndRender() {
         val vm = ReaderViewModel(app)
         var imported: Result<Long>? = null
