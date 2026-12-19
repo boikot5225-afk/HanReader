@@ -26,8 +26,9 @@ output:not(:empty){padding:12px 0}#auth{max-width:480px;margin:20px auto}
 <label>Электронная почта<input type="email" id="email" autocomplete="email" required></label>
 <button type="button" id="send" hidden>Получить код на почту</button>
 <label>Код входа<input id="code" autocomplete="one-time-code" required autocapitalize="characters" spellcheck="false"></label>
-<label>Приглашение при первом входе<input id="invite" maxlength="24" autocomplete="off"></label>
+<details id="invitation"><summary>Приглашение для нового профиля</summary><label>Код приглашения<input id="invite" maxlength="24" autocomplete="off"></label></details>
 <label>Код аутентификатора владельца<input id="otp" inputmode="numeric" placeholder="000 000" autocomplete="off"></label>
+<small id="clock"></small>
 <button class="primary">Войти</button></form><div id="google"></div>
 <p>Сеанс действует 20 минут. На общем устройстве выйди из кабинета после работы.</p></section>
 <div id="panel" hidden></div>
@@ -60,10 +61,13 @@ async function api(path,data){
         invalid_email:"Почта или код входа не совпали. Действует только последний код из amauta-cloud login, 10 минут.",
         invalid_invite:"Почта подтверждена. Проверь приглашение для нового профиля.",
         otp_format:"Первый этап пройден. Введи шесть цифр из записи Amauta в аутентификаторе.",
-        otp_invalid:"Первый этап пройден. Код Amauta не совпал. Проверь запись аутентификатора и время телефона.",
+        otp_expired:"Код уже сменился. Введи только новые шесть цифр. Код из терминала оставь прежним.",
+        otp_ahead:"Аутентификатор опережает сервер. Включи автоматические дату и время телефона.",
+        otp_invalid:"Первый этап пройден. Код не совпал ни с текущим, ни с соседними интервалами. Выбери последнюю запись Amauta, созданную после сброса.",
         otp_reused:"Этот интервал уже использован. Дождись следующего кода Amauta."
       };
-      if(result.detail?.startsWith?.("otp_"))$("otp").value="";
+      if(result.detail?.startsWith?.("otp_")){$("otp").value="";$("otp").focus()}
+      if(result.detail==="invalid_invite")$("invitation").open=true;
       throw Error(messages[result.detail]||"Не удалось подтвердить вход.")
     }
     if(path==="login" && r.status===429)throw Error("Слишком много попыток. Подожди минуту.");
@@ -184,6 +188,7 @@ async function login(google){
   const data={email:$("email").value,code:$("code").value.trim().toUpperCase(),invite:$("invite").value.trim().toUpperCase(),otp:$("otp").value.trim(),google};
   for(const key of ["code","invite","otp"])data[key]=data[key].replace(/[\s\u200B-\u200D\uFEFF]/gu,"");
   if(!google && !/^[0-9A-F]{12}$/.test(data.code))throw Error("Код входа должен содержать 12 символов из 0–9 и A–F.");
+  if(token)return refresh();
   token=(await api("login",data)).token;
   $("signin").reset();timer=setTimeout(clearSession,1200000);await refresh()
 }
@@ -193,8 +198,14 @@ window.addEventListener("pagehide",clearSession);
 safely(async()=>{
   settings=await api("cloud");
   $("hint").textContent=(settings.open?"Регистрация открыта. ":"Новые профили только по приглашению. ")+(settings.email?"":"Почтовая отправка отключена. Владелец может получить код в консоли VPS.");
-  const drift=Math.round(Date.now()/1000-settings.server_time);
-  if(Math.abs(drift)>10)$("hint").textContent+=" Часы телефона и сервера расходятся примерно на "+Math.abs(drift)+" с. Включи автоматическую установку времени.";
+  const offset=settings.server_time*1000-Date.now();
+  function tick(){
+    if(!Number.isFinite(offset)||$("auth").hidden)return;
+    const left=30-Math.floor((Date.now()+offset)/1000)%30;
+    $("clock").textContent="До смены кода владельца около "+left+" с."+(left<=5?" Дождись новых цифр.":"")+
+      (Math.abs(offset)>10000?" Разница часов около "+Math.round(Math.abs(offset)/1000)+" с. Включи автоматические дату и время.":"");
+  }
+  tick();setInterval(tick,1000);
   $("send").hidden=!settings.email;
   if(settings.google){
     const script=add(document.head,"script");

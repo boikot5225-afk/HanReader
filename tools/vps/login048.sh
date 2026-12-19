@@ -13,22 +13,18 @@ for f in admin.html cloud.py; do
     curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 --max-time 45 "$url/$f" -o "$work/$f"
 done
 (cd "$work"; sha256sum -c - <<'HASH'
-83704f877b6bb2881d98edf232ee85ca7b174db184e5a1ee7e631e30571b0f1e  admin.html
-0bb81e40c1f3b06941286bcd6cf712f620129489a5a86587803d3c3c44300ce7  cloud.py
+0166ca7739b16b3a6978f87ac8db37fe622f4c1df8ec057ef756a8b4740c759a  admin.html
+dfbde2b1e7aa4eb568bc7ce2b17ee3a16e728ae8efe1bd4e8716c8bbb85fccdb  cloud.py
 HASH
 )
 if ! cmp -s cloud.py "$work/cloud.py" || ! cmp -s admin.html "$work/admin.html"; then
-    if cmp -s cloud.py "$work/cloud.py"; then
-        echo "240094b6551a9c7bd272c096a04512728d20a500a2bf0eb9b50913714e3b30ca  admin.html" | sha256sum -c -
-        install -m644 "$work/admin.html" .admin-new
-        mv -f .admin-new admin.html
-        echo "Кабинет обновлён без перезапуска."
-        exit 0
-    fi
-    sha256sum -c - <<'HASH'
-86d705a02d3913616cfea710c56f521fd664dc48f877d82bbb6c8c9975b5e88a  admin.html
-d5eca07c0ee931ff7b4956c392f7fd8c6c6f16cd4710ed4d81d05a8808b929d4  cloud.py
-HASH
+    case "$(sha256sum cloud.py | cut -d' ' -f1)" in
+        d5eca07c0ee931ff7b4956c392f7fd8c6c6f16cd4710ed4d81d05a8808b929d4)
+            echo '86d705a02d3913616cfea710c56f521fd664dc48f877d82bbb6c8c9975b5e88a  admin.html' | sha256sum -c - ;;
+        0bb81e40c1f3b06941286bcd6cf712f620129489a5a86587803d3c3c44300ce7)
+            sha256sum admin.html | grep -Eq '^(240094b6551a9c7bd272c096a04512728d20a500a2bf0eb9b50913714e3b30ca|83704f877b6bb2881d98edf232ee85ca7b174db184e5a1ee7e631e30571b0f1e) ' ;;
+        *) echo 'Unknown version. No changes.'; exit 1 ;;
+    esac
     backup=$(mktemp -d /root/amauta-before-login.XXXXXXXX)
     cp -p admin.html cloud.py "$backup/"
     rollback() {

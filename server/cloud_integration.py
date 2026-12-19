@@ -70,7 +70,12 @@ class Cloud(unittest.TestCase):
             now=q("SELECT last_step FROM profiles WHERE role='owner'").fetchone()["last_step"]*30
         with patch.object(c.time,"time",return_value=now):
             digits=pyotp.TOTP(self.factor).at(now)
-            wrong=str((int(digits)+1)%1000000).zfill(6)
+            previous=pyotp.TOTP(self.factor).at(now-30)
+            following=pyotp.TOTP(self.factor).at(now+30)
+            if len({digits,previous,following})==3:
+                self.assertEqual(attempt(previous).json()["detail"],"otp_expired")
+                self.assertEqual(attempt(following).json()["detail"],"otp_ahead")
+            wrong=next(str(n).zfill(6) for n in range(4) if str(n).zfill(6) not in (previous,digits,following))
             self.assertEqual(attempt(wrong).json()["detail"],"otp_invalid")
             self.assertEqual(attempt(digits).json()["detail"],"otp_reused")
             with c.db() as q:

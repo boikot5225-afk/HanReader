@@ -222,6 +222,11 @@ def login(data:dict):
             if not re.fullmatch("[0-9]{6}",otp):
                 raise HTTPException(401,detail="otp_format")
             if not factor.verify(otp,for_time=step*30):
+                # Explain a boundary miss only after the first factor. Never accept adjacent codes.
+                if factor.verify(otp,for_time=(step-1)*30):
+                    raise HTTPException(401,detail="otp_expired")
+                if factor.verify(otp,for_time=(step+1)*30):
+                    raise HTTPException(401,detail="otp_ahead")
                 raise HTTPException(401,detail="otp_invalid")
             if step<=u["last_step"]:
                 raise HTTPException(401,detail="otp_reused")
