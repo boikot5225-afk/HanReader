@@ -27,12 +27,100 @@ class TransferProgressTest {
     }
 
     @Test fun openingWithoutAnswerCannotBeGradedAsANewSceneAfterRestart() {
+        assertEquals(0, initial.begin(2 * day)!!.state.skippedDelayed)
+        assertEquals(0, done.skippedDelayed)
         val opened = done.begin(9 * day)!!.state
         val progress = TransferProgress().update("zh-postpone", opened)
         val again = TransferProgress.decode(progress.encode(), "zh-CN")["zh-postpone"]
         assertEquals(done.attempts, again.attempts)
-        assertFalse(again.begin(10 * day)!!.fresh)
-        assertEquals(0, again.begin(10 * day)!!.answer(true, true, 0, true).firstDelayed)
+        assertEquals(1, again.skippedDelayed)
+        val retry = again.begin(10 * day)!!
+        assertFalse(retry.fresh)
+        val answered = retry.answer(true, true, 0, true)
+        assertEquals(0, answered.firstDelayed)
+        assertEquals(1, answered.skippedDelayed)
+        assertEquals(1, answered.begin(answered.due)!!.answer(false, false, 0, false).skippedDelayed)
+        assertEquals(0, done.begin(9 * day)!!.answer(false, false, 0, false).skippedDelayed)
+        assertEquals(0, done.begin(9 * day)!!.answer(true, true, Aid.READING.bit, true).skippedDelayed)
+    }
+
+    @Test fun recallBeforeOptionsIsIndependentOfTheSelectedAnswersAndExcludesHelp() {
+        val wrong = initial.begin(2 * day)!!.answer(false, true, 0, true)
+        assertEquals(1, wrong.recalledAlone)
+        assertEquals(1, wrong.recallTrials)
+        assertEquals(0, wrong.independent)
+        val guessed = wrong.begin(wrong.due)!!.answer(true, true, 0, false)
+        val helped = guessed.begin(guessed.due)!!.answer(true, true, Aid.MEANING.bit, true)
+        assertEquals(1, helped.recalledAlone)
+        assertEquals(2, helped.recallTrials)
+        assertEquals(3, helped.attempts)
+        assertEquals(0, helped.independent)
+    }
+
+    @Test fun phraseBeforeTheExampleTracksMeaningAndTargetSeparately() {
+        val targetOnly = done.phraseAttempt(communicated = false, target = true)
+        assertEquals(0, targetOnly.expressed)
+        assertEquals(1, targetOnly.usedTarget)
+        val paraphrase = targetOnly.phraseAttempt(communicated = true, target = false)
+        assertEquals(2, paraphrase.independentPhrases)
+        assertEquals(1, paraphrase.expressed)
+        assertEquals(1, paraphrase.usedTarget)
+        assertEquals(0, paraphrase.produced)
+        assertEquals(0, paraphrase.used)
+        assertEquals(paraphrase.copy(produced = 1, used = 1), paraphrase.production(true))
+        assertEquals(done.round, paraphrase.round)
+        assertEquals(done.due, paraphrase.due)
+    }
+
+    @Test fun oldProgressRemainsCompactAndDoesNotInventRecallOrPhraseAttempts() {
+        val legacy = "[2,777600000,0,1,1,1,1,1,1,0,0,0,0,172800000,1,1,0,0,0]"
+        val json = """{"v":1,"items":{"zh-postpone":$legacy},"totals":[0,0,0,0,0,0,0,0,0]}"""
+        val old = TransferProgress.decode(json, "zh-CN")["zh-postpone"]
+        assertEquals(legacy, old.array().toString())
+        assertEquals(0, old.recallTrials)
+        assertEquals(0, old.independentPhrases)
+        val now = old.begin(old.due)!!.answer(false, true, 0, false)
+        assertEquals(1, now.independent)
+        assertEquals(0, now.recalledAlone)
+        assertEquals(1, now.recallTrials)
+        assertEquals(2, now.unassisted)
+        assertEquals(25, now.array().length())
+        val saved = TransferProgress().update("zh-postpone", now)
+        assertEquals(saved, TransferProgress.decode(saved.encode(), "zh-CN"))
+    }
+
+    @Test fun productionWaitsForTheWeekAndForAFullDayAfterEitherExposure() {
+        assertFalse(done.canExpress(20 * day))
+        val reviewed = done.begin(9 * day)!!.answer(true, true, 0, true)
+        assertFalse(reviewed.canExpress(10 * day - 1))
+        assertTrue(reviewed.canExpress(10 * day))
+        val seen = reviewed.copy(exampleShownAt = 11 * day)
+        val saved = TransferProgress().update("zh-postpone", seen)
+        val restored = TransferProgress.decode(saved.encode(), "zh-CN")["zh-postpone"]
+        assertFalse(restored.canExpress(12 * day - 1))
+        assertTrue(restored.canExpress(12 * day))
+        assertEquals(0, restored.independentPhrases)
+        assertEquals(reviewed.due, restored.due)
+    }
+
+    @Test fun invalidExtendedMetricsCannotReplaceStoredProgress() {
+        val valid = TransferProgress().update("zh-postpone", done.phraseAttempt(true, true))
+        fun reject(change: (org.json.JSONArray) -> Unit) {
+            val doc = JSONObject(valid.encode())
+            change(doc.getJSONObject("items").getJSONArray("zh-postpone"))
+            val raw = JSONObject().put("zh-CN", doc.toString()).toString()
+            assertThrows(BackupFormatException::class.java) { TransferStore.validate(raw) }
+        }
+        reject { it.remove(23) }
+        reject { it.put(0) }
+        reject { it.put(19, 0) }
+        reject { it.put(19, 2) }
+        reject { it.put(20, 2) }
+        reject { it.put(21, -1) }
+        reject { it.put(22, 2) }
+        reject { it.put(23, 2) }
+        reject { it.put(23, "1") }
+        reject { it.put(24, -1) }
     }
 
     @Test fun feedbackIsSplitByMeaningEventAndTypeOfHelp() {
@@ -65,7 +153,7 @@ class TransferProgressTest {
 
     @Test fun archivePreservesAllSignalsAndRejectsForeignIdsOrInvalidCounts() {
         val data = TransferProgress(totals = PracticeTotals().listening(true, 3).retell(true, false, true).sequence(false))
-            .update("zh-postpone", done.production(true))
+            .update("zh-postpone", done.production(true).phraseAttempt(true, false))
         val serialized = JSONObject().put("zh-CN", data.encode()).toString()
         val b = Backup(1L, emptyList(), emptyList(), emptyList(), transferJson = serialized)
         val decoded = BackupFormat.decode(BackupFormat.encode(b))

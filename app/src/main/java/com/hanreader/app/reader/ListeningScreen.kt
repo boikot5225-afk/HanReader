@@ -27,6 +27,8 @@ internal fun ListeningScreen(
     var voices by remember { mutableStateOf(false) }
     if (voices) ReaderVoiceSettings(reader) { voices = false }
     val index = practice.position
+    // Playback can advance or restart before a click on this frame is delivered.
+    fun stillCurrent() = reader.listening === practice && practice.position == index
     val mode = practice.mode
     val loop = practice.loop
     val colors = MaterialTheme.colorScheme
@@ -58,6 +60,9 @@ internal fun ListeningScreen(
                 }
                 if (reader.message.isNotBlank()) Text(reader.message, color = colors.error, style = typography.bodyMedium)
                 val instruction = when {
+                    practice.reviewing && practice.visible -> "Сравни с тем, что услышал."
+                    practice.reviewing && practice.finished -> "Повтор завершён. Можно свериться с текстом или продолжить."
+                    practice.reviewing -> "Повтор без оценки. После фразы звук остановится."
                     reader.practicePause && mode == ListeningMode.ECHO -> "Теперь прочитай вслух"
                     loop != null -> "Повтор фраз ${loop.first + 1}–${loop.last + 1}"
                     practice.canAnswer -> "Что ты понял на слух? Скажи своими словами и сверься с текстом."
@@ -78,22 +83,29 @@ internal fun ListeningScreen(
                         Text(if (understood) "Твоя оценка · понял на слух" else "Твоя оценка · нужно разобрать",
                             color = colors.primary)
                     }
-                    TextButton(onClick = { onReadHere(practice.current) }) { Text("Читать отсюда в книге") }
+                    OutlinedButton(onClick = { if (stillCurrent()) reader.replayWithoutText(index) }) {
+                        Text("Ещё раз без текста")
+                    }
+                    TextButton(onClick = { if (stillCurrent()) onReadHere(practice.current) }) {
+                        Text("Читать отсюда в книге")
+                    }
                 } else {
                     if (practice.canAnswer) {
                         FlowRow(horizontalArrangement = gap) {
-                            Button(onClick = { practice.answer(true, onAnswer) }) { Text("Понял") }
-                            OutlinedButton(onClick = { practice.answer(false, onAnswer) }) { Text("Не понял") }
+                            Button(onClick = { if (stillCurrent()) practice.answer(true, onAnswer) }) { Text("Понял") }
+                            OutlinedButton(onClick = { if (stillCurrent()) practice.answer(false, onAnswer) }) { Text("Не понял") }
                         }
                     }
                     TextButton(onClick = {
-                        if (reader.playing) reader.pause()
-                        practice.reveal()
+                        if (stillCurrent()) {
+                            if (reader.playing) reader.pause()
+                            practice.reveal()
+                        }
                     }) { Text("Показать текст без оценки") }
-                    if (mode == ListeningMode.CHECK) Text("Самооценка относится к этой фразе. Карточки не изменятся.",
+                    if (mode == ListeningMode.CHECK && !practice.reviewing) Text("Самооценка относится к этой фразе. Карточки не изменятся.",
                         style = typography.bodySmall, color = colors.onSurfaceVariant)
                 }
-                if (mode == ListeningMode.ECHO) {
+                if (mode == ListeningMode.ECHO && !practice.reviewing) {
                     Text("Пауза для чтения", style = typography.labelLarge)
                     FlowRow(horizontalArrangement = gap) {
                         for (delay in ListeningPractice.DELAYS) FilterChip(selected = delay == practice.pause,

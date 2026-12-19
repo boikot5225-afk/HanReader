@@ -39,11 +39,27 @@ internal fun shuffledExcerpts(parts: List<String>, random: Random = Random.Defau
 
 @Composable
 internal fun ChapterPractice(chapter: ChapterContent, language: String) {
-    var showing by remember(chapter) { mutableStateOf(false) }
+    var showing by remember(chapter, language) { mutableStateOf(false) }
+    // Closing the dialog must not make the same excerpts eligible for scoring again.
+    var orderRevealed by remember(chapter, language) { mutableStateOf(false) }
     OutlinedButton(onClick = { showing = true }, modifier = Modifier.fillMaxWidth()) {
         Text("Проверить понимание и пересказать")
     }
     if (!showing) return
+    key(chapter, language) {
+        PracticeDialog(chapter, language, orderRevealed, onReveal = { orderRevealed = true }) { showing = false }
+    }
+}
+
+@Composable
+private fun PracticeDialog(
+    chapter: ChapterContent,
+    language: String,
+    orderRevealed: Boolean,
+    onReveal: () -> Unit,
+    close: () -> Unit
+) {
+    var plot by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val excerpts by produceState<List<String>?>(null, chapter) {
         value = withContext(Dispatchers.Default) { orderedExcerpts(chapter) }
@@ -58,11 +74,15 @@ internal fun ChapterPractice(chapter: ChapterContent, language: String) {
     val prompts = listOf("Что произошло? Кто участвовал?", "Почему это случилось?", "Что изменилось в результате?")
     val scroll = rememberScrollState()
     LaunchedEffect(stage) { scroll.scrollTo(0) }
-    Dialog(onDismissRequest = { showing = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    Dialog(onDismissRequest = { if (plot) plot = false else close() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.widthIn(max = 600.dp).fillMaxSize()) {
             Column(Modifier.safeDrawingPadding().imePadding().padding(horizontal = 20.dp)) {
-                TextButton(onClick = { showing = false }) { Text("Закрыть") }
-                Column(Modifier.verticalScroll(scroll).padding(bottom = 28.dp),
+                Row {
+                    TextButton(onClick = close) { Text("Закрыть") }
+                    if (plot) TextButton(onClick = { plot = false }) { Text("К пересказу") }
+                }
+                if (plot) PlotPractice(chapter, language, onReveal)
+                else Column(Modifier.verticalScroll(scroll).padding(bottom = 28.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(chapter.title, style = MaterialTheme.typography.titleMedium)
                     when (stage) {
@@ -80,6 +100,8 @@ internal fun ChapterPractice(chapter: ChapterContent, language: String) {
                         }
                         1 -> {
                             Text("В каком порядке шли эти отрывки в главе?", style = MaterialTheme.typography.titleLarge)
+                            if (orderRevealed && !checked) Text("Порядок уже был показан. Можно потренироваться без записи в статистику.",
+                                style = MaterialTheme.typography.bodySmall)
                             if (!checked) {
                                 variants.forEach { part ->
                                     val index = selected.indexOf(part)
@@ -91,7 +113,12 @@ internal fun ChapterPractice(chapter: ChapterContent, language: String) {
                                 Button(enabled = selected.size == 3, onClick = {
                                     if (!checked) {
                                         checked = true
-                                        TransferStore.change(context, language) { it.copy(totals = it.totals.sequence(selected == pieces)) }
+                                        if (!orderRevealed) {
+                                            onReveal()
+                                            TransferStore.change(context, language) {
+                                                it.copy(totals = it.totals.sequence(selected == pieces))
+                                            }
+                                        }
                                     }
                                 }) { Text("Проверить порядок") }
                             } else {
@@ -104,6 +131,7 @@ internal fun ChapterPractice(chapter: ChapterContent, language: String) {
                             Text("Сверь пересказ", style = MaterialTheme.typography.headlineSmall)
                             if (draft.isNotBlank()) Text(draft)
                             if (pieces.isNotEmpty()) {
+                                if (pieces.size == 3 && !orderRevealed) SideEffect(onReveal)
                                 Text("Опорные отрывки", style = MaterialTheme.typography.titleMedium)
                                 pieces.forEach { Text(it) }
                             }
@@ -128,8 +156,11 @@ internal fun ChapterPractice(chapter: ChapterContent, language: String) {
                         else -> {
                             Text("Самооценка сохранена · ${notes.size} из 3")
                             Text("Теперь попробуй ещё раз, добавив недостающую деталь. Результат не изменит карточки.")
-                            Button(onClick = { showing = false }) { Text("К главе") }
+                            Button(onClick = close) { Text("К главе") }
                         }
+                    }
+                    if (stage == 0 || stage == 2) {
+                        TextButton(onClick = { plot = true }) { Text("Факт, причина или догадка?") }
                     }
                 }
             }

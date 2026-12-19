@@ -1090,6 +1090,81 @@ class ReadAloudTest {
 
     @Test
     @Config(shadows = [ManualTtsShadow::class])
+    fun hiddenReplayStopsAfterOnePhraseAndResumesTheChosenMode() {
+        val (reader, tts) = newManualReader()
+        val looper = shadowOf(Looper.getMainLooper())
+        try {
+            assertTrue(reader.startListening(chapter, 0, 0))
+            val practice = checkNotNull(reader.listening)
+            practice.select(ListeningMode.ECHO)
+            practice.setDelay(2)
+            reader.replaySentence()
+            finishCurrent(reader, tts)
+            assertTrue(reader.practicePause)
+            val first = practice.current
+            reader.replayWithoutText(0)
+            assertFalse(reader.practicePause)
+            assertFalse(practice.visible)
+            assertEquals(first, reader.current)
+            reader.replaySentence()
+            assertFalse(practice.visible)
+            finishCurrent(reader, tts)
+            looper.idleFor(Duration.ofSeconds(3))
+            assertEquals(first, practice.current)
+            assertTrue(reader.sentenceFinished)
+            assertFalse(reader.playing)
+            assertFalse(practice.canAnswer)
+            reader.resume()
+            assertEquals(1, practice.position)
+            assertEquals(ListeningMode.ECHO, practice.mode)
+            assertTrue(practice.visible)
+            assertFalse(practice.reviewing)
+            reader.replayWithoutText(0) // stale click on the previous phrase
+            assertTrue(practice.visible)
+            finishCurrent(reader, tts)
+            assertTrue(reader.practicePause)
+        } finally { reader.close() }
+    }
+
+    @Test
+    @Config(shadows = [ManualTtsShadow::class])
+    fun replayAfterRevealingALoopDoesNotKeepLoopingOrGradeTheAnswer() {
+        val (reader, tts) = newManualReader()
+        try {
+            assertTrue(reader.startListening(chapter, 0, 0))
+            val practice = checkNotNull(reader.listening)
+            practice.select(ListeningMode.CONTINUOUS)
+            reader.repeatListening(1)
+            finishCurrent(reader, tts)
+            assertTrue(reader.practicePause)
+            reader.pause()
+            practice.reveal()
+            reader.replayWithoutText(0)
+            assertNull(practice.loop)
+            assertFalse(practice.visible)
+            finishCurrent(reader, tts)
+            assertFalse(reader.playing)
+            assertTrue(reader.sentenceFinished)
+            assertEquals(0, practice.position)
+            assertFalse(practice.canAnswer)
+            reader.resume()
+            assertEquals(1, practice.position)
+            assertFalse(practice.reviewing)
+            assertFalse(practice.visible)
+            finishCurrent(reader, tts)
+            assertEquals(2, practice.position)
+            reader.previous()
+            reader.previous()
+            practice.select(ListeningMode.CHECK)
+            reader.replaySentence()
+            finishCurrent(reader, tts)
+            assertFalse(practice.canAnswer)
+            practice.answer(true) { _, _, _ -> error("Text was already shown") }
+        } finally { reader.close() }
+    }
+
+    @Test
+    @Config(shadows = [ManualTtsShadow::class])
     fun listeningLoopsTheSelectedExcerptAndDoesNotAdvanceTheBook() {
         val (reader, tts) = newManualReader()
         val parts = Sentences.of(chapter)

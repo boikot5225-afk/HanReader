@@ -503,12 +503,20 @@ class ReadAloud internal constructor(
         if (pendingIndex != null && index in sentences.indices) afterPass()
     }
 
-    internal fun replaySentence() {
+    internal fun replaySentence() = restartSentence(withoutText = false)
+
+    internal fun replayWithoutText(at: Int) {
+        // Echo may have advanced between composing the button and receiving the tap.
+        if (index != at || listening?.visible != true) return
+        restartSentence(withoutText = true)
+    }
+
+    private fun restartSentence(withoutText: Boolean) {
         if (!active || index !in sentences.indices) return
         log("предложение с начала")
         resetFallback()
         clearPractice()
-        listening?.enter(index)
+        listening?.restart(index, withoutText)
         offset = null
         message = ""
         if (!takeFocus()) return
@@ -599,7 +607,7 @@ class ReadAloud internal constructor(
         val practice = listening
         if (practice != null) {
             // End at this chapter even for continuous audio. Only an explicit play restarts it.
-            if (practice.atEnd || (practice.mode == ListeningMode.CHECK && practice.loop == null))
+            if (practice.reviewing || practice.atEnd || (practice.mode == ListeningMode.CHECK && practice.loop == null))
                 finishPractice(practice.next)
             else waitBefore(practice.next, practice.waitSeconds)
             return

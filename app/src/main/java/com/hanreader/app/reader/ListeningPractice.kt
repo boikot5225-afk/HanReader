@@ -27,6 +27,8 @@ internal class ListeningPractice(val fragments: List<Spoken>, start: Int) {
     private val exposed = BooleanArray(fragments.size)
     var visible by mutableStateOf(false)
         private set
+    var reviewing by mutableStateOf(false)
+        private set
     var finished by mutableStateOf(false)
         private set
     var answer by mutableStateOf<Boolean?>(null)
@@ -44,9 +46,22 @@ internal class ListeningPractice(val fragments: List<Spoken>, start: Int) {
         require(index in fragments.indices)
         position = index
         finished = false
+        reviewing = false
         answer = null
         visible = mode == ListeningMode.ECHO
         if (visible) exposed[position] = true
+    }
+
+    /** Replay a revealed phrase once, even in echo/continuous mode. The repeat button
+     * stays blind until the learner leaves this phrase or deliberately starts a loop. */
+    fun restart(index: Int, withoutText: Boolean) {
+        if (!withoutText && (!reviewing || loop != null || index != position)) return enter(index)
+        require(index == position && exposed[index])
+        loop = null
+        reviewing = true
+        visible = false
+        finished = false
+        // Keep the original answer and exposure. A replay is never another assessment.
     }
 
     fun completed() {

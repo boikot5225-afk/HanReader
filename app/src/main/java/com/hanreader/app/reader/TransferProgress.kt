@@ -34,8 +34,23 @@ internal data class SenseProgress(
     val used: Int = 0,
     val readingHelp: Int = 0,
     val meaningHelp: Int = 0,
-    val phraseHelp: Int = 0
+    val phraseHelp: Int = 0,
+    val recalledAlone: Int = 0,
+    val recallTrials: Int = 0,
+    val independentPhrases: Int = 0,
+    val expressed: Int = 0,
+    val usedTarget: Int = 0,
+    val exampleShownAt: Long = 0
 ) {
+    // Reading a model answer is exposure even when the learner closes without grading.
+    val expressAfter: Long get() = maxOf(lastStudy, exampleShownAt) + TRANSFER_DAY
+    fun canExpress(now: Long): Boolean = round == Round.REVIEW && now >= expressAfter
+
+    // DELAYED is visited once. An unanswered opening survives Back or process death.
+    // A fresh answer sets firstDelayed, but a later practice answer never does.
+    val skippedDelayed: Int get() = if (firstDelayed == 0 &&
+        (round == Round.DELAYED && opened || round == Round.REVIEW)) 1 else 0
+
     fun enroll(now: Long) = if (round == Round.INTRO) copy(
         round = Round.PRACTICE, due = now + TRANSFER_DAY, lastStudy = now
     ) else this
@@ -48,9 +63,23 @@ internal data class SenseProgress(
 
     fun production(correct: Boolean) = copy(produced = produced + 1, used = used + if (correct) 1 else 0)
 
+    /** Independent attempt before the example. Using the expression and conveying the idea are separate. */
+    fun phraseAttempt(communicated: Boolean, target: Boolean) = copy(
+        independentPhrases = independentPhrases + 1,
+        expressed = expressed + if (communicated) 1 else 0,
+        usedTarget = usedTarget + if (target) 1 else 0
+    )
+
     fun array(): JSONArray = JSONArray(listOf(round.ordinal, due, if (opened) 1 else 0, streak, attempts,
         meanings, events, unassisted, independent, aided, lastAid, firstDelayed, firstGap, lastStudy,
-        produced, used, readingHelp, meaningHelp, phraseHelp))
+        produced, used, readingHelp, meaningHelp, phraseHelp)).apply {
+        // Preserve the exact old representation until a new observation is recorded.
+        val extra = listOf(recalledAlone, recallTrials, independentPhrases, expressed, usedTarget)
+        if (extra.any { it != 0 } || exampleShownAt != 0L) {
+            extra.forEach { put(it) }
+            put(exampleShownAt)
+        }
+    }
 }
 
 internal data class Trial(val state: SenseProgress, val fresh: Boolean, val now: Long) {
@@ -86,7 +115,9 @@ internal data class Trial(val state: SenseProgress, val fresh: Boolean, val now:
             firstGap = if (first) (now - state.lastStudy).coerceAtLeast(0) else state.firstGap,
             readingHelp = state.readingHelp + n(aids and Aid.READING.bit != 0),
             meaningHelp = state.meaningHelp + n(aids and Aid.MEANING.bit != 0),
-            phraseHelp = state.phraseHelp + n(aids and Aid.TRANSLATION.bit != 0)
+            phraseHelp = state.phraseHelp + n(aids and Aid.TRANSLATION.bit != 0),
+            recalledAlone = state.recalledAlone + n(solo && recalled),
+            recallTrials = state.recallTrials + n(solo)
         )
     }
 }
@@ -133,15 +164,26 @@ internal data class TransferProgress(
             val records = items.keys().asSequence().associateWith { id ->
                 require(TransferBank.byId(id)?.language == language)
                 val a = items.getJSONArray(id)
-                require(a.length() == 19)
+                val extended = a.length() == 25
+                require(a.length() == 19 || extended)
                 val count = a.count(4)
+                val unassisted = a.count(7, count)
                 val production = a.count(14)
+                val recallTrials = if (extended) a.count(20, unassisted) else 0
+                val phrases = if (extended) a.count(21) else 0
                 SenseProgress(Round.entries[a.count(0, Round.entries.lastIndex)], a.time(1), a.count(2, 1) == 1,
-                    a.count(3, 6), count, a.count(5, count), a.count(6, count), a.count(7, count),
-                    a.count(8, a.count(7)), a.count(9, count), a.count(10, 7), a.count(11, 3),
+                    a.count(3, 6), count, a.count(5, count), a.count(6, count), unassisted,
+                    a.count(8, unassisted), a.count(9, count), a.count(10, 7), a.count(11, 3),
                     a.time(12), a.time(13), production, a.count(15, production),
-                    a.count(16, count), a.count(17, count), a.count(18, count)).also {
+                    a.count(16, count), a.count(17, count), a.count(18, count),
+                    recalledAlone = if (extended) a.count(19, recallTrials) else 0,
+                    recallTrials = recallTrials, independentPhrases = phrases,
+                    expressed = if (extended) a.count(22, phrases) else 0,
+                    usedTarget = if (extended) a.count(23, phrases) else 0,
+                    exampleShownAt = if (extended) a.time(24) else 0).also {
                     require(it.unassisted + it.aided == count && it.independent <= minOf(it.meanings, it.events))
+                    // Some independent successes may predate the recall question.
+                    require(it.independent <= unassisted - recallTrials + it.recalledAlone)
                 }
             }
             val a = doc.getJSONArray("totals")
