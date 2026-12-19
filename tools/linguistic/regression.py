@@ -52,6 +52,13 @@ CASES = {
         ("Her elbow was sore.", {"elbow": dict(kind="word", unit="elbow")}),
     ],
     "es": [
+        ("Llamaron a la puerta.", {"Llamaron": dict(gloss="постучать", reading="llamar#постучать")}),
+        ("Voy a llamar a la puerta de casa.", {"llamar": dict(gloss="постучать")}),
+        ("Llamé a la puerta.", {"Llamé": dict(gloss="постучать")}),
+        ("Hay que llamar a la doctora.", {"llamar": dict(gloss="звать")}),
+        ("Voy a llamar. A la puerta llegó Luis.", {"llamar": dict(gloss="звать")}),
+        ("Quiero llamar a «La Puerta».", {"llamar": dict(gloss="звать")}),
+        ("Voy a llamar al móvil.", {"llamar": dict(gloss="позвонить")}),
         ("Quiero llamar por teléfono.", {"llamar": dict(gloss="позвонить", reading="llamar#позвонить")}),
         ("Puedo llamar yo misma al móvil de Luis.", {"llamar": dict(gloss="позвонить")}),
         ("Estaba llamándote al móvil.", {"llamándote": dict(gloss="позвонить")}),

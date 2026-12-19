@@ -339,6 +339,14 @@ class EsEngine(
                 val own = lemmas(k)
                 // Explicit phone complements only. A nearby phone does not make «llamar a la puerta» a call.
                 if ("llamar" in own && (t.pinyin.isEmpty() || t.pinyin == "llamar") && sentence.isVerb(k)) {
+                    // Require the uninterrupted door complement, including both function words.
+                    if (sentence.words.getOrNull(k + 1) == "a" &&
+                        sentence.words.getOrNull(k + 2) == "la" &&
+                        sentence.words.getOrNull(k + 3) == "puerta" &&
+                        (k..k + 2).all { sentence.adjacent(it, it + 1) }) {
+                        out[idx[k]] = t.copy(pinyin = "llamar#постучать")
+                        continue
+                    }
                     var prep = k + 1
                     if (sentence.words.getOrNull(prep) in SUBJECT_PRONOUNS) {
                         prep++
