@@ -43,10 +43,7 @@ class CardVoiceTest {
         val folder = File(app.cacheDir, "kokoro-v1").apply { mkdirs() }
         val digest = MessageDigest.getInstance("SHA-256").digest("$voice|$word".toByteArray())
         val clip = File(folder, digest.joinToString("") { "%02x".format(it) })
-        clip.writeBytes(ByteArray(64).also {
-            "RIFF".toByteArray().copyInto(it)
-            "WAVE".toByteArray().copyInto(it, 8)
-        })
+        clip.writeBytes(SpeechAnalysis.wav(ShortArray(1600) { 42 }))
         val results = mutableListOf<Boolean>()
         val speaker = Speaker(app)
         try {
@@ -156,6 +153,205 @@ class CardVoiceTest {
             assertEquals(listOf("word", "old", "new"), calls)
             assertEquals(listOf(true), results)
             assertTrue(tts.spokenTextList.isEmpty())
+        } finally { speaker.close() }
+    }
+
+    @Test fun repeatedTapsReusePendingWordButCanRestartAfterSoundBegins() {
+        prefs.edit().putString(key, "af_alloy").apply()
+        val calls = mutableListOf<String>()
+        val ready = CompletableDeferred<Unit>()
+        val ended = CompletableDeferred<Unit>()
+        val speaker = Speaker(app) { _, text, _, started ->
+            calls.add(text)
+            ready.await()
+            started()
+            ended.await()
+        }
+        try {
+            initAndroid()
+            speaker.speakAutomatically("bird", "", en.tag, AutoSpeechMode.WORD)
+            main.idleFor(Duration.ofMillis(100))
+            assertEquals("", speaker.status)
+            speaker.speak(" bird ", en.tag)
+            main.idleFor(Duration.ofMillis(400))
+            assertTrue(speaker.preparing)
+            speaker.speak("bird", en.tag)
+            assertEquals(listOf("bird"), calls)
+            ready.complete(Unit)
+            main.idle()
+            assertFalse(speaker.preparing)
+            speaker.speak("bird", en.tag)
+            ended.complete(Unit)
+            main.idleFor(Duration.ofMillis(500))
+            assertEquals(listOf("bird", "bird"), calls)
+            assertEquals("", speaker.status)
+            assertTrue(tts.spokenTextList.isEmpty())
+        } finally { speaker.close() }
+    }
+
+    @Test fun aNewVoiceOrAListeningTaskCannotBeMergedWithAPendingCard() {
+        prefs.edit().putString(key, "af_alloy").apply()
+        val voices = mutableListOf<String>()
+        val pending = CompletableDeferred<Unit>()
+        val results = mutableListOf<Boolean>()
+        val speaker = Speaker(app) { voice, _, _ ->
+            voices.add(voice)
+            pending.await()
+        }
+        try {
+            initAndroid()
+            speaker.speak("bird", en.tag)
+            main.idleFor(Duration.ofMillis(400))
+            assertTrue(speaker.preparing)
+            prefs.edit().putString(key, "af_bella").apply()
+            speaker.speak("bird", en.tag)
+            assertFalse(speaker.preparing)
+            speaker.listen("bird", en.tag) { results.add(it) }
+            pending.complete(Unit)
+            main.idleFor(Duration.ofMillis(500))
+            assertEquals(listOf("af_alloy", "af_bella", "af_bella"), voices)
+            assertEquals(listOf(true), results)
+            assertEquals("", speaker.status)
+        } finally { speaker.close() }
+    }
+
+    @Test fun strictErrorStopsRevealedQueueAndAllowsExplicitRetry() {
+        prefs.edit().putString(key, "af_alloy").apply()
+        val calls = mutableListOf<String>()
+        val pending = CompletableDeferred<Unit>()
+        val speaker = Speaker(app) { _, text, _ ->
+            calls.add(text)
+            pending.await()
+            if (calls.size == 1) throw Kokoro.httpError(503)
+        }
+        try {
+            initAndroid()
+            speaker.speakAutomatically("bird", "", en.tag, AutoSpeechMode.WORD)
+            speaker.speakRevealedExample("bird", "A bird.", en.tag)
+            pending.complete(Unit)
+            main.idle()
+            assertEquals(listOf("bird"), calls)
+            assertTrue(speaker.status.contains("503"))
+            speaker.speak("bird", en.tag)
+            main.idle()
+            assertEquals(listOf("bird", "bird"), calls)
+            assertEquals("", speaker.status)
+            assertTrue(tts.spokenTextList.isEmpty())
+        } finally { speaker.close() }
+    }
+
+    @Test fun stopCancelsRevealedSentenceAndLoadingNotice() {
+        prefs.edit().putString(key, "af_alloy").apply()
+        val calls = mutableListOf<String>()
+        val pending = CompletableDeferred<Unit>()
+        val speaker = Speaker(app) { _, text, _ -> calls.add(text); pending.await() }
+        try {
+            initAndroid()
+            speaker.speak("old", en.tag)
+            speaker.speakRevealedExample("old", "Old example.", en.tag)
+            main.idleFor(Duration.ofMillis(400))
+            assertTrue(speaker.preparing)
+            speaker.stop()
+            pending.complete(Unit)
+            main.idleFor(Duration.ofMillis(500))
+            assertEquals(listOf("old"), calls)
+            assertEquals("", speaker.status)
+        } finally { speaker.close() }
+    }
+
+    @Test fun revealingAfterStrictFailureKeepsErrorUntilExplicitRetry() {
+        prefs.edit().putString(key, "af_alloy").apply()
+        val calls = mutableListOf<String>()
+        val speaker = Speaker(app) { _, text, _ ->
+            calls.add(text)
+            if (calls.size == 1) throw Kokoro.httpError(503)
+        }
+        try {
+            initAndroid()
+            speaker.speakAutomatically("bird", "", en.tag, AutoSpeechMode.WORD)
+            main.idle()
+            assertTrue(speaker.message.contains("503"))
+            speaker.speakRevealedExample("bird", "A bird.", en.tag)
+            main.idle()
+            assertEquals(listOf("bird"), calls)
+            assertTrue(speaker.message.contains("503"))
+            speaker.speak("A bird.", en.tag)
+            main.idle()
+            assertEquals(listOf("bird", "A bird."), calls)
+            assertEquals("", speaker.message)
+            assertTrue(tts.spokenTextList.isEmpty())
+        } finally { speaker.close() }
+    }
+
+    @Test fun missingOrRepeatedExampleDoesNotRepeatTheWord() {
+        prefs.edit().putString(key, "af_alloy").apply()
+        val calls = mutableListOf<String>()
+        val speaker = Speaker(app) { _, text, _ -> calls.add(text) }
+        try {
+            initAndroid()
+            speaker.speakAutomatically("bird", " bird ", en.tag, AutoSpeechMode.BOTH)
+            speaker.speakAutomatically("bird", " bird ", en.tag, AutoSpeechMode.EXAMPLE)
+            speaker.speakRevealedExample("bird", " bird ", en.tag)
+            speaker.speakRevealedExample("bird", " ", en.tag)
+            main.idle()
+            assertEquals(listOf("bird"), calls)
+        } finally { speaker.close() }
+    }
+
+    @Test fun androidInitializationPlaysOnlyTheCurrentCardAndItsRevealedExample() {
+        val speaker = Speaker(app)
+        try {
+            speaker.speak("old", en.tag)
+            speaker.speak("bird", en.tag)
+            speaker.speakRevealedExample("bird", "A bird.", en.tag)
+            assertTrue(tts.spokenTextList.isEmpty())
+            ShadowTextToSpeech.addLanguageAvailability(en.locale)
+            initAndroid()
+            assertEquals(listOf("bird", "A bird."), tts.spokenTextList)
+            assertEquals("", speaker.status)
+        } finally { speaker.close() }
+    }
+
+    @Test fun pausingBeforeAndroidInitializationDiscardsThePendingWord() {
+        val speaker = Speaker(app)
+        try {
+            speaker.speakAutomatically("bird", "", en.tag, AutoSpeechMode.WORD)
+            speaker.stop()
+            ShadowTextToSpeech.addLanguageAvailability(en.locale)
+            initAndroid()
+            assertTrue(tts.spokenTextList.isEmpty())
+            assertEquals("", speaker.status)
+        } finally { speaker.close() }
+    }
+
+    @Test fun asyncAndroidErrorsAreVisibleOnlyOnTheActiveCard() {
+        val speaker = Speaker(app)
+        try {
+            initAndroid()
+            speaker.speak("old", en.tag)
+            speaker.speak("bird", en.tag)
+            tts.utteranceProgressListener.onError("card-1", TextToSpeech.ERROR_SYNTHESIS)
+            main.idle()
+            assertEquals("", speaker.status)
+            tts.utteranceProgressListener.onError("card-2", TextToSpeech.ERROR_SYNTHESIS)
+            main.idle()
+            assertTrue(speaker.status.contains("Android"))
+            speaker.speak("bird", en.tag)
+            assertEquals("", speaker.status)
+        } finally { speaker.close() }
+    }
+
+    @Test fun revealedSentenceCannotInterruptAnAndroidListeningTask() {
+        val speaker = Speaker(app)
+        val results = mutableListOf<Boolean>()
+        try {
+            initAndroid()
+            speaker.listen("bird", en.tag) { results.add(it) }
+            speaker.speakRevealedExample("bird", "A bird.", en.tag)
+            assertEquals(listOf("bird"), tts.spokenTextList)
+            tts.utteranceProgressListener.onDone("listen-1")
+            main.idle()
+            assertEquals(listOf(true), results)
         } finally { speaker.close() }
     }
 }

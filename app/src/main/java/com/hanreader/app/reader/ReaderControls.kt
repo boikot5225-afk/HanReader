@@ -214,7 +214,8 @@ internal fun ReaderBottomPanel(
     onListening: (() -> Unit)? = null,
     bookVoiceLabel: String? = null,
     onScene: (() -> Unit)? = null,
-    onRecording: (() -> Unit)? = null
+    onRecording: (() -> Unit)? = null,
+    onBookWriting: (() -> Unit)? = null
 ) {
     val scheme = MaterialTheme.colorScheme
     var dragging by remember { mutableStateOf<Float?>(null) }
@@ -275,6 +276,7 @@ internal fun ReaderBottomPanel(
                 Text("Слушать запись без текста")
             }
             if (onScene != null) TextButton(onClick = onScene) { Text("Разобрать сцену") }
+            if (onBookWriting != null) TextButton(onClick = onBookWriting) { Text("Письмо по книге") }
             if (coverage != null && coverage.unknownDistinct > 0) TextButton(onClick = onPrepare) { Text("Подготовиться") }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {

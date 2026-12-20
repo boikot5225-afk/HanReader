@@ -216,6 +216,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     var showKnowledge by remember(book.entity.id) { mutableStateOf(false) }
     var knowledgeEntry by remember(book.entity.id) { mutableStateOf<Long?>(null) }
     var showPrepare by remember { mutableStateOf(false) }
+    var writing by remember(book.entity.id) { mutableStateOf<BookWritingRequest?>(null) }
     // The end-of-chapter review, frozen while it is open (a word marked «Знаю» stays in the list).
     var summaryOpen by remember { mutableStateOf<List<SummaryItem>?>(null) }
     var selection by remember { mutableStateOf<Selection?>(null) }
@@ -250,7 +251,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
 
     var wikiTarget by remember(book.entity.id) { mutableStateOf<WikiNoteTarget?>(null) }
     LaunchedEffect(book.chapter?.index) { wikiTarget = null }
-    val sheetOpen = showVoiceSettings || scene != null || showAppearance || showToc || showKnowledge || showPrepare || selection != null || summaryOpen != null || wikiTarget != null
+    val sheetOpen = writing != null || showVoiceSettings || scene != null || showAppearance || showToc || showKnowledge || showPrepare || selection != null || summaryOpen != null || wikiTarget != null
     // Reading aloud: one sentence at a time, the page follows the voice.
     val readAloud = remember(context, language, book.entity.id) { ReadAloud(context, language = language) }
     DisposableEffect(readAloud) { onDispose { readAloud.close() } }
@@ -285,7 +286,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
         return
     }
     // A card over the text pauses the voice; closing it goes on reading.
-    val speechCovered = scene != null || selection != null || bookNote != null || wikiTarget != null || showKnowledge || showPrepare || summaryOpen != null
+    val speechCovered = writing != null || scene != null || selection != null || bookNote != null || wikiTarget != null || showKnowledge || showPrepare || summaryOpen != null
     var resumeAfterSheet by remember { mutableStateOf(false) }
     LaunchedEffect(speechCovered) {
         if (speechCovered) {
@@ -1110,6 +1111,11 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
                         onNextChapter = { chapter?.let { if (it.index < chapterCount - 1) { highlight = null; jump(it.index + 1, 0) } } },
                         onToc = { showToc = true },
                         onPrepare = { showPrepare = true },
+                        onBookWriting = if (displayChapter != null && aiEngine is ZhEngine && !book.loading) ({
+                            writing = BookWritingRequest(book.entity, displayChapter, historySpans, aiEngine,
+                                userMeanings, validAiRows, names, known, saved, trackHistory)
+                            chrome = false
+                        }) else null,
                         onListening = startListening
                     )
                 }
@@ -1159,6 +1165,10 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
         }
     }
 
+    // Keep the reader mounted so closing the exercise returns to the very same page or scroll offset.
+    writing?.let { request ->
+        BookWritingDialog(request, speaker) { writing = null }
+    }
     val sumEngine = engine
     val sumItems = summaryOpen
     if (sumItems != null && chapter != null && sumEngine != null) {

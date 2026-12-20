@@ -9,13 +9,22 @@ import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.SystemClock
 import kotlinx.coroutines.*
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
-internal class PracticeMic {
+internal class PracticeMic(private val clock: () -> Long = SystemClock::elapsedRealtime) {
     var limitReached = false
         private set
-    private val stopped = AtomicBoolean()
-    fun finish() = stopped.set(true)
+    private val stoppedAt = AtomicLong(Long.MAX_VALUE)
+    private val stopped get() = stoppedAt.get() != Long.MAX_VALUE
+
+    fun finish() {
+        stoppedAt.compareAndSet(Long.MAX_VALUE, clock())
+    }
+
+    // A late Stop during a non-blocking read or delay must not turn a
+    // timeout into a complete take. Repeated Stop preserves the first tap.
+    internal fun hitLimit(deadline: Long, full: Boolean): Boolean =
+        full || stoppedAt.get() >= deadline
 
     @SuppressLint("MissingPermission")
     suspend fun record(context: Context, progress: (Int) -> Unit): ShortArray = withContext(Dispatchers.IO) {
@@ -30,15 +39,14 @@ internal class PracticeMic {
         try {
             check(recorder.state == AudioRecord.STATE_INITIALIZED)
             ensureActive()
-            if (stopped.get()) return@withContext ShortArray(0)
+            if (stopped) return@withContext ShortArray(0)
             recorder.startRecording()
             check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING)
             val pcm = ShortArray(rate * SpeechAnalysis.MAX_SECONDS)
-            val start = SystemClock.elapsedRealtime()
+            val deadline = clock() + SpeechAnalysis.MAX_SECONDS * 1000L
             var count = 0
             var shown = -1
-            while (!stopped.get() && count < pcm.size &&
-                SystemClock.elapsedRealtime() - start < SpeechAnalysis.MAX_SECONDS * 1000L) {
+            while (!stopped && count < pcm.size && clock() < deadline) {
                 ensureActive()
                 val n = recorder.read(pcm, count, minOf(rate / 10, pcm.size - count), AudioRecord.READ_NON_BLOCKING)
                 check(n >= 0)
@@ -50,7 +58,7 @@ internal class PracticeMic {
                 if (n == 0) delay(15)
             }
             // The wall clock can expire while the buffer still has spare capacity.
-            limitReached = count == pcm.size || !stopped.get()
+            limitReached = hitLimit(deadline, count == pcm.size)
             pcm.copyOf(count)
         } finally {
             runCatching { recorder.stop() }

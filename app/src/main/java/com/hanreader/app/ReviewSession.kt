@@ -58,6 +58,9 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.hanreader.app.writing.RecallData
 import com.hanreader.app.writing.LocalWritingScript
 import com.hanreader.app.writing.WritingRecallInput
@@ -94,6 +97,8 @@ fun ReviewSession(
             com.hanreader.app.en.EnEngine.warmUp(app)
     }
     // Stop speech when leaving the session as well as when changing cards.
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { speaker.stop() }
     DisposableEffect(speaker) {
         onDispose { speaker.stop() }
     }
@@ -162,22 +167,27 @@ fun ReviewSession(
     } else null
     val showContext = writingMode || hints >= (if (recovering) 1 else 2) || revealed
     val auto = settings.autoSpeech
-    val speakContext = showContext && (auto == AutoSpeechMode.BOTH || auto == AutoSpeechMode.EXAMPLE)
-    if (!mixing) LaunchedEffect(current?.id, language, writingAnswerShown, auto, settings.speechRate, speaker.readyFor(language),
-        senseCheck != null, study != null, speakContext) {
-        speaker.stop()
-        val card = current
-        if (card != null && speaker.readyFor(language) && (reviewing || writingMode && writingAnswerShown)) {
-            speaker.rate = settings.speechRate
-            val sentence = practice?.text ?: activeExample?.example ?: card.example
-            val speech = when {
-                writingMode -> auto
-                speakContext -> AutoSpeechMode.EXAMPLE
-                auto == AutoSpeechMode.BOTH -> AutoSpeechMode.WORD
-                auto == AutoSpeechMode.EXAMPLE -> AutoSpeechMode.OFF
-                else -> auto
+    if (!mixing) {
+        LaunchedEffect(speaker, current?.id, language, writingAnswerShown, auto, settings.speechRate,
+            senseCheck != null, study != null) {
+            speaker.stop()
+            if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@LaunchedEffect
+            if (current != null && (reviewing || writingMode && writingAnswerShown)) {
+                speaker.rate = settings.speechRate
+                if (writingMode) {
+                    speaker.speakAutomatically(current.word, activeExample?.example ?: current.example, language, auto)
+                } else if (auto == AutoSpeechMode.WORD || auto == AutoSpeechMode.BOTH) {
+                    speaker.speakAutomatically(current.word, "", language, AutoSpeechMode.WORD)
+                }
             }
-            speaker.speakAutomatically(card.word, sentence, language, speech)
+        }
+        // Revealing a hint or answer must not cancel a still-loading word.
+        if (reviewing && showContext && (auto == AutoSpeechMode.BOTH || auto == AutoSpeechMode.EXAMPLE)) {
+            LaunchedEffect(speaker, current.id, language, auto, settings.speechRate) {
+                if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@LaunchedEffect
+                val sentence = practice?.text ?: activeExample?.example ?: current.example
+                speaker.speakRevealedExample(current.word, sentence, language)
+            }
         }
     }
 
@@ -248,14 +258,7 @@ fun ReviewSession(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-        if (speaker.message.isNotEmpty()) {
-            Text(
-                speaker.message,
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
-                color = MaterialTheme.colorScheme.error,
-                style = MaterialTheme.typography.bodySmall
-            )
-        }
+        CardVoiceStatus(speaker, Modifier.padding(horizontal = 24.dp, vertical = 4.dp))
 
         if (current == null) {
             Column(
@@ -538,7 +541,7 @@ private fun RecognitionCard(
                 textAlign = TextAlign.Center
             )
             val sentence = practice?.text ?: exampleText
-            val hasContext = sentence.isNotBlank() && sentence != card.word
+            val hasContext = hasVoiceExample(card.word, sentence)
             val contextVisible = hasContext && showContext
             val readingVisible = card.reading.isNotBlank() && (revealed || hints >= 2 || hints == 1 && !contextVisible)
             if (readingVisible) {
@@ -758,7 +761,7 @@ private fun WritingResult(
             Text(exampleText, fontFamily = WordFont, style = MaterialTheme.typography.bodyLarge)
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 SpeakButton("Слово", onSpeakWord)
-                SpeakButton("Фраза", onSpeakExample)
+                if (hasVoiceExample(card.word, exampleText)) SpeakButton("Фраза", onSpeakExample)
             }
             if (skipped) Text("Повтор через 10 минут", style = MaterialTheme.typography.bodySmall)
         }

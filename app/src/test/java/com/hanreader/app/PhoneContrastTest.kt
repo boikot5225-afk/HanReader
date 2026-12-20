@@ -55,10 +55,16 @@ class PhoneContrastTest {
 
     @Test fun japaneseClosureIsNotWarpedAway() {
         val pair = SoundPair.drills("ja").first()
-        fun word(gapMs: Int) = band(2560, 160) + ShortArray(gapMs * 16) + band(1280, 200)
-        val result = PhoneContrast.feedback(pair, false, word(120), wav(word(20)), wav(word(140)))
-        assertTrue(result.first().contains("Смычка"))
-        assertTrue(result.last().contains("ближе к образцу «きって»"))
+        val onset = ShortArray(800) { (2200 * sin(2 * PI * 5000 * it / 16000)).toInt().toShort() }
+        fun word(gapMs: Int) = ShortArray(1600) + onset + band(2560, 80) +
+            ShortArray(gapMs * 16) + band(1280, 140) + ShortArray(1600)
+        for ((ms, expected) in listOf(20 to "きて", 120 to "きって", 140 to "きって")) {
+            val sample = word(ms)
+            val cue = LocalContrast.assess(pair, sample, SpeechAnalysis.analyze(sample)!!)!!
+            assertTrue(cue.detail.contains("Смычка"))
+            assertEquals(expected, cue.closer)
+            assertFalse(cue.allowReference)
+        }
     }
 
     @Test fun toneUsesRelativeMovementRatherThanVocalRegister() {

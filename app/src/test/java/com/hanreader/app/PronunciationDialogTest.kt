@@ -102,9 +102,60 @@ class PronunciationDialogTest {
             }
             compose.onNodeWithText("Высота голоса и ритм").assertExists()
             compose.onNodeWithText("Достигнут предел", substring = true).assertExists()
+            assertTrue(spoken.isEmpty())
+            playModel()
+            compose.onNodeWithText("Удалось").assertDoesNotExist()
+            compose.onNodeWithText("С подсказкой").assertDoesNotExist()
             compose.onNodeWithText("Удалить запись").performScrollTo().performClick()
             compose.onNodeWithText("Высота голоса и ритм").assertDoesNotExist()
+            assertEquals(listOf("book"), spoken)
+            assertTrue(grades.isEmpty())
+        } finally { ShadowAudioRecord.clearSource() }
+    }
+
+    @Test fun localToneHintWaitsForRevealAndIsDeletedWithTheTake() {
+        shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
+        ShadowAudioRecord.setSource(object : ShadowAudioRecord.AudioRecordSource {
+            override fun readInShortArray(data: ShortArray, offset: Int, size: Int, blocking: Boolean): Int {
+                val n = minOf(16000 - offset, size)
+                for (i in 0 until n) {
+                    val j = offset + i
+                    data[offset + i] = if (j in 1600 until 11200)
+                        (7300 * sin(j * Math.PI / 40)).toInt().toShort() else 0
+                }
+                return n
+            }
+        })
+        try {
+            app.getSharedPreferences("kokoro", 0).edit().putString(Kokoro.key(Languages.CHINESE), "zf_xiaobei").apply()
+            compose.setContent {
+                MaterialTheme {
+                    PronunciationDialog("妈", "mā", null, "zh-CN", speaker, onClose = {},
+                        onSkip = {}, grade = { grades.add(it) })
+                }
+            }
+            compose.onNodeWithText("Записать").performScrollTo().performClick()
+            compose.waitUntil(5000) {
+                compose.onAllNodesWithText("Стоп · 1 / 12 с").fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText("Стоп ·", substring = true).performClick()
+            compose.waitUntil(5000) {
+                compose.onAllNodesWithText("Удалить запись").fetchSemanticsNodes().isNotEmpty()
+            }
+            val hint = hasText("Голос держится ровно", substring = true)
+            compose.onNode(hint).assertDoesNotExist()
+            compose.onNodeWithText("mā").assertDoesNotExist()
             assertTrue(spoken.isEmpty())
+            compose.onNodeWithText("Образец ·", substring = true).performScrollTo().performClick()
+            compose.waitUntil(5000) {
+                compose.onAllNodes(hint).fetchSemanticsNodes().isNotEmpty() &&
+                    compose.onAllNodes(hasText("Удалить запись") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText("Удалось").assertExists()
+            compose.onNodeWithText("Удалить запись").performScrollTo().performClick()
+            compose.onNode(hint).assertDoesNotExist()
+            compose.onNodeWithText("Удалось").assertDoesNotExist()
+            assertEquals(listOf("妈"), spoken)
             assertTrue(grades.isEmpty())
         } finally { ShadowAudioRecord.clearSource() }
     }
@@ -180,6 +231,67 @@ class PronunciationDialogTest {
         compose.onNodeWithText("На слух · 1 из 1", substring = true).assertExists()
         compose.onNodeWithText("Ещё задание").performClick()
         compose.onNodeWithText("ship").assertIsNotEnabled()
+    }
+
+    @Test fun deadlineWinsOverLateStopButAnEarlierTapIsPreserved() {
+        var now = 11999L
+        val early = PracticeMic { now }
+        early.finish()
+        now = 12000L
+        early.finish()
+        assertFalse(early.hitLimit(12000L, false))
+        assertTrue(early.hitLimit(12000L, true))
+        val expired = PracticeMic { now }
+        expired.finish()
+        assertTrue(expired.hitLimit(12000L, false))
+        now += 10
+        val late = PracticeMic { now }
+        late.finish()
+        assertTrue(late.hitLimit(12000L, false))
+    }
+
+    @Test fun japaneseTimingRunsAfterManualStopWithKokoroSelected() {
+        shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
+        val pair = SoundPair.drills("ja").first()
+        app.getSharedPreferences("kokoro", 0).edit()
+            .putString(Kokoro.key(Languages.JAPANESE), "jf_alpha").apply()
+        val pcm = ShortArray(16000) { i ->
+            val hz = when (i / 160) {
+                in 10..16 -> 5100
+                in 17..26, in 44..59 -> 200
+                else -> 0
+            }
+            (4200 * sin(2 * Math.PI * hz * i / 16000)).toInt().toShort()
+        }
+        ShadowAudioRecord.setSource(object : ShadowAudioRecord.AudioRecordSource {
+            override fun readInShortArray(data: ShortArray, offset: Int, size: Int, blocking: Boolean): Int {
+                val n = minOf(size, pcm.size - offset)
+                if (n <= 0) return 0
+                pcm.copyInto(data, offset, offset, offset + n)
+                return n
+            }
+        })
+        try {
+            compose.setContent {
+                MaterialTheme {
+                    PronunciationDialog(pair.a, pair.first, pair.b, Languages.JAPANESE.tag, speaker,
+                        onClose = {}, pair = pair)
+                }
+            }
+            compose.onNodeWithText("Образец · Kokoro · Alpha").assertExists()
+            compose.onNodeWithText("Записать").performScrollTo().performClick()
+            compose.waitUntil(5000) {
+                compose.onAllNodesWithText("Стоп · 1 / 12 с").fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText("Стоп ·", substring = true).performClick()
+            val cue = hasText("ближе к «きって»", substring = true)
+            compose.waitUntil(5000) { compose.onAllNodes(cue).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("Сравнить звуки пары").assertDoesNotExist()
+            assertTrue(spoken.isEmpty())
+            compose.onNodeWithText("Удалить запись").performScrollTo().performClick()
+            compose.onNode(cue).assertDoesNotExist()
+            assertTrue(grades.isEmpty())
+        } finally { ShadowAudioRecord.clearSource() }
     }
 
     @Test fun manuallyStoppedTakeCanBeDeletedWithoutLeavingCredit() {

@@ -52,6 +52,41 @@ class WritingAlternativesTest {
         }
     }
 
+    @Test fun allLessonPartnersAreComparedWithoutReplacingExistingGraphicCandidates() {
+        val groups = familyExamples.keys.groupBy { graph[it]!!.roles!!.phonetic }
+        for (members in groups.values) for (sign in members) {
+            val task = HanziDrill(HanziDrillType.ContextAudio, sign)
+            val candidates = writingAlternatives(task, sign, chinese, graph, emptySet())
+            assertTrue(sign, candidates.containsAll(members - sign))
+            assertFalse(sign, sign in candidates)
+            assertTrue(sign, candidates.size <= 14)
+            assertEquals(sign, candidates.distinct(), candidates)
+            val previous = (chinese.contrasts.filter { sign in it.signs }.flatMap { it.signs } +
+                graph.similarCandidates(sign, emptySet())).filterNot { it == sign }.distinct().take(14)
+            for (neighbour in previous) {
+                val ink = model(neighbour).medians
+                val active = writingAlternatives(task, sign, chinese, graph, emptySet(), ink)
+                assertTrue("$sign ← $neighbour", neighbour in active)
+                assertTrue(sign, active.size <= 14)
+            }
+            val target = model(sign)
+            val alternatives = candidates.map(::model)
+            val correct = WholeHanziMatcher.check(target.medians, target.medians)
+            assertNull(sign, writingConfusion(target, target.medians, correct, alternatives, chinese))
+            for (other in members - sign) {
+                val ink = model(other).medians
+                val result = WholeHanziMatcher.check(ink, target.medians)
+                val active = writingAlternatives(task, sign, chinese, graph, emptySet(), ink)
+                assertEquals("$sign ← $other", other, writingConfusion(target, ink, result, active.map(::model), chinese))
+                val choice = HandwritingCheck(HandwritingIssue.Confusion)
+                    .repair(sign, graph[sign], target.medians.indices.toList(), other) as HanziRepair.Choose
+                assertEquals(sign, choice.target.sign)
+                assertEquals(other, choice.alternative.sign)
+                assertFalse(sign in choice.target.gap || other in choice.target.gap)
+            }
+        }
+    }
+
     @Test fun aSlightOvershootDoesNotByItselfPenalizeARecognizableSign() {
         val alternative = model("天")
         val target = model("夫")

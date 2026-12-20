@@ -158,6 +158,7 @@ internal fun WordSheet(
     onMeaningOnly: ((String) -> Unit)? = null,
     onSelectiveReading: (() -> Unit)? = null,
 ) {
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_PAUSE) { speaker.stop() }
     androidx.compose.runtime.DisposableEffect(speaker, selection.block, selection.first, selection.last) {
         onDispose { speaker.stop() }
     }
@@ -446,7 +447,7 @@ internal fun WordSheet(
                 if (focus != null) DictionaryFocus(focus, hint, otherExample, compact = true)
                 if (aiChecking && userMeaning == null) Text("DeepSeek проверяет это слово…",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                speaker.message.takeIf { it.isNotEmpty() }?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                com.hanreader.app.CardVoiceStatus(speaker)
                 return@Column
             }
             val knownReason = when {
@@ -551,7 +552,7 @@ internal fun WordSheet(
                 }
             }
             status?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
-            speaker.message.takeIf { it.isNotEmpty() }?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            com.hanreader.app.CardVoiceStatus(speaker)
             phrase?.let { (range, phraseWord, meaning) ->
                 Panel(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {

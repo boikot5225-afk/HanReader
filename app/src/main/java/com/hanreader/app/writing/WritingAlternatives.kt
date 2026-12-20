@@ -7,6 +7,7 @@ internal fun writingAlternatives(
     script: WritingScript,
     graph: HanziComponents,
     familiar: Set<String>,
+    drawing: List<List<StrokePoint>>? = null,
 ): List<String> {
     val skill = task.type.skill
     if (skill != HanziSkill.Memory && !(script == WritingScript.CHINESE && skill == HanziSkill.Dictation)) {
@@ -18,7 +19,21 @@ internal fun writingAlternatives(
     } else {
         (task.contrast ?: script.contrasts.firstOrNull { sign in it.signs })?.signs.orEmpty()
     }
-    return (curated + graph.similarCandidates(sign, familiar)).filterNot { it == sign }.distinct().take(14)
+    val standard = (curated + graph.similarCandidates(sign, familiar)).filterNot { it == sign }.distinct().take(14)
+    if (script != WritingScript.CHINESE || sign !in familyExamples) return standard
+    // Lesson partners may be outside the graphic search's ±1 stroke window (e.g. 妈 and 蚂).
+    // A shared phonetic only proposes a comparison, never a mark. Once the ink is available,
+    // make room for ordinary graphic neighbours by dropping impossible stroke counts first.
+    val part = graph[sign]?.roles?.phonetic ?: return standard
+    val partners = graph.phoneticFamily(part, familiar).map { it.sign }
+        .filter { it != sign && it in familyExamples }.take(7)
+    val ranked = (curated + partners + standard).filterNot { it == sign }.distinct()
+    if (drawing == null || ranked.size <= 14) return ranked.take(14)
+    val possible = WholeHanziMatcher.possibleStrokeCounts(drawing)
+    return ranked.filter { candidate ->
+        val count = graph[candidate]?.strokeComponents?.size ?: 0
+        count == 0 || count in possible
+    }.take(14)
 }
 
 internal fun writingConfusion(

@@ -11,6 +11,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import kotlinx.coroutines.delay
 
 @Composable
@@ -34,6 +36,10 @@ internal fun SkillExercise(
     var playbackFailed by remember { mutableStateOf(false) }
     var submitted by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) {
+        speaker.stop()
+        waiting = false
+    }
     DisposableEffect(speaker) {
         speaker.stop()
         onDispose { speaker.stop() }
@@ -65,10 +71,10 @@ internal fun SkillExercise(
                         if (success) heard = true else playbackFailed = true
                     }
                 }) { Text(when { waiting -> "Воспроизведение…"; heard -> "Послушать ещё раз"; else -> "Прослушать" }) }
-                if (!speaker.readyFor(card.language) || playbackFailed || speaker.message.isNotBlank()) {
+                if (!speaker.readyFor(card.language) || playbackFailed) {
                     Text(speaker.message.ifBlank { "Озвучка недоступна. Можно пропустить без оценки." },
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+                } else CardVoiceStatus(speaker)
             } else {
                 Text(if (recall) card.translation else checkNotNull(task.gap),
                     fontFamily = WordFont, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
@@ -103,6 +109,7 @@ internal fun SkillExercise(
                     textAlign = TextAlign.Center)
                 if (!audio) SpeakButton(if (phrase == null) "Слово" else "Выражение", { speaker.speak(phrase ?: card.word, card.language) })
                 task.sentence?.let { sentence -> SpeakButton("Фраза", { speaker.speak(sentence, card.language) }) }
+                if (!audio) CardVoiceStatus(speaker)
                 Text("Оценка относится только к этому навыку.", style = MaterialTheme.typography.bodySmall)
             }
         }

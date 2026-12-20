@@ -25,30 +25,36 @@ internal class HanziSentenceExamples(
         rows.distinctBy { ReadingExamples.textKey(it.sentence) }.associateBy { ReadingExamples.textKey(it.sentence) }
     }
 
+    fun hasText(card: WordCard) = card.example.isNotBlank() || saved[card.id]?.any { it.example.isNotBlank() } == true
+
     fun exercise(sign: String, card: WordCard, shortOnly: Boolean = false): HanziSentenceExercise? {
-        val script = WritingScript.forLanguage(card.language) ?: return null
+        val exercises = candidates(sign, card, shortOnly)
+        val preferred = exercises.filter { it.source != null }.ifEmpty { exercises }
+        if (preferred.isEmpty()) return null
+        return preferred[Math.floorMod(card.writingSuccessfulReviews, preferred.size)]
+    }
+
+    /** The second sentence or an alternate example may still be new even when the first was shown. */
+    fun candidates(sign: String, card: WordCard, shortOnly: Boolean): List<HanziSentenceExercise> {
+        val script = WritingScript.forLanguage(card.language) ?: return emptyList()
         val word = card.word.trim()
-        if (sign.studySigns().singleOrNull() != sign || sign !in word) return null
-        val examples = saved[card.id].orEmpty().ifEmpty {
-            listOf(CardExample(cardId = card.id, example = card.example, exampleTranslation = card.exampleTranslation))
-        }
+        if (sign !in word || sign.studySigns().singleOrNull() != sign) return emptyList()
+        val examples = saved[card.id].orEmpty() +
+            CardExample(cardId = card.id, example = card.example, exampleTranslation = card.exampleTranslation)
         val sources = bookSources[card.id].orEmpty()
         val gloss = card.translation.trim().takeUnless { sign in it }.orEmpty()
-        val exercises = examples.asSequence().mapNotNull { example ->
+        return examples.asSequence().distinctBy { ReadingExamples.textKey(it.example) }.flatMap { example ->
             val source = sources[ReadingExamples.textKey(example.example)]
-            SENTENCES.findAll(example.example).map { it.value.trim() }.firstNotNullOfOrNull { sentence ->
-                if (shortOnly && sentence.length > SHORT_LIMIT) return@firstNotNullOfOrNull null
-                val gap = findGap(sentence, word, sign, script) ?: return@firstNotNullOfOrNull null
+            SENTENCES.findAll(example.example).mapNotNull { match ->
+                val sentence = match.value.trim()
+                if (shortOnly && sentence.length > SHORT_LIMIT) return@mapNotNull null
+                val gap = findGap(sentence, word, sign, script) ?: return@mapNotNull null
                 val meaning = example.exampleTranslation.trim().takeIf {
                     sentence == example.example.trim() && it.isNotBlank() && sign !in it
                 } ?: gloss
                 HanziSentenceExercise(sentence, gap, meaning, source)
             }
-        }.toList()
-        val candidates = exercises.filter { shortOnly || it.source != null }.ifEmpty { exercises }
-            .distinctBy { ReadingExamples.textKey(it.sentence) }
-        if (candidates.isEmpty()) return null
-        return candidates[Math.floorMod(card.writingSuccessfulReviews, candidates.size)]
+        }.sortedByDescending { it.source != null }.distinctBy { ReadingExamples.textKey(it.sentence) }.toList()
     }
 
     private fun findGap(sentence: String, word: String, sign: String, script: WritingScript): IntRange? {

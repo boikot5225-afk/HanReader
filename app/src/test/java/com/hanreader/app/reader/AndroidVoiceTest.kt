@@ -13,6 +13,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.test.core.app.ApplicationProvider
 import com.hanreader.app.AutoSpeechMode
 import com.hanreader.app.Speaker
+import com.hanreader.app.SpeechAnalysis
 import com.hanreader.app.lang.Languages
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -72,9 +73,7 @@ class AndroidVoiceTest {
             val clips = voices.mapIndexed { index, voice ->
                 val key = MessageDigest.getInstance("SHA-256").digest("$voice|$text".toByteArray())
                 val file = File(folder, key.joinToString("") { "%02x".format(it) })
-                val bytes = ByteArray(64) { index.toByte() }
-                "RIFF".toByteArray().copyInto(bytes)
-                "WAVE".toByteArray().copyInto(bytes, 8)
+                val bytes = SpeechAnalysis.wav(ShortArray(32) { (index + 1).toShort() })
                 file.writeBytes(bytes)
                 bytes
             }

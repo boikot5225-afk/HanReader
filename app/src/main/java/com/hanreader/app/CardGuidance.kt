@@ -102,6 +102,7 @@ internal fun StudyAgainScreen(review: StudyAgain, speaker: Speaker, onContinue: 
     val gap = review.outcome.retryGap
     Column(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Overline(if (repeated) "Переучивание" else "Закрепление")
+        CardVoiceStatus(speaker)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(card.word, style = MaterialTheme.typography.headlineLarge, fontFamily = WordFont)
             if (card.reading.isNotBlank()) Text(card.reading)
@@ -113,7 +114,7 @@ internal fun StudyAgainScreen(review: StudyAgain, speaker: Speaker, onContinue: 
                 clip != null -> ""
                 else -> review.example.exampleTranslation
             }
-            if (sentence.isNotBlank() && sentence != card.word) {
+            if (hasVoiceExample(card.word, sentence)) {
                 Text(sentence, fontFamily = WordFont, style = MaterialTheme.typography.titleMedium)
                 if (translation.isNotBlank()) Text(translation)
                 SpeakButton("Фраза", { speaker.speak(sentence, card.language) })

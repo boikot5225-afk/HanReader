@@ -77,4 +77,29 @@ class ReviewQueueTest {
         assertEquals(0, plan.introducedToday)
         assertEquals(listOf(2L), plan.due.map { it.id })
     }
+
+    @Test fun writingEligibilityPrecedesTheNewWordCutoffButKeepsTheSharedIntroductionCount() {
+        val cards = listOf(card(1, 31_000L), card(2, 10_000L), card(3), card(4), card(5))
+        val plan = ReviewQueue.build(cards, ReviewMode.WRITING, now, today, dailyLimit = 2) {
+            it.id != 1L && it.id != 3L
+        }
+        assertEquals(1, plan.introducedToday)
+        assertEquals(1, plan.remainingNew)
+        assertEquals(2, plan.unseenTotal)
+        assertEquals(listOf(2L, 4L), plan.due.map { it.id })
+        for (mode in ReviewMode.entries) {
+            val ordinary = ReviewQueue.build(cards, mode, now, today, dailyLimit = 2)
+            assertEquals(listOf(1L, 2L, 3L), ordinary.due.map { it.id })
+        }
+    }
+
+    @Test fun fallbackUsesOnlySpareNewSlotsWithoutReorderingDueReviews() {
+        val cards = listOf(card(1, 10_000L), card(2), card(3), card(4), card(5))
+        fun ordered(limit: Int) = ReviewQueue.build(cards, ReviewMode.WRITING, now, today, dailyLimit = limit,
+            preferredNew = { it.id == 3L || it.id == 5L }).due.map { it.id }
+        assertEquals(listOf(1L), ordered(0))
+        assertEquals(listOf(1L, 3L, 5L), ordered(2))
+        assertEquals(listOf(1L, 3L, 5L, 2L), ordered(3))
+        assertEquals(listOf(1L, 3L, 5L, 2L, 4L), ordered(10))
+    }
 }

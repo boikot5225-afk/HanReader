@@ -252,6 +252,7 @@ fun LexiconScreen(vm: LexiconViewModel = viewModel(), reader: ReaderViewModel = 
                     ReviewQueue.build(studyCards, ReviewMode.WRITING, now, dailyLimit = settings.dailyNewWords).due,
                     speaker,
                     settings.autoSpeech,
+                    dailyNewLimit = settings.dailyNewWords,
                 ) { card, remembered ->
                     vm.rate(card, remembered, ReviewMode.WRITING)
                     now = System.currentTimeMillis()

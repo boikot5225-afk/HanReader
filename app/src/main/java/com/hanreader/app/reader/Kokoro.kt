@@ -7,10 +7,18 @@ import com.hanreader.app.ai.AmautaDevice
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.security.MessageDigest
 import org.json.JSONObject
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 internal object Kokoro {
     private val catalogue = mapOf(
@@ -145,41 +153,14 @@ internal object Kokoro {
         }
     }
 
-    private fun synthesize(context: Context, voice: String, text: String,
-                           file: File, folder: File, live: () -> Boolean): ByteArray {
+    private suspend fun synthesize(context: Context, voice: String, text: String,
+                                   file: File, folder: File, live: () -> Boolean): ByteArray {
         val token = AmautaDevice.token(context) ?: throw Failure("подключи устройство к серверу Amauta")
         check(live())
         val connection = URL(AmautaDevice.BASE + "/speech").openConnection() as HttpURLConnection
-        val bytes = try {
-            connection.instanceFollowRedirects = false
-            connection.useCaches = false
-            connection.connectTimeout = 6000
-            connection.readTimeout = 85000
-            connection.requestMethod = "POST"
-            connection.doOutput = true
-            connection.setRequestProperty("Authorization", "Bearer $token")
-            connection.setRequestProperty("Content-Type", "application/json")
-            val payload = JSONObject().put("voice",voice).put("text",text).toString().toByteArray()
-            connection.setFixedLengthStreamingMode(payload.size)
-            check(live())
-            connection.outputStream.use { it.write(payload) }
-            val code = connection.responseCode
-            if (code != 200) throw httpError(code)
-            if (connection.contentType?.startsWith("audio/wav") != true) throw Failure("сервер не вернул WAV")
-            val out = java.io.ByteArrayOutputStream()
-            connection.inputStream.use { input ->
-                val buf = ByteArray(16384)
-                while (true) {
-                    val n = input.read(buf)
-                    if (n < 0) break
-                    check(live() && out.size() + n <= 5000000)
-                    out.write(buf, 0, n)
-                }
-            }
-            out.toByteArray().also {
-                if (!validAudio(it)) throw Failure("повреждённая аудиозапись")
-            }
-        } finally { connection.disconnect() }
+        connection.setRequestProperty("Authorization", "Bearer $token")
+        val payload = JSONObject().put("voice", voice).put("text", text).toString().toByteArray()
+        val bytes = download(connection, payload, live)
         if (live()) runCatching {
             val tmp = File.createTempFile("download-", ".tmp", folder)
             try { tmp.writeBytes(bytes); tmp.renameTo(file) } finally { tmp.delete() }
@@ -192,7 +173,69 @@ internal object Kokoro {
         return bytes
     }
 
-    internal fun validAudio(bytes: ByteArray): Boolean =
-        bytes.size in 45..5_000_000 && String(bytes, 0, 4, Charsets.US_ASCII) == "RIFF" &&
-            String(bytes, 8, 4, Charsets.US_ASCII) == "WAVE"
+    internal suspend fun download(connection: HttpURLConnection, payload: ByteArray,
+                                  live: () -> Boolean): ByteArray = withContext(Dispatchers.IO) {
+        // A blocking responseCode/read doesn't observe Job cancellation. Close the socket
+        // from another IO thread so the next card can acquire the single gateway slot.
+        val closer = launch(start = CoroutineStart.UNDISPATCHED) {
+            try { awaitCancellation() } finally { runCatching { connection.disconnect() } }
+        }
+        try {
+            connection.instanceFollowRedirects = false
+            connection.useCaches = false
+            connection.connectTimeout = 6000
+            connection.readTimeout = 85000
+            connection.requestMethod = "POST"
+            connection.doOutput = true
+            connection.setRequestProperty("Content-Type", "application/json")
+            connection.setFixedLengthStreamingMode(payload.size)
+            fun checkActive() {
+                ensureActive()
+                check(live())
+            }
+            checkActive()
+            connection.outputStream.use {
+                checkActive()
+                it.write(payload)
+            }
+            checkActive()
+            val code = connection.responseCode
+            if (code != 200) throw httpError(code)
+            checkActive()
+            if (connection.contentType?.startsWith("audio/wav") != true) throw Failure("сервер не вернул WAV")
+            val out = java.io.ByteArrayOutputStream()
+            checkActive()
+            connection.inputStream.use { input ->
+                val buf = ByteArray(16384)
+                while (true) {
+                    checkActive()
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    check(out.size() + n <= 5000000)
+                    out.write(buf, 0, n)
+                }
+            }
+            out.toByteArray().also {
+                if (!validAudio(it)) throw Failure("повреждённая аудиозапись")
+            }
+        } catch (e: Exception) {
+            ensureActive() // A cancelled socket must not trigger a retry or Android fallback.
+            throw e
+        } finally { closer.cancel() }
+    }
+
+    // The gateway writes a canonical 44-byte header and 16-bit mono PCM.
+    // A truncated or entirely silent file must not keep "playing" from cache.
+    internal fun validAudio(bytes: ByteArray): Boolean {
+        if (bytes.size !in 46..5_000_000 || bytes.size % 2 != 0) return false
+        val data = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        val rate = data.getInt(24)
+        if ((rate != 16000 && rate != 24000) || data.getInt(28) != rate * 2 || data.getShort(32).toInt() != 2) return false
+        if (String(bytes, 0, 4, Charsets.US_ASCII) != "RIFF" || data.getInt(4) != bytes.size - 8 ||
+            String(bytes, 8, 8, Charsets.US_ASCII) != "WAVEfmt " || data.getInt(16) != 16 ||
+            data.getShort(20).toInt() != 1 || data.getShort(22).toInt() != 1 ||
+            data.getShort(34).toInt() != 16 || String(bytes, 36, 4, Charsets.US_ASCII) != "data" ||
+            data.getInt(40) != bytes.size - 44) return false
+        return (44 until bytes.size).any { bytes[it].toInt() != 0 }
+    }
 }

@@ -19,13 +19,8 @@ internal object PhoneContrast {
         "west" to "vest" -> Focus("Начальные /w/ и /v/", 0, 34)
         "cap" to "cab" -> Focus("Гласная и окончание /p/ или /b/", 28, 100, Cue.RHYTHM)
         "pero" to "perro" -> Focus("Середина слова · /ɾ/ и /r/", 26, 76, Cue.RHYTHM)
-        "papa" to "papá" -> Focus("Ударение в двух слогах", 0, 100, Cue.RHYTHM)
         "caña" to "cana" -> Focus("Середина слова · /ɲ/ и /n/", 32, 76)
         "pala" to "para" -> Focus("Середина слова · /l/ и /ɾ/", 30, 76)
-        "きて" to "きって" -> Focus("Смычка перед /t/", 12, 76, Cue.RHYTHM)
-        "おばさん" to "おばあさん" -> Focus("Долгота /a/", 18, 72, Cue.RHYTHM)
-        "ビル" to "ビール" -> Focus("Долгота /i/", 0, 78, Cue.RHYTHM)
-        "かこ" to "かんこ" -> Focus("Носовая мора ん", 20, 76, Cue.RHYTHM)
         "妈" to "麻" -> Focus("Первый и второй тон", 0, 100, Cue.TONE)
         "买" to "卖" -> Focus("Третий и четвёртый тон", 0, 100, Cue.TONE)
         "八" to "趴" -> Focus("Придыхание в начале слога", 0, 35, Cue.ASPIRATION)
@@ -93,6 +88,13 @@ internal object PhoneContrast {
         val a = abs(mine - first)
         val b = abs(mine - secondDelay)
         if (mine == 2 || min(a, b) > 2 || a == b) return unclear
+        // A cropped aspirated onset can give the same first pitch frame
+        // as bā. Do not label it bā when a burst of noise is still visible.
+        if (a < b) {
+            val s = DrillSignal.extract(clips.first().samples) ?: return unclear
+            val onset = s.indices.firstOrNull { s.level[it] > 0.35 && s.roughness[it] < 0.75 } ?: return unclear
+            if ((0 until onset).any { s.level[it] > 0.05 && s.roughness[it] > 0.85 }) return unclear
+        }
         val closer = if (a < b) pair.a else pair.b
         val target = if (second) pair.b else pair.a
         val cue = if (target == pair.b) "Сравни выдох на ладони в pā и bā." else "В bā выдох слабее, чем в pā."
@@ -176,7 +178,7 @@ internal object PhoneContrast {
         return listOf(part.label, "$description · ближе к образцу «$closer».")
     }
 
-    private fun power(signal: DoubleArray, coefficient: Double): Double {
+    internal fun power(signal: DoubleArray, coefficient: Double): Double {
         var previous = 0.0
         var earlier = 0.0
         for (sample in signal) {
@@ -248,7 +250,7 @@ internal object PhoneContrast {
             "妈" -> abs(change) < 1.6 && notes.max() - notes.min() < 3.5
             "麻" -> change > 1.8
             "买" -> min(notes.take(3).average(), notes.takeLast(3).average()) > middle + 1.4
-            "卖" -> change < -2.0
+            "卖" -> change < -2.0 && middle - notes.takeLast(3).average() > 1.0
             else -> false
         }
     }
@@ -256,9 +258,7 @@ internal object PhoneContrast {
     // Compare trajectories in semitones relative to each speaker's median.
     // Ignore unvoiced portions but never infer a contour from a few isolated frames.
     private fun pitchProfile(trace: VoiceTrace): DoubleArray? {
-        val notes = trace.pitch.filterNotNull()
-        if (notes.size < 8 || notes.size * 2 < trace.pitch.size ||
-            notes.zipWithNext().any { (x, y) -> abs(x - y) > 8 }) return null
+        val notes = LocalContrast.pitchTrack(trace.pitch) ?: return null
         return DoubleArray(BINS) { bin ->
             val start = bin * notes.size / BINS
             val end = maxOf(start + 1, (bin + 1) * notes.size / BINS)

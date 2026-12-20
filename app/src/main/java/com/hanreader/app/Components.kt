@@ -30,7 +30,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -100,6 +102,17 @@ fun SpeakButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifie
         Spacer(Modifier.width(8.dp))
         Text(label)
     }
+}
+
+@Composable
+internal fun CardVoiceStatus(speaker: Speaker, modifier: Modifier = Modifier) {
+    val text = speaker.status
+    if (text.isNotBlank()) Text(
+        text,
+        modifier = modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        color = if (speaker.preparing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        style = MaterialTheme.typography.bodySmall
+    )
 }
 
 /** Main dark call-to-action. */

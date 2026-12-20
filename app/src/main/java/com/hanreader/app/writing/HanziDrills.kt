@@ -63,8 +63,10 @@ internal data class HanziDrill(
     val vocabulary: WordCard? = null,
     // A repeated word may contain signs that were already correct on the first attempt.
     val recoveryTargets: Set<String> = emptySet(),
+    private val transferWindow: Int? = null,
 ) {
     val recheck: Boolean get() = retry != null
+    val transferDay: Int? get() = transferWindow?.takeUnless { recheck || modelWasShown }
     val required: List<Int> get() = answer.indices.filterNot { it in given }
     /** The task draws [part] inside the sign, with the other components shown on the pad. */
     val inPlace: Boolean get() = part != null && (type == HanziDrillType.Layout || type == HanziDrillType.MissingPart)
@@ -121,26 +123,33 @@ internal class HanziDrills(
             hasStrokes(sign) &&
                 profiles[sign]?.let { it.difficult && it.skill(HanziSkill.Memory).let { p -> p.attempts > 0 && p.due <= now } } == true
         }
-        val selected = if (adaptive && delayed >= focus) dueWords.filter { it.introducedAt != 0L } else dueWords
+        val selected = dueWords.filterNot {
+            it.recognitionOnly(script, profiles) || adaptive && delayed >= focus && it.introducedAt == 0L
+        }
+        val planned = if (adaptive) daily(profiles, cards, now, parts, focus, sentences)
+            else plainDaily(profiles, cards, now, sentences, focus)
+        // A card, analysis or audio prompt can show the very sign we wanted to check later.
+        val transfers = planned.filter { it.transferDay != null }
+        val checked = transfers.map { it.subject }.toSet()
         val contextual = selected.asSequence().filter { adaptive && it.introducedAt != 0L }.mapNotNull { card ->
             card.word.studySigns().firstNotNullOfOrNull { sign ->
-                if (profiles[sign]?.goal == HanziGoal.Recognize ||
+                if (sign in checked || profiles[sign]?.goal == HanziGoal.Recognize ||
                     profiles[sign]?.stage !in setOf(LearningStage.Consolidating, LearningStage.Mastered)) null
                 else sentenceUse(sign, card, sentences, profiles[sign])
             }
         }.distinctBy { it.subject }.take(if (long) 1 else 2).toList()
         val covered = contextual.map { it.subject }.toSet()
-        val planned = if (adaptive) daily(profiles, cards, now, parts, focus, sentences) else plainDaily(profiles, cards, now)
         val wordSigns = selected.flatMap { it.word.studySigns() }.toSet()
         val extras = (contextual + planned.filterNot {
-            it.type == HanziDrillType.SentenceUse && it.subject in covered ||
+            it.transferDay != null || it.type == HanziDrillType.SentenceUse && it.subject in covered ||
                 adaptive && it.subject in wordSigns && it.type in setOf(HanziDrillType.Study, HanziDrillType.Copy,
                     HanziDrillType.Memory, HanziDrillType.Construct)
         })
-            .take(if (long) MAX_EXTRAS / 2 else MAX_EXTRAS).iterator()
+            .take((if (long) MAX_EXTRAS / 2 else MAX_EXTRAS) - transfers.size).iterator()
         val introduced = mutableSetOf<String>()
         val totals = if (adaptive) profiles.values.methodTotals() else emptyMap()
         return buildList {
+            addAll(transfers)
             for ((i, card) in selected.withIndex()) {
                 val written = script.wordAnswer(card.word)
                 val signs = written?.first ?: card.word.studySigns()
@@ -148,7 +157,8 @@ internal class HanziDrills(
                 val given = written?.second.orEmpty() + signs.indices.filter { profiles[signs[it]]?.goal == HanziGoal.Recognize }
                 val drawable = handwriting && given.size < signs.size &&
                     signs.indices.all { it in given || hasStrokes(signs[it]) }
-                val task = HanziDrill(HanziDrillType.SavedWord, signs.firstOrNull { it.studySigns().isNotEmpty() } ?: signs.firstOrNull().orEmpty(),
+                val subject = signs.indices.firstOrNull { it !in given }?.let { signs[it] }.orEmpty()
+                val task = HanziDrill(HanziDrillType.SavedWord, subject,
                     answer = if (drawable) signs else emptyList(), card = card, given = if (drawable) given else emptySet())
                 if (adaptive && drawable && task.required.any { signs[it].studySigns().isNotEmpty() }) {
                     addAll(wordSteps(task, profiles, introduced, parts, totals))
@@ -187,15 +197,15 @@ internal class HanziDrills(
             val preferred = if (target?.region != null) target else profile.preferred(options, totals)
             (preferred ?: options.firstOrNull())?.let(::add)
             if (required.size > 1) {
-                val clue = listOf(card.word.replace(sign, "□"), card.reading, card.translation)
-                    .filter(String::isNotBlank).joinToString(" · ")
-                add(HanziDrill(HanziDrillType.WordUse, sign, clue = clue, audio = card.word, wordLevel = WordLevel.Sign, vocabulary = card))
+                val gap = HanziDrill(HanziDrillType.WordUse, sign, audio = card.word, wordLevel = WordLevel.Sign, vocabulary = card)
+                add(gap.copy(clue = gap.maskedWordClue(card, includeReading = true)))
             }
         }
         val fragile = required.any { profiles[it]?.stage in setOf(LearningStage.New, LearningStage.Learning) ||
             profiles[it]?.correction != null }
         val context = card.example.takeIf { it.length <= HanziSentenceExamples.SHORT_LIMIT && !fragile }
             ?.let { WritingExercise.cloze(it, card.word, card.language) }
+            ?.takeIf { task.hideAnswers(it) == it }
             ?.takeIf { script.signsOf(it).isNotEmpty() }
         val level = when {
             card.writingSuccessfulReviews == 0 && required.size == 1 -> WordLevel.Sign
@@ -208,11 +218,15 @@ internal class HanziDrills(
             prerequisites = prerequisites))
     }
 
-    private fun plainDaily(profiles: Map<String, HanziProfile>, cards: List<WordCard>, now: Long): List<HanziDrill> =
-        writingTargets(profiles, cards).asSequence().filter { hasStrokes(it) }
+    private fun plainDaily(profiles: Map<String, HanziProfile>, cards: List<WordCard>, now: Long,
+        sentences: HanziSentenceExamples, focus: Int): List<HanziDrill> {
+        val targets = writingTargets(profiles, cards).filter { hasStrokes(it) }.associateWith { profiles.getValue(it) }
+        val transfers = transferChecks(targets, cards, now, sentences, focus)
+        return transfers + targets.keys.asSequence().filter { sign -> transfers.none { it.subject == sign } }
             .filter { profiles.getValue(it).skill(HanziSkill.Memory).due <= now }
-            .sortedBy { profiles.getValue(it).skill(HanziSkill.Memory).due }.take(12)
+            .sortedBy { profiles.getValue(it).skill(HanziSkill.Memory).due }.take(12 - transfers.size)
             .map { HanziDrill(HanziDrillType.Memory, it) }.toList()
+    }
 
     /** Kana have no component entry; their strokes are in the same archive. */
     private fun hasStrokes(sign: String) = data[sign] != null || script == WritingScript.JAPANESE && Kana.clue(sign) != null
@@ -456,23 +470,146 @@ internal class HanziDrills(
     }
 
     fun wordUse(sign: String, cards: List<WordCard>): List<HanziDrill> = cards.asSequence().filter {
-        it.word != sign && sign in it.word && it.translation.isNotBlank()
-    }.distinctBy { it.word }.take(8).map {
-        HanziDrill(HanziDrillType.WordUse, sign, vocabulary = it, clue = "${it.word.replaceFirst(sign, "□")} · ${it.translation}")
+        sign.isNotBlank() && it.word != sign && sign in it.word && it.translation.isNotBlank()
+    }.distinctBy { it.word }.take(8).map { card ->
+        val gap = HanziDrill(HanziDrillType.WordUse, sign, vocabulary = card)
+        gap.copy(clue = gap.maskedWordClue(card, includeReading = false))
     }.toList()
+
+    private fun shortOnly(profile: HanziProfile?): Boolean = profile != null &&
+        (profile.skill(HanziSkill.Memory).successes < 2 || profile.correction != null || profile.difficult)
 
     fun sentenceUse(sign: String, card: WordCard, examples: HanziSentenceExamples,
         profile: HanziProfile? = null): HanziDrill? {
-        if (!hasStrokes(sign) || WritingScript.forLanguage(card.language) != script) return null
-        val shortOnly = profile != null && (profile.skill(HanziSkill.Memory).successes < 2 ||
-            profile.correction != null || profile.difficult)
-        return examples.exercise(sign, card, shortOnly)?.let {
+        if (profile?.goal == HanziGoal.Recognize || !hasStrokes(sign) || WritingScript.forLanguage(card.language) != script) return null
+        return examples.exercise(sign, card, shortOnly(profile))?.let {
             HanziDrill(HanziDrillType.SentenceUse, sign, sentence = it, vocabulary = card)
         }
     }
 
-    fun dictation(cards: List<WordCard>): List<HanziDrill> = if (script == WritingScript.JAPANESE) japaneseDictation(cards)
-    else cards.distinctBy { it.word }.flatMap { card ->
+    private fun contexts(sign: String, cards: List<WordCard>, examples: HanziSentenceExamples,
+        profile: HanziProfile?): Sequence<HanziDrill> {
+        if (script != WritingScript.CHINESE || !hasStrokes(sign) || profile?.goal == HanziGoal.Recognize) return emptySequence()
+        return cards.asSequence().filter { sign in it.word && WritingScript.forLanguage(it.language) == script }
+            .flatMap { card -> examples.candidates(sign, card, shortOnly(profile)).asSequence().map { example ->
+                HanziDrill(HanziDrillType.SentenceUse, sign, sentence = example, vocabulary = card)
+            } }
+    }
+
+    /** The sound is the whole phrase. One gap, one handwritten character, no visible candidates. */
+    fun meaningDictation(sign: String, cards: List<WordCard>, examples: HanziSentenceExamples,
+        profile: HanziProfile? = null): List<HanziDrill> {
+        if (script != WritingScript.CHINESE || !hasStrokes(sign) || profile?.goal == HanziGoal.Recognize) return emptyList()
+        val prompts = contexts(sign, cards, examples, profile).ifEmpty {
+            defaultMeaningExercises(sign).asSequence().map { HanziDrill(HanziDrillType.SentenceUse, sign, sentence = it) }
+        }
+        return prompts.distinctBy { it.sentence!!.sentence.writingContextId() }.take(8)
+            .sortedBy { it.sentence!!.sentence.writingContextId() in profile?.practice?.recentContexts.orEmpty() }
+            .take(5).map { it.asMeaningDictation() }.toList()
+    }
+
+    private fun HanziDrill.asMeaningDictation(): HanziDrill {
+        val exercise = requireNotNull(sentence)
+        return copy(type = HanziDrillType.ContextAudio, audio = exercise.sentence, clue = exercise.masked)
+    }
+
+    /** A profile alone would give away every answer. Mix its phrases with homophones. */
+    fun contrastDictation(sign: String, cards: List<WordCard>, examples: HanziSentenceExamples,
+        profiles: Map<String, HanziProfile>): List<HanziDrill> {
+        val base = meaningDictation(sign, cards, examples, profiles[sign])
+        if (base.isEmpty()) return base
+        val others = meaningContrasts.firstOrNull { sign in it }?.studySigns().orEmpty().filter { it != sign }
+        return (base.take(3) + others.flatMap { other ->
+            meaningDictation(other, cards, examples, profiles[other]).take(2)
+        }).distinctBy { it.sentence!!.sentence.writingContextId() }.shuffled()
+    }
+
+    /** Vary the starting card, prefer fresh prompts and use each sentence once. Index only the
+     * examples of this card: a book lesson cannot pull in a similarly named word from elsewhere. */
+    fun meaningRound(cards: List<WordCard>, examples: HanziSentenceExamples, profiles: Map<String, HanziProfile>,
+        fromBook: Boolean, random: Random = Random.Default): List<HanziDrill> {
+        if (script != WritingScript.CHINESE) return emptyList()
+        val selected = mutableListOf<HanziDrill>()
+        val spare = mutableListOf<HanziDrill>()
+        val used = mutableSetOf<String>()
+        val tested = mutableSetOf<String>()
+        val offset = if (cards.isEmpty()) 0 else random.nextInt(cards.size)
+        for (index in cards.indices) {
+            val card = cards[(index + offset) % cards.size]
+            if (!examples.hasText(card)) continue
+            for (sign in card.word.studySigns().distinct().shuffled(random)) {
+                val profile = profiles[sign]
+                val prompts = contexts(sign, listOf(card), examples, profile).take(10).toList()
+                for (task in prompts.shuffled(random)) {
+                    val id = task.sentence!!.sentence.writingContextId()
+                    if (id in used) continue
+                    if (sign in tested || id in profile?.practice?.recentContexts.orEmpty()) {
+                        if (spare.size < 40) spare.add(task)
+                        continue
+                    }
+                    used.add(id)
+                    tested.add(sign)
+                    selected.add(task.asMeaningDictation())
+                    if (selected.size == 10) return selected
+                }
+            }
+        }
+        for (task in spare.sortedBy { it.subject in tested }) {
+            if (used.add(task.sentence!!.sentence.writingContextId())) selected.add(task.asMeaningDictation())
+            if (selected.size == 10) return selected
+        }
+        if (!fromBook) for (sign in listOf("晴", "情", "请", "清", "睛", "猜", "在", "再", "带", "戴")) {
+            if (sign in tested || profiles[sign]?.goal == HanziGoal.Recognize || !hasStrokes(sign)) continue
+            val prompt = defaultMeaningExercises(sign).shuffled(random).firstOrNull { used.add(it.sentence.writingContextId()) }
+                ?: continue
+            selected.add(HanziDrill(HanziDrillType.SentenceUse, sign, sentence = prompt).asMeaningDictation())
+            if (selected.size == 10) break
+        }
+        return selected
+    }
+
+    /** Reserve the first independent attempt in the existing retention windows. Never call a
+     * repeated sentence a transfer check or bring the ordinary interval forward. */
+    private fun transferChecks(targets: Map<String, HanziProfile>, cards: List<WordCard>, now: Long,
+        examples: HanziSentenceExamples, limit: Int): List<HanziDrill> {
+        if (script != WritingScript.CHINESE || cards.isEmpty() || limit <= 0) return emptyList()
+        val eligible = targets.filterValues { state ->
+            state.practice.independent && !state.practice.recallBeforeModel && state.skill(HanziSkill.Memory).due <= now &&
+                state.stage >= LearningStage.Consolidating && writingCheckpoint(state.practice.lastExposure, now) in setOf(1, 7)
+        }
+        if (eligible.isEmpty()) return emptyList()
+        val bySign = mutableMapOf<String, MutableList<WordCard>>()
+        for (card in cards) for (sign in card.word.studySigns().distinct()) {
+            if (sign in eligible) bySign.getOrPut(sign) { mutableListOf() }.add(card)
+        }
+        val previouslyShown = mutableSetOf<String>()
+        return buildList {
+            for ((sign, state) in eligible.entries.sortedBy { it.value.practice.lastExposure }) {
+                if (sign in previouslyShown) continue
+                val day = writingCheckpoint(state.practice.lastExposure, now)
+                val next = contexts(sign, bySign[sign].orEmpty(), examples, state).firstOrNull {
+                    it.sentence!!.sentence.writingContextId() !in state.practice.recentContexts
+                } ?: continue
+                add(next.copy(transferWindow = day))
+                // Do not expose the next answer in a preceding prompt or its feedback.
+                val sentence = requireNotNull(next.sentence)
+                previouslyShown += (sentence.sentence + sentence.meaning + sentence.bookTitle.orEmpty()).studySigns()
+                if (size >= limit) break
+            }
+        }
+    }
+
+    fun dictation(cards: List<WordCard>, profiles: Map<String, HanziProfile> = emptyMap()): List<HanziDrill> {
+        val tasks = if (script == WritingScript.JAPANESE) japaneseDictation(cards) else chineseDictation(cards)
+        return tasks.mapNotNull { task ->
+            val given = task.given + task.answer.indices.filter { profiles[task.answer[it]]?.goal == HanziGoal.Recognize }
+            val first = task.answer.indices.firstOrNull { it !in given } ?: return@mapNotNull null
+            val adjusted = task.copy(subject = task.answer[first], given = given)
+            adjusted.copy(clue = adjusted.hideAnswers(task.clue))
+        }
+    }
+
+    private fun chineseDictation(cards: List<WordCard>): List<HanziDrill> = cards.distinctBy { it.word }.flatMap { card ->
         val signs = card.word.studySigns()
         if (signs.size !in 1..8 || signs.any { data[it] == null }) return@flatMap emptyList()
         val sentence = card.example.trim().split(Regex("(?<=[。！？!?])")).firstOrNull { card.word in it }.orEmpty()
@@ -666,9 +803,11 @@ internal class HanziDrills(
         val writing = writingTargets(profiles, cards)
         val targets = profiles.filterKeys { it in writing && hasStrokes(it) }
         val priority = savedSignOrder(cards, profiles).withIndex().associate { it.value to it.index }
+        val transfers = transferChecks(targets, cards, now, sentences, focus)
+        val checked = transfers.map { it.subject }.toSet()
         // Keep a recovered sign out of drills that reveal its form before its next check.
         val probes = targets.filterValues { it.practice.recallBeforeModel }
-        val regular = targets.filterNot { it.key in probes }
+        val regular = targets.filterNot { it.key in probes || it.key in checked }
         val byDue = regular.entries.sortedWith(compareBy<Map.Entry<String, HanziProfile>> { it.value.skill(HanziSkill.Memory).due }
             .thenBy { priority[it.key] })
         val overdue = byDue.filter { it.value.skill(HanziSkill.Memory).let { p -> p.attempts > 0 && p.due <= now } }
@@ -710,19 +849,35 @@ internal class HanziDrills(
             val contextual = cards.firstNotNullOfOrNull { sentenceUse(sign, it, sentences, profiles[sign]) }
             if (contextual != null) listOf(contextual) else wordUse(sign, cards).take(1)
         }
-        val audio = dictation(cards.filter { card -> card.word.studySigns().any { it in practiceTargets } })
-        result += audio.filter { task ->
+        val audioCards = cards.filter { card -> card.word.studySigns().any { it in practiceTargets } }
+        val audio = dictation(audioCards, profiles)
+        val meaning = if (script == WritingScript.CHINESE) {
+            val used = result.mapNotNull { it.sentence?.sentence?.writingContextId() }.toSet()
+            audioCards.asSequence().mapNotNull { card ->
+                card.word.studySigns().firstNotNullOfOrNull { sign ->
+                    val profile = practiceTargets[sign] ?: return@firstNotNullOfOrNull null
+                    if (profile.stage < LearningStage.Consolidating || profile.skill(HanziSkill.Dictation).due > now)
+                        return@firstNotNullOfOrNull null
+                    contexts(sign, listOf(card), sentences, profile).firstOrNull {
+                        it.sentence!!.sentence.writingContextId() !in used
+                    }?.asMeaningDictation()
+                }
+            }.distinctBy { it.subject }.take(2).toList()
+        } else emptyList()
+        result += (meaning + audio.filter { task ->
             val written = task.required.map { task.answer[it] }
-            written.all { it in practiceTargets && practiceTargets.getValue(it).stage >= LearningStage.Consolidating } && written.any { practiceTargets.getValue(it).skill(HanziSkill.Dictation).due <= now }
-        }.sortedByDescending { task -> task.answer.any { targets[it]?.correction?.skill == HanziSkill.Dictation } }
+            written.all { it in practiceTargets && practiceTargets.getValue(it).stage >= LearningStage.Consolidating } &&
+                written.any { practiceTargets.getValue(it).skill(HanziSkill.Dictation).due <= now } &&
+                meaning.none { it.subject in written }
+        }).sortedByDescending { task -> task.answer.any { targets[it]?.correction?.skill == HanziSkill.Dictation } }
             .groupBy { it.type }.values.flatMap { it.take(2) }.take(5)
         val recall = probes.entries.filter { it.value.skill(HanziSkill.Memory).due <= now }
             .sortedBy { it.value.skill(HanziSkill.Memory).due }.take(3)
             .map { HanziDrill(HanziDrillType.Memory, it.key) }
         val remaining = spaceTransfer(result.distinct(), shared).filterNot { drill ->
-            drill.subject in probes || drill.parentSign in probes || drill.answer.any { it in probes }
+            drill.subject in probes || drill.parentSign in probes || drill.answer.any { it in probes || it in checked }
         }
-        return (recall + remaining).take(24)
+        return (transfers + recall + remaining).take(24)
     }
 
     private companion object { const val MAX_EXTRAS = 12 }

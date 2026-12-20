@@ -95,6 +95,8 @@ internal fun PronunciationDialog(
         var job by remember { mutableStateOf<Job?>(null) }
         var mic by remember { mutableStateOf<PracticeMic?>(null) }
         var clip by remember { mutableStateOf<ShortArray?>(null) }
+        var wordCue by remember { mutableStateOf<WordCue.Hint?>(null) }
+        var localCue by remember { mutableStateOf<LocalContrast.Result?>(null) }
         var trace by remember { mutableStateOf<VoiceTrace?>(null) }
         var model by remember { mutableStateOf<VoiceTrace?>(null) }
         var readingConfirmed by remember { mutableStateOf(false) }
@@ -119,6 +121,8 @@ internal fun PronunciationDialog(
             truncated = false
             clip = null
             trace = null
+            localCue = null
+            wordCue = null
             check = null
             message = ""
         }
@@ -172,14 +176,26 @@ internal fun PronunciationDialog(
                 val samples = session.record(app) { elapsed = it }
                 mic = null
                 step = Step.ANALYZE
-                val result = withContext(Dispatchers.Default) { SpeechAnalysis.analyze(samples) }
+                val limited = session.limitReached
+                val (result, cue, guidance) = withContext(Dispatchers.Default) {
+                    val measured = SpeechAnalysis.practice(samples, language, target)
+                    val local = if (pair != null && measured != null && !limited)
+                        LocalContrast.assess(pair, samples, measured) else null
+                    val detail = if (pair == null && !phrase && focusWord == null && delayedWord == null &&
+                        measured != null && !limited) {
+                        WordCue.guidance(language, target, pronunciation, samples, measured)
+                    } else null
+                    Triple(measured, local, detail)
+                }
                 if (result == null) {
                     message = "Не удалось выделить голос. Повтори ближе к микрофону в тихом месте."
                 } else {
                     clip = samples
                     trace = result
                     attempts++
-                    truncated = session.limitReached
+                    truncated = limited
+                    localCue = cue
+                    wordCue = guidance
                     if (ratingWord && !result.clipping && !truncated && result.timingReliable)
                         attempt = if (helped) RecallGrade.HELPED else RecallGrade.GOOD
 
@@ -301,20 +317,36 @@ internal fun PronunciationDialog(
                         }) { Text("Слушать подряд · образец и я") }
                         if (truncated) Text("Достигнут предел записи. Повтори короче и нажми «Стоп» до конца отсчёта.")
                         val showModel = reference?.takeUnless { mine.clipping || truncated || !mine.timingReliable || !it.timingReliable }
-                        VoiceGraph(mine, showModel, modelSpeed)
-                        if (!truncated) for (line in SpeechAnalysis.feedback(mine, showModel,
-                            pair == null && target.length == 1 && language.startsWith("zh"), modelSpeed)) Text(line)
+                        val syllable = language.startsWith("zh") && target.length == 1 && target[0] in '一'..'鿿'
+                        VoiceGraph(mine, showModel, modelSpeed, syllable)
+                        val cue = localCue
+                        val hint = wordCue?.takeIf { reveal && confirmed && !truncated }
+                        if (hint != null) Text(hint.text)
+                        if (hint?.observed == true) {
+                            Text("Проверен один признак. Сверь всё слово на слух.",
+                                style = MaterialTheme.typography.bodySmall)
+                        } else if (!truncated && (cue == null || mine.clipping || !mine.timingReliable)) {
+                            // An ambiguous reading or a broken track cannot be
+                            // resolved by comparing the endpoints to a TTS voice.
+                            for (line in SpeechAnalysis.feedback(mine, showModel, single = false, speed = modelSpeed)) Text(line)
+                        }
                         if (showModel != null && language.startsWith("zh")) {
                             val guidance = remember(target, mine, showModel) {
                                 ConnectedTones.feedback(target, mine, showModel)
                             }
                             for (line in guidance) Text(line)
                         }
-                        if (!truncated && pair != null) {
-                            for (line in PhoneContrast.toneGuide(pair, phrase, mine)) Text(line)
+                        val usablePair = pair?.takeIf { !truncated && !mine.clipping && mine.timingReliable }
+                        if (usablePair != null && cue != null) {
+                            for (line in cue.lines(usablePair, phrase)) Text(line)
+                            if (cue.closer == null) {
+                                for (line in PhoneContrast.toneGuide(usablePair, phrase, mine)) Text(line)
+                            } else Text("Проверен один признак. Сверь всё слово на слух.",
+                                style = MaterialTheme.typography.bodySmall)
                         }
                         val contrastVoice = voice
-                        if (!truncated && !mine.clipping && mine.timingReliable && pair != null && contrastVoice != null) {
+                        val offerComparison = usablePair != null && cue?.allowReference != false
+                        if (offerComparison && contrastVoice != null) {
                             Text("Для сравнения Kokoro получит только слова «${pair.a}» и «${pair.b}». Запись остаётся на телефоне.",
                                 style = MaterialTheme.typography.bodySmall)
                             OutlinedButton(enabled = idle, onClick = {
@@ -340,7 +372,7 @@ internal fun PronunciationDialog(
                             if (diagnosis.isNotEmpty()) Text(
                                 "Сравнение зависит от голоса и микрофона. Возможны ошибки. Проверь на слух.",
                                 style = MaterialTheme.typography.bodySmall)
-                        } else if (pair != null && contrastVoice == null) {
+                        } else if (offerComparison && contrastVoice == null) {
                             Text("Сравнение с двумя образцами доступно при выборе Kokoro.")
                         }
                         if (!truncated && !mine.clipping && canRecognize) {
@@ -409,7 +441,13 @@ internal fun PronunciationDialog(
 }
 
 @Composable
-private fun VoiceGraph(mine: VoiceTrace, model: VoiceTrace?, speed: Float) {
+private fun VoiceGraph(mine: VoiceTrace, model: VoiceTrace?, speed: Float, syllable: Boolean) {
+    val display = remember(mine, syllable) {
+        if (syllable) mine.copy(pitch = LocalContrast.correctedPitch(mine.pitch)) else mine
+    }
+    val described = remember(mine, syllable) {
+        if (syllable) MandarinTone.observe(mine)?.description else mine.movement
+    }
     val own = MaterialTheme.colorScheme.primary
     val other = MaterialTheme.colorScheme.tertiary
     val baseline = MaterialTheme.colorScheme.outlineVariant
@@ -419,7 +457,7 @@ private fun VoiceGraph(mine: VoiceTrace, model: VoiceTrace?, speed: Float) {
         else "Шум мешает измерить длительность и паузы", color = own)
     if (model != null) Text("Образец · ${time(model, speed)} · $speed×", color = other)
     Canvas(Modifier.fillMaxWidth().height(100.dp).semantics {
-        contentDescription = "Движение голоса · " + (mine.movement ?: "нет устойчивого контура") +
+        contentDescription = "Движение голоса · " + (described ?: "нет устойчивого контура") +
             (model?.movement?.let { ". Образец · $it" } ?: "")
     }) {
         val mid = size.height * 0.42f
@@ -437,7 +475,7 @@ private fun VoiceGraph(mine: VoiceTrace, model: VoiceTrace?, speed: Float) {
             }
         }
         if (model != null) draw(model, other, true)
-        draw(mine, own, false)
+        draw(display, own, false)
     }
     Text("Линия — высота относительно своего голоса, столбики — громкость. " +
         (if (!mine.timingReliable) "" else if (model == null) "Для сравнения на графике нужен образец Kokoro до 12 с."

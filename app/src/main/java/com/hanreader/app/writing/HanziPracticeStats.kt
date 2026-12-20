@@ -61,6 +61,8 @@ internal data class HanziPracticeHistory(
     // A successful recovery asks for recall before any model, without counting as a clean baseline.
     val recallBeforeModel: Boolean = false,
     val afterWriting: Map<Int, WritingCheckpoint> = emptyMap(),
+    val recentContexts: List<String> = emptyList(),
+    val evidence: HanziWritingEvidence = HanziWritingEvidence(),
 ) {
     fun expose(now: Long, mode: HanziPracticeMode?) =
         copy(lastExposure = now, lastMode = mode, independent = false, recallBeforeModel = false)
@@ -101,6 +103,8 @@ internal data class HanziPracticeHistory(
     }
 
     fun encode(): JSONObject = JSONObject().put("at", lastExposure).put("mode", lastMode?.name).apply {
+        if (recentContexts.isNotEmpty()) put("contexts", JSONArray(recentContexts.takeLast(5)))
+        if (evidence != HanziWritingEvidence()) put("evidence", evidence.encode())
         if (independent) put("independent", true)
         if (recallBeforeModel) put("recallBeforeModel", true)
         if (afterWriting.isNotEmpty()) put("afterWriting", JSONObject().apply {
@@ -124,6 +128,12 @@ internal data class HanziPracticeHistory(
                 mode to HanziPracticeStats(RecallCount(stats.optInt("checks"), stats.optInt("correct")), counts,
                     stats.optInt("hints"), stats.optInt("lapses"), stats.optLong("millis"), stats.optInt("advanced"))
             }.toMap(),
+            evidence = HanziWritingEvidence.decode(value.optJSONObject("evidence")),
+            recentContexts = value.optJSONArray("contexts")?.let { rows ->
+                (0 until minOf(5, rows.length())).mapNotNull { i ->
+                    rows.optString(i).takeIf { id -> id.length == 16 && id.all { it in '0'..'9' || it in 'a'..'f' } }
+                }.distinct()
+            }.orEmpty(),
             independent = value.optBoolean("independent") && value.optLong("at") > 0,
             recallBeforeModel = value.optBoolean("recallBeforeModel") && value.optLong("at") > 0,
             afterWriting = HanziLearning.checkpoints.mapNotNull { day ->

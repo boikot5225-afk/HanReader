@@ -29,6 +29,9 @@ internal enum class HandwritingIssue(val label: String) {
 /** Where a component drifted compared with the model: offsets and sizes in sign-sized units. */
 internal data class LayoutDrift(val component: Int, val relativeTo: Int?, val dx: Float, val dy: Float, val scale: Float)
 
+/** Indices in the checked model (local for a component). One stroke for direction, two for order. */
+internal data class TechniqueFocus(val first: Int, val second: Int? = null)
+
 /**
  * [issue] fails the attempt: the sign is not what was asked (strokes missing or extra, wrong strokes,
  * components swapped). [remarks] are advice only: proportions or stroke order of a recognisable sign.
@@ -41,6 +44,7 @@ internal data class HandwritingCheck(
     val drift: LayoutDrift? = null,
     val missingComponent: Int? = null,
     val guideOnly: Boolean = false,
+    val technique: TechniqueFocus? = null,
 ) {
     val passed: Boolean get() = issue == null
     val unclassified: Boolean get() = issue == HandwritingIssue.Extra || issue == HandwritingIssue.Shape && matching.isEmpty()
@@ -83,6 +87,10 @@ internal object WholeHanziMatcher {
             StrokePoint(.02f, .55f), StrokePoint(0f, .75f), StrokePoint(.08f, .88f),
             StrokePoint(.42f, 1f))))
     }
+
+    /** Short movements can be real strokes in dense signs. Only ordinary strokes are certain. */
+    internal fun possibleStrokeCounts(drawing: List<List<StrokePoint>>): IntRange =
+        drawing.count { it.size >= 2 && StrokeGeometry.length(it) >= TINY }..drawing.size
 
     // A few dense characters (瀝, 黧) have a real median shorter than the tap filter.
     // Keep a short movement only near such a stroke, never a tap or stationary input.
@@ -148,16 +156,19 @@ internal object WholeHanziMatcher {
         if (drift != null && hypot(drift.dx, drift.dy) > layoutLimit) return HandwritingCheck(HandwritingIssue.Layout, matching, mean, drift = drift)
         if (anchored && drift != null && (drift.scale < 0.6f || drift.scale > 1.65f))
             return HandwritingCheck(HandwritingIssue.Layout, matching, mean, drift = drift)
-        val outOfOrder = (1 until n).any { j ->
+        val outOfOrder = (1 until n).firstOrNull { j ->
             drawnFor[j - 1] > drawnFor[j] && j !in StrokeMatcher.possibleNextStrokeIndices(listOf(j - 1, j), model)
         }
+        val technique = reversed.minOrNull()?.let { TechniqueFocus(it) }
+            ?: outOfOrder?.let { TechniqueFocus(it - 1, it) }
         val remarks = buildList {
             val adviceLimit = if (anchored) ANCHORED_SHIFT else LAYOUT_REMARK
             val shown = drift?.takeIf { hypot(it.dx, it.dy) > adviceLimit || it.scale < 0.7f || it.scale > 1.45f }
             if (shown != null) add(HandwritingIssue.Layout)
-            if (reversed.isNotEmpty() || outOfOrder) add(HandwritingIssue.Order)
+            if (technique != null) add(HandwritingIssue.Order)
         }
-        return HandwritingCheck(null, matching, mean, remarks, drift?.takeIf { HandwritingIssue.Layout in remarks })
+        return HandwritingCheck(null, matching, mean, remarks, drift?.takeIf { HandwritingIssue.Layout in remarks },
+            technique = technique)
     }
 
     private fun incomplete(strokes: List<List<StrokePoint>>, model: List<List<StrokePoint>>,
@@ -270,8 +281,9 @@ internal object WholeHanziMatcher {
         if (result.passed || strokes.size != whole.size) return result
         // A complete sign may have been scaled as a whole. Check its placement as a unit.
         val full = check(strokes, whole, components = components, walkBendIndex = walkBendIndex)
-        return if (full.passed) HandwritingCheck(null, model.indices.toSet(), full.distance,
-            check(part.map { strokes[it] }, model, anchored = true, walkBendIndex = localBend).remarks) else result
+        if (!full.passed) return result
+        val local = check(part.map { strokes[it] }, model, anchored = true, walkBendIndex = localBend)
+        return HandwritingCheck(null, model.indices.toSet(), full.distance, local.remarks, technique = local.technique)
     }
 
     fun closerAlternative(drawing: List<List<StrokePoint>>, attempt: HandwritingCheck, models: List<HanziCharacterData>): String? {

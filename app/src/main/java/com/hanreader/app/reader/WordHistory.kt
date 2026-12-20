@@ -40,6 +40,35 @@ data class RecentWord(val lemma: String, val todayPlaces: Int, val firstSeen: Lo
 
 @Dao
 abstract class WordHistoryDao {
+    // Limit both the lookup and the payload. A long paragraph is stored once per fragment,
+    // so avoid returning it again for every word. Use source offsets, not the book analysis
+    // (which also includes unread chapters).
+    @Query("""
+        SELECT w.* FROM (
+            SELECT id, chapter, block FROM reading_fragments
+            WHERE bookId = :bookId AND sourceKey = 'book:' || :bookId
+              AND (chapter < :chapter OR (chapter = :chapter AND
+                    (block < :block OR (block = :block AND textStart < :endOffset))))
+            ORDER BY chapter DESC, block DESC, textStart DESC, id
+            LIMIT 96
+        ) f JOIN word_encounters w ON w.fragmentId = f.id
+        WHERE w.language = :language AND
+              (f.chapter < :chapter OR f.block < :block OR w.`end` <= :endOffset)
+        ORDER BY f.chapter DESC, f.block DESC, w.start DESC, w.id
+        LIMIT 384
+    """)
+    abstract suspend fun writingEncounters(bookId: Long, language: String, chapter: Int, block: Int, endOffset: Int): List<WordEncounter>
+
+    @Query("SELECT * FROM reading_fragments WHERE bookId = :bookId AND id IN (:ids)")
+    abstract suspend fun writingFragments(bookId: Long, ids: List<String>): List<ReadingFragment>
+
+    @Transaction
+    open suspend fun writingFromBook(bookId: Long, language: String, chapter: Int, block: Int, endOffset: Int): EncounterBatch {
+        val words = writingEncounters(bookId, language, chapter, block, endOffset)
+        val ids = words.map { it.fragmentId }.distinct()
+        return EncounterBatch(if (ids.isEmpty()) emptyList() else writingFragments(bookId, ids), words)
+    }
+
     // Lookups have no timestamp. Attribute assisted positions to their first exposure, never to a tap date.
     @Query("""
         SELECT COALESCE(w.lookupWord, w.lemma) AS lemma, SUM(CASE WHEN w.firstSeen >= :midnight THEN 1 ELSE 0 END) AS todayPlaces,

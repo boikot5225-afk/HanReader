@@ -2,7 +2,6 @@ package com.hanreader.app
 
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.text.Normalizer
 import kotlin.math.*
 
 /** Positions refer to 20 ms frames between the first and last active frame. */
@@ -71,6 +70,12 @@ internal object SpeechAnalysis {
         b.position(44)
         b.asShortBuffer().get(data)
         return analyze(data, rate)
+    }
+
+    fun practice(samples: ShortArray, language: String, text: String): VoiceTrace? {
+        val trace = analyze(samples) ?: return null
+        return if (language.substringBefore('-') == "zh" && text.length == 1 && text[0] in '一'..'鿿')
+            SyllablePitch.refine(samples, trace) else trace
     }
 
     fun analyze(pcm: ShortArray, rate: Int = RATE): VoiceTrace? {
@@ -214,17 +219,14 @@ internal object SpeechAnalysis {
 
     fun tip(language: String, text: String, reading: String): String = when (language.substringBefore('-')) {
         "zh" -> {
-            val syllable = reading.substringBefore('·').trim()
-            val tone = if (text.length == 1) Normalizer.normalize(syllable, Normalizer.Form.NFD)
-                .firstNotNullOfOrNull { c -> when (c) {
-                    '\u0304', '1' -> "Первый тон. Держи голос высоко и ровно."
-                    '\u0301', '2' -> "Второй тон. Подними голос к концу слога."
-                    '\u030c', '3' -> "Третий тон. Опусти голос. В изоляции в конце возможен подъём."
-                    '\u0300', '4' -> "Четвёртый тон. Резко понизь голос от высокого к низкому."
-                    '5' -> "Нейтральный тон. Произнеси слог коротко и легко."
-                    else -> null
-                } } else null
-            tone ?: "Сравни движение голоса по слогам. В связной речи тоны могут меняться."
+            when (MandarinTone.number(text, reading)) {
+                1 -> "Первый тон. Держи голос высоко и ровно."
+                2 -> "Второй тон. Подними голос к концу слога."
+                3 -> "Третий тон. Опусти голос. В изоляции в конце возможен подъём."
+                4 -> "Четвёртый тон. Резко понизь голос от высокого к низкому."
+                5 -> "Нейтральный тон. Произнеси слог коротко и легко."
+                else -> "Сравни движение голоса по слогам. В связной речи тоны могут меняться."
+            }
         }
         "ja" -> when {
             'っ' in text + reading || 'ッ' in text + reading -> "Перед удвоенной согласной выдержи паузу длиной в одну мору."

@@ -239,6 +239,7 @@ fun DictionaryScreen(
                     )
                 )
             }
+            androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_PAUSE) { speaker.stop() }
             androidx.compose.runtime.DisposableEffect(speaker, sheetCard.id) {
                 onDispose { speaker.stop() }
             }
@@ -458,7 +459,7 @@ private fun WordDetails(
         Text(card.translation, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Normal)
         com.hanreader.app.images.CardPictureEditor(card)
         PracticeVoiceButton(card.word, card.reading, card.example, card.language, speaker)
-        if (speaker.message.isNotBlank()) Text(speaker.message, style = MaterialTheme.typography.bodySmall)
+        CardVoiceStatus(speaker)
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             SpeakButton("Слово", { onSpeak(card.word) })
             OutlinedButton(

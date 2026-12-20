@@ -2,12 +2,20 @@ package com.hanreader.app
 
 import android.app.Application
 import android.os.Looper
+import android.speech.tts.TextToSpeech
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.test.core.app.ApplicationProvider
+import com.hanreader.app.lang.Languages
 import com.hanreader.app.reader.*
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import org.junit.*
 import org.junit.Assert.*
@@ -15,6 +23,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowTextToSpeech
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w420dp-h1000dp-xhdpi")
@@ -39,6 +48,62 @@ class ReadingExamplesUiTest {
         speaker.close(); db.wordHistoryDao().clearAll(); db.cardDao().replaceAll(emptyList(), emptyList())
     }
     private fun await(condition: () -> Boolean) { compose.waitUntil(15_000) { shadowOf(Looper.getMainLooper()).idle(); condition() } }
+    @Test fun revealingAnExampleWaitsForTheWordAndDoesNotResendIt() {
+        val vm = LexiconViewModel(app)
+        val prefs = app.getSharedPreferences("kokoro", 0)
+        val key = Kokoro.key(Languages.SPANISH)
+        val calls = mutableListOf<String>()
+        val first = CompletableDeferred<Unit>()
+        speaker.close()
+        speaker = Speaker(app) { _, text, _ ->
+            calls.add(text)
+            if (text == card.word) first.await()
+        }
+        prefs.edit().putString(key, "ef_dora").apply()
+        try {
+            compose.setContent { LexiconTheme { ReviewSession(ReviewMode.RECOGNITION, listOf(card), emptyList(),
+                card.language, speaker, vm, LearningSettings(card.language, autoSpeech = AutoSpeechMode.BOTH),
+                System.currentTimeMillis(), {}, {}) } }
+            compose.onNodeWithText("Слово").performScrollTo().performClick()
+            compose.onNodeWithText("Показать перевод").performClick()
+            compose.onNodeWithText(card.example).assertExists()
+            compose.runOnIdle {
+                assertEquals(listOf(card.word), calls)
+                first.complete(Unit)
+            }
+            await { calls.size == 2 }
+            assertEquals(listOf(card.word, card.example), calls)
+        } finally { prefs.edit().remove(key).apply() }
+    }
+
+    @Test fun lateAndroidInitializationDoesNotSpeakAfterReviewIsPaused() {
+        val vm = LexiconViewModel(app)
+        val owner = object : LifecycleOwner {
+            override val lifecycle = LifecycleRegistry.createUnsafe(this)
+        }
+        owner.lifecycle.currentState = Lifecycle.State.RESUMED
+        val tts = shadowOf(ShadowTextToSpeech.getLastTextToSpeechInstance())
+        ShadowTextToSpeech.addLanguageAvailability(Languages.SPANISH.locale)
+        compose.setContent {
+            CompositionLocalProvider(LocalLifecycleOwner provides owner) {
+                LexiconTheme { ReviewSession(ReviewMode.RECOGNITION, listOf(card), emptyList(),
+                    card.language, speaker, vm, LearningSettings(card.language, autoSpeech = AutoSpeechMode.WORD),
+                    System.currentTimeMillis(), {}, {}) }
+            }
+        }
+        compose.runOnIdle {
+            assertFalse(speaker.readyFor(card.language))
+            owner.lifecycle.currentState = Lifecycle.State.STARTED
+            tts.onInitListener.onInit(TextToSpeech.SUCCESS)
+        }
+        compose.waitForIdle()
+        assertTrue(speaker.readyFor(card.language))
+        assertTrue(tts.spokenTextList.isEmpty())
+        compose.runOnIdle { owner.lifecycle.currentState = Lifecycle.State.RESUMED }
+        compose.onNodeWithText("Слово").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(listOf(card.word), tts.spokenTextList) }
+    }
+
     @Test fun recognitionShowsReadingContextOnlyAfterRevealAndAddingDoesNotChangeQuestion() {
         val vm = LexiconViewModel(app)
         val examples = mutableStateOf(emptyList<CardExample>())
