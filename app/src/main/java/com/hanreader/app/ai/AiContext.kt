@@ -9,6 +9,7 @@ import com.hanreader.app.lang.IN_PHRASE
 import com.hanreader.app.lang.SentenceBoundary
 import com.hanreader.app.reader.*
 import com.hanreader.app.zh.TokenKind
+import com.hanreader.app.zh.ZhReadings
 import com.hanreader.app.zh.isHan
 import org.json.JSONArray
 import org.json.JSONObject
@@ -35,7 +36,8 @@ data class AiFragment(val book: Long, val chapter: Int, val block: Int, val reso
     }
     fun key(term: AiTerm, model: String, legacy: Boolean = false): String {
         val parts = mutableListOf<Any>(contextHash, model, term.start, term.end, term.original, term.lemma, term.base)
-        term.reading?.let { parts += it }
+        // A corrected dictionary reading must not re-bill an old check: the key keeps the earlier one.
+        term.reading?.let { parts += if (language == "zh-CN") ZhReadings.current.before(term.original, it) else it }
         if (language == "zh-CN" && !legacy && term.original.all { it.isHan() }) parts += "pinyin-v1"
         if (language == "ja-JP" && !legacy && term.checkFurigana) {
             parts += "furigana-v1"

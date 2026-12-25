@@ -10,6 +10,7 @@ import com.hanreader.app.writing.HanziProfile
 import com.hanreader.app.writing.HanziSkill
 import com.hanreader.app.writing.studySigns
 import com.hanreader.app.zh.TokenKind
+import com.hanreader.app.zh.ZhReadings
 
 /** Temporary negative ids keep examples grouped without creating cards or touching their due dates. */
 internal data class BookWritingSet(val cards: List<WordCard>, val examples: List<CardExample>)
@@ -159,7 +160,7 @@ internal class BookWritingRequest(
                     val w = index[base + t.start to base + t.end] ?: return@places null
                     if (w.original != t.text) return@places null
                     val lookup = w.lookups > 0 && w.lookupWord == t.text
-                    val reading = w.lookupReading?.takeIf { lookup && it.isNotBlank() } ?: t.pinyin
+                    val reading = w.lookupReading?.takeIf { lookup && it.isNotBlank() }?.let { ZhReadings.current.current(t.text, it) } ?: t.pinyin
                     val gloss = userMeanings[ContextMeanings.here(book.id, f.chapter, f.block, w.start)]
                         ?: userMeanings[ContextMeanings.inBook(book.id, t.text)] ?: userMeanings[t.text]
                         ?: w.lookupMeaning?.takeIf { lookup && it.isNotBlank() }

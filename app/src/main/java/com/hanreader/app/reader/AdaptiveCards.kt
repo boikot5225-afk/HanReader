@@ -6,11 +6,16 @@ import com.hanreader.app.RecallGrade
 import com.hanreader.app.ReviewMode
 import com.hanreader.app.WordCard
 import com.hanreader.app.WordPracticeSkill
+import com.hanreader.app.zh.ZhReadings
 import java.time.Instant
 import java.time.ZoneId
 
 /** true allows fading, false keeps help, null leaves the channel to the reading policy. */
 internal data class AdaptiveCardSignals(val meaning: Boolean? = null, val pronunciation: Boolean? = null)
+
+/** A card saved before a dictionary correction keeps its old Chinese reading (衣服 yīfú, now yīfu). */
+internal fun WordCard.reads(reading: String): Boolean = this.reading == reading ||
+    language == "zh-CN" && ZhReadings.current.same(word, this.reading, reading)
 
 /** A translation may be turned off, or a different sense may have the same sound.
  * Resolve pronunciation by the actual reading, without consulting the visible gloss. */
@@ -21,7 +26,7 @@ internal fun pronunciationCardFor(token: RToken, cards: List<WordCard>, language
         else -> null
     }
     if (reading.isNullOrBlank()) return null
-    return cards.singleOrNull { it.language == language && it.reading == reading }
+    return cards.singleOrNull { it.language == language && it.reads(reading) }
 }
 
 /**
@@ -41,7 +46,7 @@ internal fun adaptiveCardsForSense(token: RToken, cards: List<WordCard>, gloss: 
     // When no local meaning was chosen, one distinct matching reading can identify
     // the card. A missing or shared reading is not evidence for a particular sense.
     if (!local && (reading.isNullOrBlank() || candidates.any { it.reading.isBlank() } ||
-            candidates.count { it.reading == reading } != 1)) return candidates
+            candidates.count { it.reads(reading) } != 1)) return candidates
     val match = candidates.singleOrNull { senseText(it.translation) == senseText(gloss) &&
         compatibleReading(token, it) } ?: return candidates
     return listOf(match)

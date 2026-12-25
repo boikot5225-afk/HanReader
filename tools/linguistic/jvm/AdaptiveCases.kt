@@ -8,6 +8,7 @@ import com.hanreader.app.ReviewMode
 import com.hanreader.app.WordCard
 import com.hanreader.app.WordPracticeSkill
 import com.hanreader.app.zh.TokenKind
+import com.hanreader.app.zh.ZhReadings
 import java.time.LocalDate
 import java.time.ZoneId
 
@@ -71,6 +72,13 @@ fun main(args: Array<String>) {
     expect("same-day repetition", once.answer(first + 1000).signals().meaning != true)
     expect("independent recognition on two dates", twice.signals() == AdaptiveCardSignals(meaning = true))
     expect("assisted success", twice.answer(second + 1000, hints = 1).signals().meaning == false)
+    val clothes = RToken("衣服", "yīfu", TokenKind.HAN, 0, 2, true)
+    val earlier = base.copy(word = "衣服", reading = "yīfú", translation = "одежда")
+    ZhReadings.current = ZhReadings.load("衣服\tyī fú\tyī fu\n".byteInputStream())
+    expect("card saved before a reading correction", compatibleReading(clothes, earlier))
+    expect("its pronunciation answers", pronunciationCardFor(clothes, listOf(earlier), "zh-CN") == earlier)
+    expect("another reading is another card", !compatibleReading(clothes, earlier.copy(reading = "yìfu")))
+    ZhReadings.current = ZhReadings.EMPTY
     expect("lapse", twice.answer(second + 1000, RecallGrade.AGAIN).signals().meaning == false)
     expect("writing independent of recognition",
         CardHistory.rate(twice, false, second + 1000, ReviewMode.WRITING).signals() == twice.signals())

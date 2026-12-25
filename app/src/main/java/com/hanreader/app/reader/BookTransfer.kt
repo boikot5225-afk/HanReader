@@ -2,6 +2,7 @@ package com.hanreader.app.reader
 
 import com.hanreader.app.ReadingExamples
 import com.hanreader.app.StudyEncounter
+import com.hanreader.app.zh.ZhReadings
 import kotlinx.coroutines.flow.first
 
 // Book examples were already encountered. They are self-assessments, never held-out trials.
@@ -21,7 +22,7 @@ internal data class BookExample(
 internal data class BookPair(val earlier: BookExample, val later: BookExample) {
     // If a gloss changes, the old attempt no longer refers to this possible sense.
     val id = WordHistory.wordId(earlier.id + later.id, 0, 0, listOf(
-        earlier.word, earlier.reading, earlier.meaning
+        earlier.word, ZhReadings.current.before(earlier.word, earlier.reading), earlier.meaning
     ).joinToString("\u0000"))
 
     fun review(now: Long, result: BookResult): BookReview {
@@ -40,6 +41,7 @@ private fun bookExample(language: String, row: StudyEncounter): BookExample? {
         !historyId.matches(e.id) || e.lookupWord != e.lemma || e.lemma.isBlank()) return null
     val meaning = e.lookupMeaning?.trim()?.takeIf { it.isNotBlank() } ?: return null
     val reading = e.lookupReading.orEmpty().trim()
+        .let { if (language == "zh-CN") ZhReadings.current.current(e.lemma, it) else it }
     if (reading.isEmpty() && (language == "zh-CN" || language == "ja-JP")) return null
     val sentence = ReadingExamples.sentence(row) ?: return null
     if (e.original.isBlank() || e.end.toLong() - e.start != e.original.length.toLong()) return null

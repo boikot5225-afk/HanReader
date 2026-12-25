@@ -23,7 +23,7 @@ SOURCES = {
                "ChapterRecall ChapterMeanings ContextMeanings PhraseBounds ReadingReview StudyStages"),
     "en": "EnDictionary EnEngine EnForms EnSenseEvidence EnglishContext NarrativeContext",
     "es": "EsEngine EsGrammar EsHyphenator SortedTsv",
-    "zh": "Palladius Polyphones ZhDictionary ZhNumbers ZhRules ZhScript ZhSegmenter",
+    "zh": "Palladius Polyphones ZhDictionary ZhNumbers ZhReadings ZhRules ZhScript ZhSegmenter",
 }
 
 

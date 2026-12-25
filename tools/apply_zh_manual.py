@@ -27,6 +27,9 @@ The reader sends words whose translation was wrong or missing in a real book (th
 data/zh/neutral_tone.tsv corrects only readings (word \\t reading): syllables that lose their tone
 (东西 dōng xi, 衣服 yī fu). The letters must match the dictionary's, so a typo cannot change a word.
 
+A corrected reading is also recorded in assets/zh/readings_before.tsv (zh/ZhReadings.kt): cards saved
+with the old one still match the word, and paid context checks are not requested again.
+
 Run after editing either file; it is idempotent:
   python3 tools/apply_zh_manual.py
 """
@@ -41,6 +44,7 @@ MANUAL = os.path.join(ROOT, "data/zh/manual.tsv")
 NEUTRAL = os.path.join(ROOT, "data/zh/neutral_tone.tsv")
 RU_AI = os.path.join(ROOT, "app/src/main/assets/zh/ru_ai.tsv")
 RU_CHARS = os.path.join(ROOT, "app/src/main/assets/zh/ru_chars.tsv")
+READINGS_BEFORE = os.path.join(ROOT, "app/src/main/assets/zh/readings_before.tsv")
 LEXICON = os.path.join(ROOT, "data/zh/lexicon.dat")
 LEXICON_BIN = os.path.join(ROOT, "app/src/main/assets/zh/lexicon.bin")
 # Frequency given to a word new to the dictionary: enough for the segmenter to keep it whole.
@@ -68,6 +72,22 @@ def read_manual():
             sys.exit(f"manual.tsv:{n}: bad senses")
         rows.append((word, reading, ru, en, n))
     return rows
+
+
+def record_readings(changes):
+    """word -> (before, now): the first reading a word ever had stays, so old cards and paid checks match."""
+    head, rows = [], {}
+    for line in open(READINGS_BEFORE, encoding="utf-8"):
+        if line.startswith("#"):
+            head.append(line)
+        elif line.strip():
+            word, before, now = line.rstrip("\n").split("\t")
+            rows[word] = (before, now)
+    for word, (before, now) in changes.items():
+        rows[word] = (rows.get(word, (before,))[0], now)
+    with open(READINGS_BEFORE, "w", encoding="utf-8") as f:
+        f.writelines(head)
+        f.writelines(f"{w}\t{b}\t{n}\n" for w, (b, n) in sorted(rows.items()) if b != n)
 
 
 def toneless(reading):
@@ -132,6 +152,7 @@ def main():
             p = line.rstrip("\n").split("\t")
             lex[p[0]] = p
     changed = 0
+    readings = {}
     for w, _, _, _, n in cuts:
         e = lex.get(w)
         if e is not None and len(e) > 2 and e[2]:
@@ -145,6 +166,7 @@ def main():
             # Defined already: the Russian senses are enough. "!reading" replaces a wrong reading
             # (地方 dìfang «место», not dìfāng); a word the segmenter never keeps whole (freq 0) gets one.
             if reading.startswith("!") and e[1] != reading[1:]:
+                readings[w] = (e[1], reading[1:])
                 e[1] = reading[1:]
                 changed += 1
             if int(e[4] or 0) < NEW_FREQ:
@@ -169,8 +191,11 @@ def main():
         if e is None or toneless(e[1]) != toneless(reading):
             sys.exit(f"neutral_tone.tsv:{n}: {w} {reading}: the dictionary has {e and e[1]}")
         if e[1] != reading:
+            readings[w] = (readings.get(w, (e[1],))[0], reading)
             e[1] = reading
             changed += 1
+    if readings:
+        record_readings(readings)
     if changed:
         with open(LEXICON, "wb") as raw, gzip.GzipFile(filename="lexicon.dat", mode="wb", fileobj=raw, mtime=0) as gz:
             gz.write("".join("\t".join(lex[w]) + "\n" for w in sorted(lex)).encode("utf-8"))

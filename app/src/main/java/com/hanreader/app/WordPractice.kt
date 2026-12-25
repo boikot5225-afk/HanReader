@@ -23,6 +23,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.hanreader.app.reader.reads
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -200,7 +201,7 @@ internal fun WordPracticeSession(cards: List<WordCard>, contexts: List<CardExamp
         } else if (mode == WordPracticeSkill.Pronunciation) {
             val example = remember(card.id, contexts, card.example) { WordPractice.voiceExample(card, contexts) }
             val ambiguous = remember(cards, card.word, card.reading, card.language) {
-                cards.any { it.language == card.language && it.word == card.word && it.reading != card.reading }
+                cards.any { it.language == card.language && it.word == card.word && !it.reads(card.reading) }
             }
             PronunciationDialog(card.word, card.reading, example, card.language, speaker, onClose,
                 disambiguation = card.translation.takeIf { ambiguous },

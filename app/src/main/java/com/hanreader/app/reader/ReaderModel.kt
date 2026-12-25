@@ -689,6 +689,8 @@ class ZhEngine(
                     com.hanreader.app.zh.ZhRules.current = runCatching { app.assets.open("zh/context.tsv").use { com.hanreader.app.zh.ZhRules.load(it) } }
                         .getOrDefault(com.hanreader.app.zh.ZhRules.EMPTY)
                     val script = runCatching { app.assets.open("zh/script.tsv").use { ZhScript.parse(it) } }.getOrDefault(ZhScript.NONE)
+                    com.hanreader.app.zh.ZhReadings.current = runCatching { app.assets.open("zh/readings_before.tsv").use { com.hanreader.app.zh.ZhReadings.load(it, script) } }
+                        .getOrDefault(com.hanreader.app.zh.ZhReadings.EMPTY)
                     c.complete(ZhEngine(dict, ms, script = script))
                     val hsk = app.assets.open("zh/hsk.tsv").bufferedReader().useLines { HskLevels.parse(it) }
                     val ru = app.assets.open("zh/ru.tsv").bufferedReader().useLines { parseRussian(it) }

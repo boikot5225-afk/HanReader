@@ -70,7 +70,7 @@ internal fun decideAdaptive(token: RToken, gloss: String?, cards: List<WordCard>
         "zh-CN" -> token.pinyin
         else -> null
     }
-    val sameReading = !reading.isNullOrBlank() && pronunciationCard?.reading == reading
+    val sameReading = !reading.isNullOrBlank() && pronunciationCard?.reads(reading) == true
     val hideReading = !needsHelp && (knownReading || sameReading && signals.pronunciation == true)
     return AdaptiveDecision(hide, hideReading, failedReading = sameReading && signals.pronunciation == false)
 }

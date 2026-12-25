@@ -6,6 +6,7 @@ import com.hanreader.app.lang.AlphabeticModule
 import com.hanreader.app.lang.ContextRules
 import com.hanreader.app.lang.IN_PHRASE
 import com.hanreader.app.lang.LanguageModule
+import com.hanreader.app.zh.ZhReadings
 
 /** The caller counts only the head of a phrase and scopes history by language. */
 internal fun adaptiveUnit(token: RToken, engine: LanguageModule): String {
@@ -62,7 +63,7 @@ internal fun exactLocalSense(token: RToken, gloss: String): Boolean {
 }
 
 internal fun compatibleReading(token: RToken, card: WordCard): Boolean = when (card.language) {
-    "zh-CN" -> card.reading.isBlank() || card.reading == token.pinyin
+    "zh-CN" -> card.reading.isBlank() || ZhReadings.current.same(card.word, card.reading, token.pinyin)
     "ja-JP" -> card.reading.isBlank() || card.reading == token.jaReading
     else -> true
 }
