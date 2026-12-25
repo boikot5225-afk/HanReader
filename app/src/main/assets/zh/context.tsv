@@ -29,6 +29,13 @@ read	地	*	dì
 # --- 得: děi «нужно» after a subject, else the complement particle ---
 read	得	prev & next & prev=$SUBJECTS & !next=$DEGREE & !next:很更多太像好对大快慢真不了比	děi	我得走了
 read	得	!prev & next & !next=$DEGREE	děi
+set	PEOPLE	您,咱,咱俩,俩,谁,它们,人,人们,有人,别人,自己,妈妈,爸爸,妈,爸,爷爷,奶奶,哥哥,姐姐,弟弟,妹妹,孩子,孩子们,儿子,女儿,老婆,老公,丈夫,妻子,老师,学生,同学,医生,大夫,病人,朋友,老板,经理,司机,警察,先生,小姐,女士,太太,叔叔,阿姨
+set	MUST_CUES	一定,肯定,必须,恐怕,可能,大概,至少,起码,最好,以后,今天,明天,后天,今晚,明年,下周,早晚,迟早,每天,有时候,有时,看来,到时候,接下来
+set	MUST_DO	去,回,回家,来,走,付,付钱,交,找,参加,上班,上学,上课,加班,开会,出差,住院,打针,吃药,排队,道歉,负责
+set	FELT	难过,难受,高兴,着急,生气,紧张,害怕,激动,兴奋,疲惫,伤心,痛苦,开心,感动,后悔,愤怒,无聊,寂寞,委屈,恶心,幸福,慌张,惊慌,羞愧,绝望
+read	得	prev=$SUBJECTS,$PEOPLE & next=了	dé	他得了感冒, 妈妈得了奖: «заболеть, получить», не частица
+read	得	prev=$PEOPLE,$MUST_CUES & next & !next=$DEGREE & !next:很更多太像好对大快慢真不了比	děi	妈妈得去医院, 明天得早起
+read	得	long-prev & !prev=$FELT & next=$MUST_DO	děi	小林得走了: имя или другое подлежащее; 难过得走了 остаётся de
 read	得	*	de	说得很快
 
 # --- 长: zhǎng «расти, глава», else cháng «длинный» ---
@@ -67,6 +74,11 @@ read	处	next:得不在于理置事罚境	chǔ	处得来, 处在
 read	还	next:给钱债清	huán	还钱
 read	还	prev=不,没,没有 & earlier:借,欠,借钱,欠钱,欠债,借款,贷款,借债	huán	借钱不还: долг не возвращают
 read	还	prev=不,没 & !next	huán	他就是不还: «ещё» не стоит в конце фразы
+read	还	next=了 & !after:了得	huán	把书还了, 他还了钱: «ещё» перед 了 не стоит, кроме 还了得
+read	还	next=书,款,账,贷款,借款,欠款,欠债,人情,房贷,车贷	huán	去图书馆还书
+read	还	next=款期,款额,原性,原法,原论,魂草,珠格格,政于民,治其人之身,施彼身	huán	внутри сочетаний без собственного пиньиня: 还款期, 还魂草
+read	还	earlier:把,将 & next=我,你,他,她,回,回去,回来,上,掉	huán	你把车还回去; 他还把门关上了 не задето
+read	还	prev & !next & next-any:，。！？；、,.!?;	huán	有借有还，再借不难: перед концом фразы; 可是你还…… остаётся hái
 read	行	prev:$COUNTERS & next & !next:了吗吧啊呢不	háng	一行字
 read	数	prev:一	shǔ	数一数
 read	数	next:一了着过钱星 & !prev:$COUNTERS	shǔ	数钱

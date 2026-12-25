@@ -24,16 +24,21 @@ The reader sends words whose translation was wrong or missing in a real book (th
   word in two (之于 \t … \t 1000: else 之 + 于 win).
 - The note column is for people (where the word was met); "#" starts a comment line.
 
-Run after editing the file; it is idempotent:
+data/zh/neutral_tone.tsv corrects only readings (word \\t reading): syllables that lose their tone
+(东西 dōng xi, 衣服 yī fu). The letters must match the dictionary's, so a typo cannot change a word.
+
+Run after editing either file; it is idempotent:
   python3 tools/apply_zh_manual.py
 """
 import gzip
 import os
 import subprocess
 import sys
+import unicodedata
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MANUAL = os.path.join(ROOT, "data/zh/manual.tsv")
+NEUTRAL = os.path.join(ROOT, "data/zh/neutral_tone.tsv")
 RU_AI = os.path.join(ROOT, "app/src/main/assets/zh/ru_ai.tsv")
 RU_CHARS = os.path.join(ROOT, "app/src/main/assets/zh/ru_chars.tsv")
 LEXICON = os.path.join(ROOT, "data/zh/lexicon.dat")
@@ -63,6 +68,26 @@ def read_manual():
             sys.exit(f"manual.tsv:{n}: bad senses")
         rows.append((word, reading, ru, en, n))
     return rows
+
+
+def toneless(reading):
+    """Letters of a reading without tone marks and case; ü stays."""
+    marks = "\u0300\u0301\u0304\u030c"
+    letters = "".join(c for c in unicodedata.normalize("NFD", reading.lower()) if c not in marks)
+    return unicodedata.normalize("NFC", letters)
+
+
+def read_neutral():
+    out = {}
+    for n, line in enumerate(open(NEUTRAL, encoding="utf-8"), 1):
+        line = line.rstrip("\n")
+        if not line.strip() or line.startswith("#"):
+            continue
+        word, _, reading = line.partition("\t")
+        if not word or not reading or word in out:
+            sys.exit(f"neutral_tone.tsv:{n}: one line per word, with its reading")
+        out[word] = (reading, n)
+    return out
 
 
 def main():
@@ -138,11 +163,19 @@ def main():
         if e is not None and int(e[4] or 0) < f:
             e[4] = str(f)
             changed += 1
+    neutral = read_neutral()
+    for w, (reading, n) in neutral.items():
+        e = lex.get(w)
+        if e is None or toneless(e[1]) != toneless(reading):
+            sys.exit(f"neutral_tone.tsv:{n}: {w} {reading}: the dictionary has {e and e[1]}")
+        if e[1] != reading:
+            e[1] = reading
+            changed += 1
     if changed:
         with open(LEXICON, "wb") as raw, gzip.GzipFile(filename="lexicon.dat", mode="wb", fileobj=raw, mtime=0) as gz:
             gz.write("".join("\t".join(lex[w]) + "\n" for w in sorted(lex)).encode("utf-8"))
         subprocess.run([sys.executable, os.path.join(ROOT, "tools/build_lexicon_bin.py"), LEXICON, LEXICON_BIN], check=True)
-    print(f"{len(chars)} characters, {len(words)} words, {changed} dictionary entries added or defined")
+    print(f"{len(chars)} characters, {len(words)} words, {len(neutral)} neutral-tone readings, {changed} dictionary entries added or defined")
 
 
 if __name__ == "__main__":
