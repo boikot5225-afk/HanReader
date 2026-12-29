@@ -1654,8 +1654,9 @@ private fun ColumnScope.DrillView(task: HanziDrill, resources: StudyResources, s
             task.clue.ifBlank { resources.lexicon.clue(task.subject).ifBlank { "Напиши знак по памяти" } }
         HanziDrillType.MissingPart, HanziDrillType.Layout -> {
             val part = task.region?.ids ?: structure?.parts?.getOrNull(layoutPart ?: -1)?.ids.orEmpty()
-            val label = if (task.subject == "暴" && part == "水") "нижнюю часть (5 черт)" else part
-            "Напиши только $label в выделенной области. Готовые черты обводить не нужно."
+            val label = if (task.subject == "暴" && part == "水") "нижнюю часть" else part
+            val count = if (strokes.isEmpty()) "" else " (${strokesText(strokes.size)})"
+            "Напиши только $label$count в выделенной области. Серые черты уже готовы."
         }
         HanziDrillType.Add -> listOf(resources.lexicon.clue(task.subject), task.clue, "Напиши получившийся знак")
             .filter(String::isNotBlank).joinToString("\n")
@@ -1954,6 +1955,8 @@ private fun ColumnScope.DrillView(task: HanziDrill, resources: StudyResources, s
                     }
                 }
                 Text(when {
+                    result.extra != null -> listOfNotNull(result.extra.text, "Серые черты уже готовы.".takeIf { localized },
+                        "Без оценки.".takeIf { chinese }).joinToString(" ")
                     chinese && result.unclassified -> "Не удалось уверенно распознать. Без оценки."
                     contrast != null -> contrast.difference ?: "Похоже на ${outcome.similar}. Сравни с образцом."
                     result.issue == HandwritingIssue.Layout -> layoutAdvice(result.drift, names) ?: "Сравни расположение частей"

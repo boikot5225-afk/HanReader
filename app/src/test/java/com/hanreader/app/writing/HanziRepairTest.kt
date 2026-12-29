@@ -65,6 +65,9 @@ class HanziRepairTest {
             assertTrue("Оценка пропущена" in draw.instruction)
             assertTrue("уверенно" in draw.feedback(result))
         }
+        val counted = HandwritingCheck(HandwritingIssue.Extra, extra = StrokeCount(4, 3))
+        val draw = counted.repair("妈", graph["妈"], right) as HanziRepair.Draw
+        assertTrue("нужно 3, у тебя 4" in draw.feedback(counted))
         assertNull(HandwritingCheck(null).repair("妈", graph["妈"], all))
         assertNull(HandwritingCheck(HandwritingIssue.Missing, guideOnly = true).repair("妈", graph["妈"], all))
     }

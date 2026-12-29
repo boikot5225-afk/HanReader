@@ -121,6 +121,7 @@ internal fun HandwritingCheck.repair(
 
 internal fun HanziRepair.Draw.feedback(check: HandwritingCheck): String = when {
     check.guideOnly -> "Обведены готовые черты. Нужная часть выделена на образце."
+    check.extra != null -> "${check.extra.text} Сверь с образцом."
     check.unclassified -> "Почерк не удалось уверенно распознать. Сверь с образцом."
     check.issue == HandwritingIssue.Missing -> "Некоторых черт не хватает. Сравни с образцом."
     check.issue == HandwritingIssue.Order || HandwritingIssue.Order in check.remarks ->

@@ -6,6 +6,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
@@ -32,6 +33,19 @@ internal data class LayoutDrift(val component: Int, val relativeTo: Int?, val dx
 /** Indices in the checked model (local for a component). One stroke for direction, two for order. */
 internal data class TechniqueFocus(val first: Int, val second: Int? = null)
 
+/** How many strokes were drawn and how many the task needs, when some are extra. */
+internal data class StrokeCount(val drawn: Int, val expected: Int) {
+    val text: String get() = "${if (drawn - expected == 1) "Лишняя черта" else "Лишние черты"}: нужно $expected, у тебя $drawn."
+}
+
+/** «1 черта», «3 черты», «5 черт». */
+internal fun strokesText(count: Int): String = "$count " + when {
+    count % 100 in 11..14 -> "черт"
+    count % 10 == 1 -> "черта"
+    count % 10 in 2..4 -> "черты"
+    else -> "черт"
+}
+
 /**
  * [issue] fails the attempt: the sign is not what was asked (strokes missing or extra, wrong strokes,
  * components swapped). [remarks] are advice only: proportions or stroke order of a recognisable sign.
@@ -45,6 +59,7 @@ internal data class HandwritingCheck(
     val missingComponent: Int? = null,
     val guideOnly: Boolean = false,
     val technique: TechniqueFocus? = null,
+    val extra: StrokeCount? = null,
 ) {
     val passed: Boolean get() = issue == null
     val unclassified: Boolean get() = issue == HandwritingIssue.Extra || issue == HandwritingIssue.Shape && matching.isEmpty()
@@ -116,7 +131,8 @@ internal object WholeHanziMatcher {
         val strokes = usableStrokes(drawing, model)
         if (strokes.isEmpty() || model.isEmpty()) return HandwritingCheck(HandwritingIssue.Recall)
         if (strokes.size < model.size) return incomplete(strokes, model, anchored, components, walkBendIndex)
-        if (strokes.size > model.size) return HandwritingCheck(HandwritingIssue.Extra)
+        if (strokes.size > model.size) return HandwritingCheck(HandwritingIssue.Extra,
+            extra = StrokeCount(strokes.size, model.size))
         val actual = (if (anchored) strokes else normalize(strokes)).map(::samples)
         val expected = (if (anchored) model else normalize(model)).map(::samples)
         val n = expected.size
@@ -466,17 +482,19 @@ internal class FreeInk {
 internal fun FreeHanziPad(ink: FreeInk, modifier: Modifier, enabled: Boolean, guide: HanziCharacterData? = null,
     shownStrokes: Set<Int> = emptySet(), guideColors: Map<Int, Color> = emptyMap(), target: List<Int> = emptyList()) {
     val colors = MaterialTheme.colorScheme
+    val zones = remember(guide, target) {
+        guide?.medians.orEmpty().let { medians ->
+            writingZones(target.mapNotNull(medians::getOrNull), medians.filterIndexed { index, _ -> index !in target })
+        }
+    }
     Canvas(modifier.clip(RoundedCornerShape(18.dp)).background(colors.surfaceVariant)
         .semantics { contentDescription = "Поле для самостоятельного письма" }
         .capturePenStrokes(ink, enabled, { enabled }, { point, _ -> ink.begin(point) },
             { point, _ -> ink.append(point) }, ink::finish, ink::cancel)) {
-        if (guide != null && target.isNotEmpty()) {
-            // Coarse regions, not the missing strokes. An enclosing component may cover
-            // separate regions, e.g. the left and lower edges of 通.
-            val cells = target.flatMap { index -> guide.medians.getOrNull(index).orEmpty() }
-                .map { (it.x * 5).toInt().coerceIn(0, 4) to (it.y * 5).toInt().coerceIn(0, 4) }.toSet()
-            val edge = size.minDimension / 5f
-            for ((x, y) in cells) drawRect(colors.primary.copy(alpha = .16f), Offset(x * edge, y * edge), Size(edge, edge))
+        if (zones.isNotEmpty()) {
+            val edge = size.minDimension / ZONE_GRID
+            for (zone in zones) drawRect(colors.primary.copy(alpha = .16f), Offset(zone.left * edge, zone.top * edge),
+                Size((zone.right - zone.left) * edge, (zone.bottom - zone.top) * edge))
         }
         drawWritingGrid(colors.outlineVariant)
         shownStrokes.forEach { index -> guide?.strokeShapes?.getOrNull(index)?.let {
