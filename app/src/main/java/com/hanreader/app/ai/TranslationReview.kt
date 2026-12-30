@@ -4,7 +4,11 @@ import java.text.Normalizer
 
 data class AiTerm(val id: String, val original: String, val lemma: String, val base: String,
     val start: Int, val end: Int, val sentence: String, val reading: String? = null,
-    val surfaceReading: String? = null, val checkFurigana: Boolean = false)
+    val surfaceReading: String? = null, val checkFurigana: Boolean = false,
+    /** What the key of a stored answer was made of before the local hint or reading was corrected. */
+    val before: Before? = null) {
+    data class Before(val base: String, val reading: String?, val surfaceReading: String?)
+}
 
 /** Offline rules shared by the independent translator and the synthetic language checks. */
 internal object TranslationReview {

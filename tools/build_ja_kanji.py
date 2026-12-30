@@ -413,6 +413,9 @@ def main():
                               str(misc.get("jlptLevel") or ""), str((misc.get("strokeCounts") or [""])[0]),
                               str(misc.get("frequency") or ""), ";".join(picked)]))
     (OUT / "kanji.tsv").write_text("\n".join(out) + "\n", encoding="utf-8")
+    # Meanings and hints written for learners (data/ja/kanji_ru.tsv, ja/hints.tsv).
+    import ja_kanji_ru
+    ja_kanji_ru.apply()
 
     seen_forms = {form for form, _, _ in radicals}
     lines = ["# form\tKangxi radical number\tJapanese name — Russian name (tools/build_ja_kanji.py from hanzi/radicals.tsv)"]

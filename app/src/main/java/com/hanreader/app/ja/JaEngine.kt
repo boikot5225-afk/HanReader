@@ -20,7 +20,10 @@ import kotlinx.coroutines.*
  */
 class JaEngine(val dictionary: JaDictionary, tokenizer: Tokenizer, override val loadMs: Long = 0) : AlphabeticModule {
     override val info get() = Languages.JAPANESE
-    val text = JaText(tokenizer, dictionary::contains) { word, reading -> dictionary.entries(word).any { it.reading == reading } }
+    val text = JaText(tokenizer, dictionary::contains, { word ->
+        // The usual reading first: 端 is はし (N3), not つま.
+        dictionary.entries(word).sortedWith(compareBy({ if (it.jlpt == 0) 9 else it.jlpt }, { !it.common })).map { it.reading }
+    }, { it in dictionary.jlpt })
     private val cache = object : LinkedHashMap<String, JaWord>(256, .75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, JaWord>?) = size > 4_000
     }
@@ -35,17 +38,56 @@ class JaEngine(val dictionary: JaDictionary, tokenizer: Tokenizer, override val 
         return synchronized(cache) { cache.getOrPut(word) { w } }
     }
 
-    private fun entriesOf(w: JaWord): List<JaEntry> {
-        val all = dictionary.lookup(w.lemma, w.lemmaReading).ifEmpty { if (w.surface != w.lemma) dictionary.lookup(w.surface, w.reading) else emptyList() }
+    private fun entriesOf(w: JaWord): List<JaEntry> = potentialOf(w)?.let { base ->
+        dictionary.lookup(base.first, base.second).filter { it.pos == "гл." && it.word == base.first }
+    } ?: ordered(w, found(w))
+
+    private fun found(w: JaWord): List<JaEntry> =
+        dictionary.lookup(w.lemma, w.lemmaReading).ifEmpty { if (w.surface != w.lemma) dictionary.lookup(w.surface, w.reading) else emptyList() }
+
+    private fun ordered(w: JaWord, all: List<JaEntry>, meant: Boolean = true): List<JaEntry> {
         // A word in kana has many homonyms (じゃ: 邪 «зло», じゃあ «ну»; と, よ, ね): the part of speech picks one.
-        if (w.core != 1 || all.size < 2 || !w.lemma.all(JaScript::isKana)) return all
-        val pos = POS[w.head.pos1 + "-" + w.head.pos2] ?: POS[w.head.pos1] ?: return all
-        return all.sortedBy { if (it.pos in pos) 0 else 1 }
+        val verb = meant && (w.head.pos1 == "動詞" || w.head.pos1 == "形容詞") // とって, かかった
+        if (w.core != 1 && !verb || all.size < 2 || !w.lemma.all(JaScript::isKana)) return all
+        val usual = if (meant) dictionary.hints.meant(w.lemma) else null
+        val sorted = if (usual == null) all else all.sortedBy { if (it.word == usual) 0 else 1 }
+        val pos = POS[w.head.pos1 + "-" + w.head.pos2] ?: POS[w.head.pos1] ?: return sorted
+        return sorted.sortedBy { if (it.pos in pos) 0 else 1 }
+    }
+
+    /**
+     * 書ける, 泳げる «can write, can swim»: the verb they come from and its reading, when the dictionary has no
+     * Russian entry of their own (見える «be seen» has one).
+     */
+    private fun potentialOf(w: JaWord): Pair<String, String>? {
+        if (w.head.pos1 != "動詞" || w.lemma.length < 2 || w.lemma.last() != 'る' || w.lemma.none(JaScript::isKanji)) return null
+        val u = POTENTIAL[w.lemma[w.lemma.length - 2]] ?: return null
+        val own = dictionary.entries(w.lemma).filter { it.word == w.lemma || it.reading == w.lemmaReading }
+        // 叶える and 済ませる are verbs of their own; 話せる is only «can speak».
+        if (own.isNotEmpty() && own.none { e -> e.russian.all { JaGloss.short(it) == null } && e.english.any { "able to" in it } }) return null
+        val reading = w.lemmaReading?.takeIf { it.length > 2 && it.last() == 'る' && POTENTIAL[it[it.length - 2]] == u } ?: return null
+        val base = w.lemma.dropLast(2) + u
+        val baseReading = reading.dropLast(2) + u
+        return (base to baseReading).takeIf { dictionary.entries(base).any { it.word == base && it.reading == baseReading && it.pos == "гл." } }
     }
 
     private val calendarMonth = Regex("(?:[一二三四五六七八九十]|十一|十二|[0０]?[1-9１-９]|[1１][0-2０-２])月$")
 
-    fun tokens(paragraph: String): List<RToken> = text.words(paragraph).map { w ->
+    /** 本 after a number counts long things; 森 before さん is a family name. */
+    private fun occurrenceMeaning(words: List<JaWord>, i: Int): String? {
+        val w = words[i]
+        if (w.core != 1 || w.kind != JaWord.Kind.WORD) return null
+        val prev = words.getOrNull(i - 1)?.takeIf { it.end == w.start }
+        if (prev != null && prev.parts.last().let { it.pos2 == "数" || it.surface == "何" }) JaReadings.meaning(prev.surface, w.head.surface)?.let { return it }
+        return if (nameHere(words, i) && !isName(w.lemma)) "имя (фамилия)" else null
+    }
+
+    /** A word that is a name only here: 森さん. */
+    private fun nameHere(words: List<JaWord>, i: Int): Boolean =
+        words[i].isPersonOrPlace && words[i].head.pos3 == "人名" &&
+            words.getOrNull(i + 1)?.let { it.start == words[i].end && it.head.surface in HONORIFICS } == true
+
+    fun tokens(paragraph: String): List<RToken> = text.words(paragraph).let { words -> words.mapIndexed { index, w ->
         val kind = when (w.kind) {
             JaWord.Kind.WORD -> TokenKind.HAN
             JaWord.Kind.PUNCT -> TokenKind.PUNCT
@@ -56,16 +98,17 @@ class JaEngine(val dictionary: JaDictionary, tokenizer: Tokenizer, override val 
         // Do not cache a paragraph's reading or part of speech as the isolated word.
         RToken(w.surface, if (word) w.lemma else "", kind, w.start, w.end,
             word && (dictionary.contains(w.lemma) || dictionary.contains(w.surface)),
-            ruby = if (word) JaText.furigana(w.surface, w.reading).map { Ruby(it.from, it.to, it.text) } else emptyList(),
-            jaReading = w.reading)
-    }.let { tokens ->
+            contextMeaning = if (word) occurrenceMeaning(words, index) else null,
+            ruby = if (word) rubyOf(w) else emptyList(),
+            jaReading = w.reading, readBefore = w.before)
+    } }.let { tokens ->
         if ("一日" !in paragraph) return@let tokens
         val out = ArrayList<RToken>(tokens.size)
         for (token in tokens) {
             val prev = out.lastOrNull()
             when {
                 token.text == "一日" && calendarMonth.containsMatchIn(paragraph.substring(maxOf(0, token.start - 3), token.start)) ->
-                    out.add(token.copy(jaReading = "ついたち", ruby = listOf(Ruby(0, 2, "ついたち"))))
+                    out.add(token.copy(jaReading = "ついたち", readBefore = null, ruby = listOf(Ruby(0, 2, "ついたち"))))
                 token.text == "中" && prev?.text == "一日" && prev.jaReading == "いちにち" &&
                     dictionary.contains("一日中") ->
                     out[out.lastIndex] = prev.copy(text = "一日中", display = "一日中", pinyin = "一日中",
@@ -74,6 +117,14 @@ class JaEngine(val dictionary: JaDictionary, tokenizer: Tokenizer, override val 
             }
         }
         out
+    }
+
+    /** Over 3日 the reading stands whole: みっか. */
+    private fun rubyOf(w: JaWord): List<Ruby> {
+        val head = w.head.surface
+        val digits = head.takeWhile { it.isDigit() }.length
+        if (digits > 0 && digits < head.length && !w.head.reading.isNullOrEmpty()) return listOf(Ruby(0, head.length, JaScript.hiragana(w.head.reading!!)))
+        return JaText.furigana(w.surface, w.reading).map { Ruby(it.from, it.to, it.text) }
     }
 
     /** EPUB readings can cover part of a token or a whole name split by the tokenizer. */
@@ -109,7 +160,7 @@ class JaEngine(val dictionary: JaDictionary, tokenizer: Tokenizer, override val 
             val revised = if (group.size == 1) token else RToken(surface, wordOf(surface).lemma,
                 TokenKind.HAN, token.start, end, dictionary.contains(surface))
             group.clear()
-            out.add(first, revised.copy(ruby = ordered, jaReading = complete, authorRuby = true))
+            out.add(first, revised.copy(ruby = ordered, jaReading = complete, authorRuby = true, readBefore = null))
         }
         return out
     }
@@ -117,10 +168,11 @@ class JaEngine(val dictionary: JaDictionary, tokenizer: Tokenizer, override val 
     override fun chapter(paragraphs: List<String>, options: TextOptions): (String) -> PreparedText = { p -> PreparedText(p, p, tokens(p)) }
 
     private fun analyses(w: JaWord): List<LexAnalysis> {
-        val grammar = JaText.grammar(w)
-        return entriesOf(w).map { e ->
-            val entry = LexEntry(w.lemma, e.pos, e.russian, e.english, rank = if (e.common) 1 else 0,
-                key = w.lemma, pronunciation = e.reading.takeIf { it != w.lemma }.orEmpty(), source = if (e.machineRussian) "JMdict, перевод с английского DeepSeek" else "JMdict")
+        val base = potentialOf(w)
+        val grammar = listOfNotNull(base?.let { "возможность: мочь, уметь (от ${it.first})" }, JaText.grammar(w).takeIf { it.isNotEmpty() }).joinToString(" · ")
+        return entriesOf(w).mapIndexed { i, e ->
+            val entry = LexEntry(w.lemma, e.pos, if (i == 0) russian(w, e) else e.russian, e.english, rank = if (e.common) 1 else 0,
+                key = w.lemma, pronunciation = (if (base != null) w.lemmaReading.orEmpty() else e.reading).takeIf { it != w.lemma }.orEmpty(), source = if (e.machineRussian) "JMdict, перевод с английского DeepSeek" else "JMdict")
             LexAnalysis(w.surface, entry, grammar)
         }
     }
@@ -128,7 +180,9 @@ class JaEngine(val dictionary: JaDictionary, tokenizer: Tokenizer, override val 
     override fun cardAnalyses(tokens: List<RToken>, text: String, a: Int, b: Int): List<LexAnalysis> {
         val surface = text.substring(tokens[a].start, tokens[b].end)
         if (a != b) return analyses(wordOf(surface))
-        return analyses(occurrence(tokens[a]))
+        val found = analyses(occurrence(tokens[a]))
+        val here = tokens[a].contextMeaning ?: return found
+        return found.mapIndexed { i, x -> if (i == 0) x.copy(entry = x.entry.copy(contextMeaning = here)) else x }
     }
 
     override fun phraseAt(tokens: List<RToken>, text: String, index: Int): IntRange? = null
@@ -163,17 +217,51 @@ class JaEngine(val dictionary: JaDictionary, tokenizer: Tokenizer, override val 
     private fun entry(word: String, reading: String?): JaEntry? =
         entriesOf(withReading(wordOf(word), reading)).firstOrNull()
 
-    override fun glossShort(token: RToken): String? =
-        token.contextMeaning ?: entriesOf(occurrence(token)).firstOrNull()?.let(::shortEntry)
+    override fun senses(entry: LexEntry): List<String> =
+        entry.contextMeaning?.let { listOf(it) + entry.ru.filterNot { x -> x == it } } ?: entry.ru
 
-    override fun glossShort(word: String, reading: String?): String? = entry(word, reading)?.let(::shortEntry)
+    override fun glossShort(token: RToken): String? = token.contextMeaning ?: hint(occurrence(token))
 
-    private fun shortEntry(e: JaEntry): String? =
-        SHORT[e.word + "|" + e.reading] ?: SHORT[e.word] ?: e.russian.firstNotNullOfOrNull(::short)
-            ?: e.english.firstOrNull()?.substringBefore(';')?.take(48)
+    override fun glossShort(word: String, reading: String?): String? = hint(withReading(wordOf(word), reading))
 
-    override fun cardTranslation(word: String, reading: String?): String? =
-        entry(word, reading)?.let { it.russian.ifEmpty { it.english }.take(2).joinToString("; ").ifEmpty { null } }
+    private fun hint(w: JaWord): String? {
+        val gloss = entriesOf(w).firstOrNull()?.let { shortEntry(w, it) } ?: return null
+        return if (potentialOf(w) == null) gloss else "мочь " + gloss
+    }
+
+    private fun shortEntry(w: JaWord, e: JaEntry): String? = dictionary.hints.of(w.lemma, e) ?: SHORT[e.word + "|" + e.reading] ?: SHORT[e.word]
+        ?: e.russian.firstNotNullOfOrNull(JaGloss::short) ?: e.russian.firstNotNullOfOrNull(JaGloss::counter)
+        ?: e.english.firstOrNull()?.substringBefore(';')?.take(48)
+
+    /** The senses of an entry, the usual one first (空: «небо» before «наизусть»). */
+    private fun russian(w: JaWord, e: JaEntry): List<String> {
+        val hint = dictionary.hints.of(w.lemma, e) ?: return e.russian
+        return listOf(hint) + e.russian.filter { it != hint }
+    }
+
+    /**
+     * What a stored DeepSeek answer was keyed by before the hints and readings were corrected: the hint, the
+     * reading of the dictionary form and the reading in the text. The answer stays valid and is not paid for again.
+     */
+    fun before(token: RToken): Before {
+        val old = token.copy(contextMeaning = null, jaReading = token.readBefore ?: token.jaReading)
+        val w = occurrence(old)
+        val entries = ordered(w, found(w), meant = false)
+        val base = entries.firstOrNull()?.let { e ->
+            SHORT[e.word + "|" + e.reading] ?: SHORT[e.word] ?: e.russian.firstNotNullOfOrNull(JaGloss::before)
+                ?: e.english.firstOrNull()?.substringBefore(';')?.take(48)
+        }
+        return Before(base.orEmpty(), w.lemmaReading ?: entries.firstOrNull()?.reading, old.jaReading)
+    }
+
+    class Before(val base: String, val lemmaReading: String?, val reading: String?)
+
+    override fun cardTranslation(word: String, reading: String?): String? {
+        val w = withReading(wordOf(word), reading)
+        val e = entriesOf(w).firstOrNull() ?: return null
+        val text = russian(w, e).ifEmpty { e.english }.take(2).joinToString("; ").ifEmpty { return null }
+        return if (potentialOf(w) == null) text else "мочь, уметь: $text"
+    }
 
     /** A particle, an auxiliary or a sign alone: は, が, です, の. */
     fun isFunctionWord(word: String): Boolean = word in PARTICLES || wordOf(word).let { w ->
@@ -184,8 +272,20 @@ class JaEngine(val dictionary: JaDictionary, tokenizer: Tokenizer, override val 
     override fun reading(word: String): String? = wordOf(word).let { w -> entriesOf(w).firstOrNull()?.reading ?: w.lemmaReading }
     override fun studyable(word: String): Boolean = !isName(word) && entry(word, null) != null
     /** Names, and particles with auxiliaries too: neither is a word to learn, to underline or to hint (は, が, よ). */
-    override fun isName(word: String): Boolean = wordOf(word).isName || isFunctionWord(word)
-    override fun knownByParts(word: String, known: Set<String>): Boolean = lemma(word) in known
+    override fun isName(word: String): Boolean = properName(wordOf(word)) || isFunctionWord(word)
+
+    /**
+     * The tokenizer calls many ordinary words names when they stand alone (毎日, 森, スマホ). A word from the JLPT
+     * lists is a word; so is a dictionary word that is neither a person nor a place. 田中 and 東京 stay names.
+     */
+    private fun properName(w: JaWord): Boolean =
+        w.isName && dictionary.jlpt[w.lemma] == null && (w.isPersonOrPlace || !dictionary.contains(w.lemma))
+
+    override fun knownByParts(word: String, known: Set<String>): Boolean {
+        val w = wordOf(word)
+        // 四時 follows from 時, 書ける from 書く.
+        return w.lemma in known || JaReadings.counterOf(w.lemma)?.let { it in known } == true || potentialOf(w)?.let { it.first in known } == true
+    }
 
     /** JLPT N5…N1 from the unofficial lists (tanos.co.uk); level 1 = N5. */
     override val levels: WordLevels = object : WordLevels {
@@ -208,10 +308,12 @@ class JaEngine(val dictionary: JaDictionary, tokenizer: Tokenizer, override val 
         for (c in book.chapters) {
             for (b in book.blocks(c.index)) {
                 val t = (b as? EpubBlock.Text)?.text ?: continue
-                for (w in text.words(t)) {
+                val words = text.words(t)
+                for ((i, w) in words.withIndex()) {
                     if (w.kind != JaWord.Kind.WORD || isFunctionWord(w.surface)) continue
                     total++
-                    if (w.isName) names += w.lemma
+                    if (properName(w)) names += w.lemma
+                    if (nameHere(words, i)) continue // 森さん does not count the word 森
                     counts.getOrPut(w.lemma) { intArrayOf(0, c.index) }[0]++
                 }
             }
@@ -223,6 +325,9 @@ class JaEngine(val dictionary: JaDictionary, tokenizer: Tokenizer, override val 
     companion object {
         // In isolation Kuromoji may treat a particle such as が as a noun.
         private val PARTICLES = setOf("は", "が", "を", "に", "へ", "と", "の", "も", "で", "か", "ね", "よ")
+        private val HONORIFICS = setOf("さん", "君", "くん", "ちゃん", "様", "さま", "氏", "先輩")
+        /** The kana before る in 書ける -> the ending of 書く. */
+        private val POTENTIAL = mapOf('け' to 'く', 'げ' to 'ぐ', 'せ' to 'す', 'て' to 'つ', 'ね' to 'ぬ', 'べ' to 'ぶ', 'め' to 'む', 'れ' to 'る', 'え' to 'う')
         private val FUNCTION = setOf("助詞", "助動詞", "記号", "フィラー")
 
         /** Kuromoji's part of speech → the dictionary's. */
@@ -242,34 +347,6 @@ class JaEngine(val dictionary: JaDictionary, tokenizer: Tokenizer, override val 
             "そう" to "так", "もう" to "уже; ещё", "まだ" to "ещё", "ええ" to "да", "はい" to "да", "いいえ" to "нет",
             "いい" to "хороший", "よい" to "хороший", "こと" to "дело, факт", "もの" to "вещь"
         )
-
-        /**
-         * The meaning itself, without labels: «(кн.) идти (о дожде, снеге), падать» → «идти (о дожде, снеге)»;
-         * null when a sense has nothing but labels and references.
-         */
-        private fun short(s: String): String? {
-            var i = 0
-            while (i < s.length) {
-                val c = s[i]
-                if (c == '(') {
-                    var depth = 0
-                    while (i < s.length) {
-                        when (s[i]) { '(' -> depth++; ')' -> depth-- }
-                        i++
-                        if (depth == 0) break
-                    }
-                } else if (c.isWhitespace() || c == ';' || c == ',' || c == ':' || c == '=') i++
-                else break
-            }
-            val bare = s.substring(i)
-            // Up to the first comma or semicolon outside brackets: «идти (о дожде, снеге)».
-            var depth = 0
-            val end = bare.indices.firstOrNull { k ->
-                when (bare[k]) { '(' -> depth++; ')' -> depth-- }
-                depth == 0 && (bare[k] == ',' || bare[k] == ';')
-            } ?: bare.length
-            return bare.substring(0, end).trim().take(48).ifEmpty { null }
-        }
 
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         @Volatile private var loading: CompletableDeferred<JaEngine>? = null

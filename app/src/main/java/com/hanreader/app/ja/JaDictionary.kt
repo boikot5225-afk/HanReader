@@ -13,8 +13,36 @@ import java.io.InputStream
 data class JaEntry(val word: String, val reading: String, val pos: String, val common: Boolean, val russian: List<String>, val english: List<String>,
                    val jlpt: Int = 0, val machineRussian: Boolean = false)
 
+/**
+ * Short Russian hints checked by hand (ja/hints.tsv) for frequent words whose first dictionary sense misleads: 空 «наизусть» → «небо».
+ * A hint is for the entry chosen for the word on the page, never for its homonyms below it.
+ * Lines: word \t reading \t hint; or a word in kana \t =the entry meant \t (はく =履く, not 伯 «граф»);
+ * or ~word, for that spelling only, when several entries share a kana heading (要る and 居る are both いる).
+ */
+class JaHints private constructor(private val hints: Map<String, String>, private val meant: Map<String, String>) {
+    fun of(lemma: String, e: JaEntry): String? = hints["~" + lemma + "|" + e.reading] ?: hints[e.word + "|" + e.reading]
+    fun meant(kana: String): String? = meant[kana]
+
+    companion object {
+        val EMPTY = JaHints(emptyMap(), emptyMap())
+        fun read(input: InputStream): JaHints {
+            val hints = HashMap<String, String>()
+            val meant = HashMap<String, String>()
+            input.bufferedReader().useLines { lines ->
+                for (line in lines) {
+                    if (line.isBlank() || line.startsWith("#")) continue
+                    val f = line.split('\t')
+                    if (f.size == 2 && f[1].startsWith("=")) meant[f[0]] = f[1].drop(1)
+                    else if (f.size == 3) hints[f[0] + "|" + f[1]] = f[2]
+                }
+            }
+            return JaHints(hints, meant)
+        }
+    }
+}
+
 /** ja/dict.tsv (tools/build_ja_dict.py): every written form of an entry is a key. [jlpt]: ja/jlpt.tsv, the keys of listed words. */
-class JaDictionary(private val table: SortedTsv, val jlpt: Map<String, Int> = emptyMap()) {
+class JaDictionary(private val table: SortedTsv, val jlpt: Map<String, Int> = emptyMap(), val hints: JaHints = JaHints.EMPTY) {
     fun contains(key: String) = table.contains(key)
 
     fun entries(key: String): List<JaEntry> = table.get(key).orEmpty().mapNotNull { e ->
@@ -31,7 +59,8 @@ class JaDictionary(private val table: SortedTsv, val jlpt: Map<String, Int> = em
     }
 
     companion object {
-        fun read(input: InputStream, jlpt: InputStream? = null) = JaDictionary(SortedTsv.read(input), jlpt?.let(::readJlpt).orEmpty())
+        fun read(input: InputStream, jlpt: InputStream? = null, hints: InputStream? = null) =
+            JaDictionary(SortedTsv.read(input), jlpt?.let(::readJlpt).orEmpty(), hints?.use(JaHints::read) ?: JaHints.EMPTY)
 
         private fun readJlpt(input: InputStream): Map<String, Int> = input.bufferedReader().useLines { lines ->
             lines.mapNotNull { l -> l.split('\t').takeIf { it.size == 2 }?.let { (k, v) -> v.toIntOrNull()?.let { k to it } } }.toMap(HashMap())
@@ -55,7 +84,8 @@ class JaDictionary(private val table: SortedTsv, val jlpt: Map<String, Int> = em
                 app.assets.open("ja/dict.tsv").use { input -> temporary.outputStream().use { input.copyTo(it) } }
                 check(temporary.renameTo(file)) { "Cannot install Japanese dictionary" }
             }
-            return JaDictionary(SortedTsv.map(file, File(directory, "dict.tsv.idx")), app.assets.open("ja/jlpt.tsv").use(::readJlpt))
+            return JaDictionary(SortedTsv.map(file, File(directory, "dict.tsv.idx")), app.assets.open("ja/jlpt.tsv").use(::readJlpt),
+                app.assets.open("ja/hints.tsv").use(JaHints::read))
         }
     }
 }

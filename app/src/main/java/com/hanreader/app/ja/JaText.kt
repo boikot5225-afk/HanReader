@@ -22,7 +22,8 @@ object JaScript {
 }
 
 /** One morpheme from the tokenizer. */
-data class JaPart(val surface: String, val reading: String?, val base: String, val pos1: String, val pos2: String, val conjugation: String)
+data class JaPart(val surface: String, val reading: String?, val base: String, val pos1: String, val pos2: String, val conjugation: String,
+                  val pos3: String = "*", /** The tokenizer's reading, where a rule corrected it. */ val before: String? = null)
 
 /** A reading [text] over characters [from, to) of a word. */
 data class JaRuby(val from: Int, val to: Int, val text: String)
@@ -45,28 +46,33 @@ data class JaWord(
     val lemmaReading: String?,
     val kind: Kind,
     /** How many of [parts] make the word itself; the rest is the copula (学生 + でした). */
-    val core: Int = parts.size
+    val core: Int = parts.size,
+    /** The tokenizer's own reading of [surface] in hiragana, when a rule corrected it. */
+    val before: String? = null
 ) {
     enum class Kind { WORD, PUNCT, SPACE, OTHER }
     val head: JaPart get() = parts.first()
     val isName: Boolean get() = head.pos1 == "名詞" && head.pos2 == "固有名詞"
+    /** A person or a place, not merely a word the tokenizer does not know (スマホ). */
+    val isPersonOrPlace: Boolean get() = isName && (head.pos3 == "人名" || head.pos3 == "地域")
 }
 
 /**
- * [contains]: whether the dictionary has a word; [readsAs]: whether it has the word read so (九時 is くじ, not
- * the tokenizer's きゅうじ, so 九 + 時 stay apart rather than get a wrong reading).
+ * [contains]: whether the dictionary has a word; [readings]: how it is read there. A number and its counter are one
+ * word only when they are read so (九時 くじ), a phrase with a particle too (彼の かれの is not 彼の かの «тот»).
+ * [listed]: an ordinary word of the JLPT lists, whatever name the tokenizer takes it for (金 かね, not Ким).
  */
 class JaText(private val tokenizer: Tokenizer, private val contains: (String) -> Boolean = { false },
-             private val readsAs: (String, String) -> Boolean = { _, _ -> true }) {
+             private val readings: (String) -> List<String> = { emptyList() }, private val listed: (String) -> Boolean = { false }) {
 
     fun parts(text: String): List<Pair<Int, JaPart>> = tokenizer.tokenize(text).map { it.position to part(it) }
 
     private fun part(t: Token) = JaPart(t.surface, t.reading?.takeIf { it != "*" }, t.baseForm?.takeIf { it != "*" } ?: t.surface,
-        t.partOfSpeechLevel1, t.partOfSpeechLevel2, t.conjugationForm ?: "*")
+        t.partOfSpeechLevel1, t.partOfSpeechLevel2, t.conjugationForm ?: "*", t.partOfSpeechLevel3 ?: "*")
 
     /** Words covering [text] without gaps. */
     fun words(text: String): List<JaWord> {
-        val raw = parts(text)
+        val raw = JaReadings.correct(parts(text).map { JaRaw(it.first, it.second) }, readings).map { it.start to it.part }
         val out = ArrayList<JaWord>()
         var at = 0
         var i = 0
@@ -79,9 +85,31 @@ class JaText(private val tokenizer: Tokenizer, private val contains: (String) ->
             val (start, p) = raw[i]
             if (start < at) { i++; continue }
             gap(start)
+            val phrase = phraseAt(raw, i, ::adjacent)
+            if (phrase != null) {
+                val (until, lemma) = phrase
+                val parts = raw.subList(i, until).map { it.second }
+                val end = start + parts.sumOf { it.surface.length }
+                val word = word(text.substring(start, end), start, parts)
+                // 昔々: the tokenizer has no reading for 々.
+                val reading = word.reading?.takeIf { it.all(JaScript::isKana) } ?: readings(lemma).firstOrNull()?.takeIf { word.surface == lemma }
+                out += word.copy(lemma = lemma, reading = reading, lemmaReading = null)
+                at = end
+                i = until
+                continue
+            }
             var j = i + 1
+            var whole: String? = null
             if (canInflect(p)) {
-                while (j < raw.size && j - i < 10 && adjacent(j) && isEnding(raw[j].second)) j++
+                while (j < raw.size && j - i < 10 && adjacent(j)) {
+                    if (isEnding(raw[j].second)) { j++; continue }
+                    // しなくてはいけない, 行かなくてはならない: one obligation, not «not doing» + は + いける.
+                    if (raw[j].second.surface == "は" && raw[j - 1].second.surface == "て" && raw[j - 2].second.surface == "なく" && j + 1 < raw.size &&
+                        adjacent(j + 1) && raw[j + 1].second.base in setOf("いける", "なる")) { j += 2; continue }
+                    break
+                }
+            } else if (p.pos1 == "助動詞") {
+                while (j < raw.size && adjacent(j) && raw[j].second.pos1 == "助動詞") j++
             } else if (p.pos1 in OPENERS) {
                 // A compound or a set phrase the dictionary has (私たち, 東京駅, 女の人, その時, 何も): one word.
                 var k = minOf(raw.size, i + 4)
@@ -89,8 +117,17 @@ class JaText(private val tokenizer: Tokenizer, private val contains: (String) ->
                     val run = raw.subList(i, k).map { it.second }
                     val joined = run.joinToString("") { it.surface }
                     if ((i + 1 until k).all(::adjacent) && (run.all(::nounish) || run.none { it.pos1 == "記号" } && closesPhrase(run.last())) &&
-                        contains(joined) && (run.none { it.pos2 == "数" } || run.all { it.reading != null } &&
-                            readsAs(joined, JaScript.hiragana(run.joinToString("") { it.reading!! })))) break
+                        contains(joined)) {
+                        val known = readings(joined)
+                        val spoken = if (run.all { it.reading != null }) JaScript.hiragana(run.joinToString("") { it.reading!! }) else null
+                        val fits = spoken != null && known.any { JaScript.hiragana(it) == spoken }
+                        val phraseOfParts = !run.all(::nounish) && run.last().pos1 == "助詞" && run.any { q -> q.surface.any(JaScript::isKanji) }
+                        if (fits || run.none { it.pos2 == "数" } && !phraseOfParts) {
+                            // 空 + 箱: joined by sound changes the parts do not show (からばこ).
+                            if (!fits && spoken != null && run.all(::nounish)) whole = known.distinct().singleOrNull()?.takeIf { it.all(JaScript::isKana) }
+                            break
+                        }
+                    }
                     k--
                 }
                 j = maxOf(j, k)
@@ -99,12 +136,62 @@ class JaText(private val tokenizer: Tokenizer, private val contains: (String) ->
             if (raw[j - 1].second.pos1 == "名詞") j = copulaEnd(raw, j, ::adjacent)
             val parts = raw.subList(i, j).map { it.second }
             val end = start + parts.sumOf { it.surface.length }
-            out += word(text.substring(start, end), start, parts, core)
+            val word = word(text.substring(start, end), start, parts, core)
+            out += whole?.let { reading ->
+                val rest = JaScript.hiragana(parts.drop(core).joinToString("") { it.reading.orEmpty() })
+                word.copy(reading = JaScript.hiragana(reading) + rest, lemmaReading = JaScript.hiragana(reading), before = word.before ?: word.reading)
+            } ?: if (parts.last().pos3 == "助動詞語幹" && canInflect(p) && contains(word.surface))
+                word.copy(lemma = word.surface, lemmaReading = word.reading) // かわいそう is not «looks cute»
+            else usualReading(word)
             at = end
             i = j
         }
         gap(text.length)
         return out
+    }
+
+    /** A greeting or a set phrase from [i]: its end and dictionary form. */
+    private fun phraseAt(raw: List<Pair<Int, JaPart>>, i: Int, adjacent: (Int) -> Boolean): Pair<Int, String>? {
+        if (raw[i].second.surface[0] !in PHRASE_STARTS) return null
+        val joined = StringBuilder()
+        var best: Pair<Int, String>? = null
+        for (k in i until minOf(raw.size, i + 9)) {
+            if (k > i && !adjacent(k)) break
+            joined.append(raw[k].second.surface)
+            val s = joined.toString()
+            val lemma = PHRASES[s] ?: continue
+            if (!contains(lemma)) continue
+            // パンをいただきます is the verb; the greeting stands alone.
+            if (s in ALONE && (i > 0 && raw[i - 1].second.pos1 != "記号" || k + 1 < raw.size && raw[k + 1].second.pos1 != "記号")) continue
+            best = k + 1 to lemma
+        }
+        return best?.takeIf { it.first > i + 1 }
+    }
+
+    /**
+     * A word the dictionary lists under other readings only takes the first of them: 帰す かえす, 引分け ひきわけ.
+     * Names and unknown readings stay as they are.
+     */
+    private fun usualReading(w: JaWord): JaWord {
+        if (w.kind != JaWord.Kind.WORD || w.lemmaReading == null || w.lemma.none(JaScript::isKanji) || w.isPersonOrPlace && !listed(w.lemma) ||
+            w.lemma.endsWith("来る")) return w
+        // A number, or a word read by its neighbours: the rules have decided already.
+        if (w.before != null || w.parts.take(w.core).any { it.pos2 == "数" } || JaReadings.isCounter(w.head) && w.head.pos2 == "接尾") return w
+        val known = readings(w.lemma).map(JaScript::hiragana)
+        if (known.isEmpty() || w.lemmaReading in known) return w
+        val base = known.first().takeIf { it.all(JaScript::isKana) } ?: return w
+        if (w.core > 1 || w.head.surface == w.lemma) {
+            val rest = if (w.core < w.parts.size || canInflect(w.head)) JaScript.hiragana(w.parts.drop(w.core.coerceAtMost(if (canInflect(w.head)) 1 else w.core)).joinToString("") { it.reading.orEmpty() }) else ""
+            return w.copy(reading = base + rest, lemmaReading = base, before = w.before ?: w.reading)
+        }
+        // 帰し(た): the kanji keep the reading they have in 帰す.
+        var k = 0
+        while (k < w.head.surface.length && k < w.lemma.length && w.head.surface[k] == w.lemma[k]) k++
+        val lemmaRest = JaScript.hiragana(w.lemma.substring(k))
+        val surfaceRest = JaScript.hiragana(w.head.surface.substring(k))
+        if (!lemmaRest.all(JaScript::isKana) || !surfaceRest.all(JaScript::isKana) || !base.endsWith(lemmaRest)) return w
+        val rest = JaScript.hiragana(w.parts.drop(1).joinToString("") { it.reading.orEmpty() })
+        return w.copy(reading = base.dropLast(lemmaRest.length) + surfaceRest + rest, lemmaReading = base, before = w.before ?: w.reading)
     }
 
     private fun canInflect(p: JaPart) = p.pos1 == "動詞" || p.pos1 == "形容詞"
@@ -145,7 +232,9 @@ class JaText(private val tokenizer: Tokenizer, private val contains: (String) ->
     private fun isEnding(p: JaPart): Boolean = when (p.pos1) {
         "助動詞" -> true
         "動詞", "形容詞" -> p.pos2 == "非自立" || p.pos2 == "接尾"
-        "助詞" -> p.pos2 == "接続助詞" && p.surface in setOf("て", "で", "ちゃ", "じゃ", "ば")
+        // 降りそうだ, 高そうに: «looks like».
+        "名詞" -> p.pos2 == "接尾" && p.pos3 == "助動詞語幹"
+        "助詞" -> p.pos2 == "接続助詞" && p.surface in setOf("て", "で", "ちゃ", "じゃ", "ば", "ながら") || p.surface == "たり" || p.surface == "だり"
         else -> false
     }
 
@@ -170,11 +259,40 @@ class JaText(private val tokenizer: Tokenizer, private val contains: (String) ->
         val compound = core > 1 && !canInflect(head)
         val lemma = if (compound) own.joinToString("") { it.surface } else head.base
         val lemmaReading = if (compound) readingOf(own) else lemmaReading(head)
-        return JaWord(start, start + surface.length, surface, parts, lemma, reading, lemmaReading, kindOf(surface, head.pos1), core)
+        val before = if (parts.none { it.before != null }) null
+            else JaScript.hiragana(parts.joinToString("") { it.before ?: it.reading.orEmpty() })
+        return JaWord(start, start + surface.length, surface, parts, lemma, reading, lemmaReading, kindOf(surface, head.pos1), core, before)
     }
 
     companion object {
         private val OPENERS = setOf("名詞", "接頭詞", "連体詞", "副詞", "感動詞")
+
+        /** Greetings and set phrases the tokenizer cuts into a verb and its endings -> the dictionary form. */
+        private val PHRASES: Map<String, String> = buildMap {
+            for (s in listOf("かもしれない", "かもしれません", "かもしれなかった", "かも知れない", "かも知れません")) put(s, "かもしれない")
+            for (s in listOf("しょうがない", "しょうがありません", "しょうがなかった")) put(s, "しょうがない")
+            for (s in listOf("仕方がない", "仕方ない", "仕方がありません", "しかたがない", "しかたない", "仕方がなかった")) put(s, "仕方がない")
+            for (s in listOf("行ってきます", "いってきます", "行って来ます")) put(s, "行ってきます")
+            for (s in listOf("行ってらっしゃい", "いってらっしゃい")) put(s, "行ってらっしゃい")
+            put("いただきます", "いただきます"); put("頂きます", "いただきます")
+            for (s in listOf("ごちそうさまでした", "ごちそうさま", "ご馳走様でした", "ご馳走様", "ごちそう様でした")) put(s, "ご馳走様")
+            for (s in listOf("お疲れ様でした", "お疲れ様です", "お疲れ様", "お疲れさまでした", "お疲れさまです", "おつかれさまでした")) put(s, "お疲れ様")
+            for (s in listOf("ありがとうございます", "ありがとうございました", "有難うございます")) put(s, "ありがとうございます")
+            put("おはようございます", "おはようございます")
+            for (s in listOf("お願いします", "お願い致します", "お願いいたします")) put(s, "お願いします")
+            for (s in listOf("よろしくお願いします", "宜しくお願いします", "よろしくお願いいたします", "よろしくお願い致します")) put(s, "よろしくお願いします")
+            for (s in listOf("すみません", "すみませんでした", "すいません", "すいませんでした")) put(s, "すみません")
+            for (s in listOf("ごめんなさい")) put(s, "ごめんなさい")
+            for (s in listOf("おやすみなさい", "お休みなさい")) put(s, "お休みなさい")
+            for (s in listOf("お帰りなさい", "おかえりなさい")) put(s, "お帰りなさい")
+            put("いらっしゃいませ", "いらっしゃいませ")
+            for (s in listOf("申し訳ありません", "申し訳ございません", "申し訳ない", "申し訳ありませんでした", "申し訳ございませんでした")) put(s, "申し訳ない")
+            for (s in listOf("はじめまして", "初めまして")) put(s, "初めまして")
+            put("どういたしまして", "どういたしまして"); put("もしかしたら", "もしかしたら"); put("もしかすると", "もしかすると")
+            put("もしかして", "もしかして"); put("昔々", "昔々"); put("おめでとうございます", "おめでとうございます")
+        }
+        private val PHRASE_STARTS: Set<Char> = PHRASES.keys.mapTo(HashSet()) { it[0] }
+        private val ALONE = setOf("いただきます", "頂きます", "昔々")
 
         /** 降っ (ふっ) with base 降る → ふる; 美味しく → おいしい. */
         fun lemmaReading(p: JaPart): String? {
@@ -258,6 +376,22 @@ class JaText(private val tokenizer: Tokenizer, private val contains: (String) ->
             "られる" to "страдательный залог или возможность (-られる)", "たい" to "желание (-たい)",
             "う" to "намерение или предложение (-う)", "よう" to "намерение или предложение (-よう)",
             "ば" to "условие (-ば)", "です" to "вежливая связка (-です)", "そう" to "по виду; говорят, что (-そう)",
+            "たり" to "перечисление действий: то…, то… (-たり)", "だり" to "перечисление действий: то…, то… (-だり)",
+            "ながら" to "одновременно с другим действием (-ながら)",
+            "てる" to "действие длится или состояние (-てる = -ている)", "でる" to "действие длится или состояние (-でる = -でいる)",
+            "ちゃう" to "действие завершено, часто с сожалением (-ちゃう = -てしまう)", "じゃう" to "действие завершено, часто с сожалением (-じゃう = -でしまう)",
+            "とく" to "сделать заранее (-とく = -ておく)", "どく" to "сделать заранее (-どく = -でおく)",
+            "くれる" to "кто-то делает это для меня (-てくれる)", "もらう" to "мне делают это по просьбе (-てもらう)",
+            "あげる" to "сделать для другого (-てあげる)", "やる" to "сделать для другого (-てやる)",
+            "いただく" to "мне делают это, вежливо (-ていただく)", "頂く" to "мне делают это, вежливо (-ていただく)",
+            "くださる" to "вежливая просьба: пожалуйста (-てください)", "下さる" to "вежливая просьба: пожалуйста (-てください)",
+            "なさる" to "мягкий приказ (-なさい)", "すぎる" to "слишком (-すぎる)", "過ぎる" to "слишком (-すぎる)",
+            "始める" to "начать делать (-はじめる)", "はじめる" to "начать делать (-はじめる)", "終わる" to "закончить делать (-おわる)", "おわる" to "закончить делать (-おわる)",
+            "続ける" to "продолжать делать (-つづける)", "つづける" to "продолжать делать (-つづける)", "出す" to "внезапно начать (-だす)", "だす" to "внезапно начать (-だす)",
+            "やすい" to "легко делать (-やすい)", "易い" to "легко делать (-やすい)", "にくい" to "трудно делать (-にくい)", "難い" to "трудно делать (-にくい)",
+            "づらい" to "трудно, неудобно делать (-づらい)", "ほしい" to "хочу, чтобы это сделали (-てほしい)", "欲しい" to "хочу, чтобы это сделали (-てほしい)",
+            "べし" to "следует сделать (-べき)", "まい" to "не будет, не стану (-まい)", "みたい" to "похоже, как будто (-みたい)",
+            "合う" to "делать вместе, друг другу (-あう)", "切る" to "сделать полностью (-きる)", "きる" to "сделать полностью (-きる)",
             "らしい" to "похоже, что (-らしい)", "ちゃ" to "разговорное сокращение (-ちゃ = -ては)", "じゃ" to "разговорное сокращение (-じゃ = -では)"
         )
 
@@ -267,20 +401,42 @@ class JaText(private val tokenizer: Tokenizer, private val contains: (String) ->
                 val ending = word.parts.drop(word.core).joinToString("") { it.surface }
                 return COPULA[ending.replace("では", "じゃ")] ?: "связка ($ending)"
             }
-            if (word.parts.size < 2 || !(word.head.pos1 == "動詞" || word.head.pos1 == "形容詞")) return ""
-            val endings = word.parts.drop(1)
-            return endings.mapIndexedNotNull { k, p ->
+            if (word.surface in PHRASES || word.parts.size < 2 || !(word.head.pos1 == "動詞" || word.head.pos1 == "形容詞")) return ""
+            val all = word.parts.drop(1)
+            // «Not doing — won't do» is one meaning: должен.
+            val text = all.joinToString("") { it.surface }
+            val must = MUST.find(text)
+            if (must != null) {
+                var at = 0
+                val head = all.takeWhile { p -> (at < must.range.first).also { at += p.surface.length } }
+                at = 0
+                val tail = all.dropWhile { p -> (at <= must.range.last).also { at += p.surface.length } }
+                val obligation = "обязательно, нужно: «нельзя не…» (-${must.value})"
+                return (explain(head) + obligation + explain(tail)).distinct().joinToString(" · ")
+            }
+            return explain(all).distinct().joinToString(" · ")
+        }
+
+        private val MUST = Regex("(?:なければ|なくては|なくちゃ|なきゃ)(?:ならない|なりません|いけない|いけません|ならなかった|いけなかった)|なくちゃ|なきゃ")
+
+        private fun explain(endings: List<JaPart>): List<String> =
+            endings.mapIndexedNotNull { k, p ->
                 val next = endings.getOrNull(k + 1)
                 when {
                     // -て before いる, しまう…: the construction names it; でした after ませ is the polite past.
-                    p.pos1 == "助詞" && next != null && next.pos1 == "動詞" -> null
+                    p.pos1 == "助詞" && next != null && (next.pos1 == "動詞" || next.base == "ほしい" || next.base == "欲しい") -> null
                     p.base == "です" && endings.take(k).any { it.base == "ます" } -> null
+                    p.surface == "だろ" -> "наверное, должно быть (-だろう)"
+                    p.surface == "でしょ" -> "наверное, не так ли — вежливо (-でしょう)"
+                    p.base == "う" && endings.getOrNull(k - 1)?.surface.let { it == "だろ" || it == "でしょ" } -> null
+                    // だ is the past only after ん and い: 飲んだ, 泳いだ.
+                    p.base == "だ" && p.surface in setOf("だ", "な", "で", "だっ") && endings.getOrNull(k - 1)?.pos1 == "名詞" -> null
                     p.pos1 == "助動詞" && (p.base == "た" || p.base == "だ") ->
-                        if (p.surface.startsWith("たら") || p.surface.startsWith("だら")) "условие (-たら)" else "прошедшее время (-た)"
+                        if (p.surface == "たり" || p.surface == "だり") ENDINGS["たり"]
+                        else if (p.surface.startsWith("たら") || p.surface.startsWith("だら")) "условие (-たら)" else "прошедшее время (-た)"
                     p.pos1 == "助動詞" && p.base == "ん" -> ENDINGS["ぬ"]
                     else -> ENDINGS[p.base]
                 }
-            }.distinct().joinToString(" · ")
-        }
+            }
     }
 }

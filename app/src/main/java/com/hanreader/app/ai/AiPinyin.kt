@@ -28,7 +28,7 @@ internal object AiPinyin {
         if (token.ruby != null) {
             if (token.authorRuby || row.start != token.start || row.end != token.end || row.original != token.text) return token
             val reading = row.pinyin?.let { JaText.checkedReading(token.text, it) } ?: return token
-            return token.copy(jaReading = reading, ruby = JaText.furigana(token.text, reading, strict = true).map { Ruby(it.from, it.to, it.text) })
+            return token.copy(jaReading = reading, readBefore = null, ruby = JaText.furigana(token.text, reading, strict = true).map { Ruby(it.from, it.to, it.text) })
         }
         if (!token.text.all { it.isHan() }) return token
         val all = row.pinyin?.let { parse(it, row.original) } ?: return token

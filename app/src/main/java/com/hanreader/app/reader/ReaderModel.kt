@@ -754,7 +754,9 @@ data class RToken(
     val jaReading: String? = null,
     val authorRuby: Boolean = false,
     /** Dictionary form of a contextual phrase, including at its dependent tokens. */
-    val phraseLemma: String? = null
+    val phraseLemma: String? = null,
+    /** Japanese: the tokenizer's reading where a rule corrected [jaReading]; stored answers are keyed by it. */
+    val readBefore: String? = null
 ) {
     /** A hint cache distinguishes senses of the same spelling and pronunciation. */
     val glossKey: String get() = text + "|" + (glossReading ?: pinyin) + (jaReading?.let { "|" + it } ?: "") + (contextMeaning?.let { "|" + it } ?: "")
