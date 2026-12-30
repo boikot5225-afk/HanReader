@@ -67,6 +67,22 @@ class CjkBridgeCardTest {
         compose.onNodeWithText("Там это «туалетная бумага», а здесь «письмо»").assertExists()
     }
 
+    @Test fun theUsualChineseWordIsUnderThePair() {
+        show(JaEngineTest.engine, "白黒の写真を見た。", "写真")
+        compose.waitUntilExactlyOneExists(hasText("По-китайски обычно 照片 zhào piàn"), 20_000)
+        compose.onNodeWithText("Там: «портрет, фотосессия». Совпадает не во всём").assertExists()
+        val root = compose.activity.window.decorView
+        val image = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
+        root.draw(android.graphics.Canvas(image))
+        File("build/screens").apply { mkdirs() }.resolve("cjk_usual.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Test fun twoUsualWordsAreToldApart() {
+        show(JaEngineTest.engine, "町で偉い人に会った。", "偉い")
+        compose.waitUntilExactlyOneExists(hasText("По-китайски обычно 伟大 wěi dà (", substring = true), 20_000)
+        compose.onNodeWithText("厉害 lì hai (", substring = true).assertExists()
+    }
+
     @Test fun aWordClearFromChineseSaysWhyItHasNoTranslation() {
         show(JaEngineTest.engine, "公園で動物を見た。", "動物", clear = true)
         compose.waitUntilExactlyOneExists(hasText("По-китайски 动物 dòng wù"), 20_000)

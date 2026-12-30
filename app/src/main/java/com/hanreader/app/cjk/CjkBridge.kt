@@ -17,12 +17,16 @@ data class CjkPair(
     val japaneseMeaning: String = "", val chineseMeaning: String = "", val sounds: List<SoundMatch> = emptyList()
 )
 
+/** 照片 for 写真: what a Chinese speaker says, whatever the signs. [meaning] tells two such words of one word apart. */
+data class UsualWord(val chinese: String, val pinyin: String, val meaning: String)
+
 /**
  * Words and signs Japanese and Chinese share (tools/build_cjk_pairs.py, compared by hand).
  * A Japanese verb or adjective keeps its kana ending here: 笑う -> 笑, 美味しい -> 美味.
  * [forms]: a Japanese sign -> the simplified Chinese one, when they are drawn otherwise (気 -> 气).
+ * [usual]: a Japanese word -> its kana -> the usual Chinese words. Only for the card: it never hides a translation.
  */
-class CjkBridge(pairs: List<CjkPair>, val forms: Map<String, String>) {
+class CjkBridge(pairs: List<CjkPair>, val forms: Map<String, String>, val usual: Map<String, Map<String, List<UsualWord>>> = emptyMap()) {
     private val byJapanese = pairs.groupBy { it.japanese }
     // The file puts the closest pair of a Chinese word first.
     private val byChinese = HashMap<String, CjkPair>(pairs.size * 2).apply { for (p in pairs) putIfAbsent(p.chinese, p) }
@@ -40,6 +44,13 @@ class CjkBridge(pairs: List<CjkPair>, val forms: Map<String, String>) {
         if (reading.isNullOrBlank()) return found.singleOrNull()
         val kana = JaScript.hiragana(reading)
         return found.firstOrNull { JaScript.hiragana(it.kana) == kana }
+    }
+
+    /** The usual Chinese words for [word] read [reading]; another reading is another word, as in [forJapanese]. */
+    fun usualChinese(word: String, reading: String?): List<UsualWord> {
+        val found = usual[word] ?: return emptyList()
+        if (reading.isNullOrBlank()) return found.values.singleOrNull().orEmpty()
+        return found[JaScript.hiragana(reading)].orEmpty()
     }
 
     /**
@@ -62,9 +73,14 @@ class CjkBridge(pairs: List<CjkPair>, val forms: Map<String, String>) {
     companion object {
         private fun rows(lines: Sequence<String>) = lines.filterNot { it.isBlank() || it.startsWith('#') }.map { it.split('\t') }
 
-        fun read(pairs: Sequence<String>, forms: Sequence<String>) = CjkBridge(
+        fun read(pairs: Sequence<String>, forms: Sequence<String>, usual: Sequence<String> = emptySequence()) = CjkBridge(
             rows(pairs).mapNotNull(::pair).toList(),
-            rows(forms).filter { it.size == 2 }.associateTo(LinkedHashMap()) { it[0] to it[1] })
+            rows(forms).filter { it.size == 2 }.associateTo(LinkedHashMap()) { it[0] to it[1] },
+            rows(usual).filter { it.size == 3 }.groupBy({ it[0] }, { f ->
+                JaScript.hiragana(f[1]) to f[2].split(';').mapNotNull { w ->
+                    w.split('|').takeIf { it.size == 3 }?.let { UsualWord(it[0], it[1], it[2]) }
+                }
+            }).mapValues { it.value.toMap() })
 
         private fun pair(f: List<String>): CjkPair? {
             if (f.size < 5) return null

@@ -12,7 +12,8 @@ import java.util.zip.ZipFile
 class CjkBridgeTest {
     companion object {
         private val dir = File("src/main/assets/cjk")
-        val bridge by lazy { CjkBridge.read(File(dir, "pairs.tsv").readLines().asSequence(), File(dir, "forms.tsv").readLines().asSequence()) }
+        val bridge by lazy { CjkBridge.read(File(dir, "pairs.tsv").readLines().asSequence(), File(dir, "forms.tsv").readLines().asSequence(),
+            File(dir, "usual.tsv").readLines().asSequence()) }
     }
 
     private fun ja(word: String, reading: String? = null) = bridge.forJapanese(word, reading)
@@ -128,6 +129,35 @@ class CjkBridgeTest {
         assertEquals("見る", bridge.forChinese("见")!!.japanese)
         assertEquals("走る", bridge.forChinese("走")!!.japanese)
         assertEquals("大学", bridge.forChinese("大学")!!.japanese)
+    }
+
+    /** 写真 is «фотография», but the Chinese say 照片. */
+    @Test fun theUsualChineseWordIsGivenWhereTheSignsDoNotLeadToIt() {
+        fun usual(word: String, reading: String?) = bridge.usualChinese(word, reading).map { it.chinese }
+        assertEquals(listOf(UsualWord("照片", "zhào piàn", "фотография")), bridge.usualChinese("写真", "しゃしん"))
+        assertEquals(listOf("工作"), usual("働く", "はたらく"))
+        assertEquals(listOf("贵"), usual("高い", "たかい")) // 高 is the pair itself
+        assertEquals(listOf("信"), usual("手紙", "テガミ"))
+        assertEquals(listOf("天空"), usual("空", "そら"))
+        assertTrue(usual("空", "から").isEmpty())
+        assertTrue(usual("電話", "でんわ").isEmpty()) // the same word in Chinese
+        assertTrue(bridge.usual.size > 3000)
+        for ((word, readings) in bridge.usual) for ((kana, words) in readings) {
+            assertTrue(word, words.size in 1..2 && kana.all(JaScript::isKana))
+            for (w in words) {
+                assertEquals("$word $w", w.chinese.length, w.pinyin.split(' ').size)
+                assertTrue("$word $w", w.meaning.lowercase().any { it in 'а'..'я' })
+                assertNotEquals("$word $w", w.chinese, ja(word, kana)?.chinese)
+            }
+        }
+        val engine = JaEngineTest.engine
+        for ((text, part, zh) in listOf(Triple("町で働いている。", "働", "工作"), Triple("手紙を出した。", "手紙", "信"),
+            Triple("この本は高かった。", "高", "贵"), Triple("お金がない。", "お金", "钱"))) {
+            val token = engine.tokens(text).first { it.text.startsWith(part) }
+            val word = com.hanreader.app.lang.ContextRules.key(token.pinyin).substringBefore('/').ifEmpty { token.text }
+            assertEquals(text, zh, bridge.usualOf(engine, word, token).singleOrNull()?.chinese)
+        }
+        assertTrue(bridge.usualOf(com.hanreader.app.zh.ZhContextRegressionTest.engine, "写真", null).isEmpty())
     }
 
     @Test fun theReaderFindsFrequentWordsAsTheyAreReadOnThePage() {

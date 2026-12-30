@@ -21,7 +21,9 @@ internal object CjkBridgeStore {
             cached ?: context.applicationContext.assets.let { assets ->
                 assets.open("cjk/pairs.tsv").bufferedReader().use { pairs ->
                     assets.open("cjk/forms.tsv").bufferedReader().use { forms ->
-                        CjkBridge.read(pairs.lineSequence(), forms.lineSequence())
+                        assets.open("cjk/usual.tsv").bufferedReader().use { usual ->
+                            CjkBridge.read(pairs.lineSequence(), forms.lineSequence(), usual.lineSequence())
+                        }
                     }
                 }
             }.also { cached = it }

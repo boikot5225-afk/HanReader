@@ -61,7 +61,9 @@ import com.hanreader.app.Speaker
 import com.hanreader.app.WordFont
 import com.hanreader.app.ai.*
 import com.hanreader.app.cjk.CjkBridgeNote
+import com.hanreader.app.cjk.UsualChineseNote
 import com.hanreader.app.cjk.pairOf
+import com.hanreader.app.cjk.usualOf
 import com.hanreader.app.cjk.rememberCjkBridge
 import com.hanreader.app.zh.TokenKind
 import com.hanreader.app.zh.isHan
@@ -325,6 +327,11 @@ internal fun WordSheet(
     val pair = remember(bridge, engine, cardWord, first, selection, aiExpression) {
         if (aiExpression != null) null else bridge?.pairOf(engine, cardWord, first.takeIf { selection.first == selection.last })
     }
+    // 写真 -> 照片: the word the Chinese use when the signs do not lead to it.
+    val usualChinese = remember(bridge, engine, cardWord, first, selection, aiExpression) {
+        if (aiExpression != null) emptyList()
+        else bridge?.usualOf(engine, cardWord, first.takeIf { selection.first == selection.last }).orEmpty()
+    }
     // The safety net: DeepSeek read the sentence and found another meaning than the usual one of the pair.
     val pairContext = remember(pair, aiCheck, wordOnly, userMeaning, engine, cardWord) {
         val row = aiCheck?.takeIf { pair != null && !wordOnly && userMeaning == null && it.state in setOf("accepted", "proposed") }
@@ -462,6 +469,7 @@ internal fun WordSheet(
                     }
                 )
                 if (pair != null && !named) CjkBridgeNote(pair, japanese = zh == null, sounds = false, context = pairContext)
+                if (!named) UsualChineseNote(usualChinese)
                 controls()
                 if (focus != null) DictionaryFocus(focus, hint, otherExample, compact = true)
                 if (aiChecking && userMeaning == null) Text("DeepSeek проверяет это слово…",
@@ -504,6 +512,7 @@ internal fun WordSheet(
             }
             MeaningSummary(primaryMeaning, russian, hint.contextual, own?.first, hint.russian)
             if (pair != null && !named) CjkBridgeNote(pair, japanese = zh == null, sounds = true, context = pairContext)
+            if (!named) UsualChineseNote(usualChinese)
             controls()
             if (zh != null && shownWord.any { it.isHan() } || japaneseWriting) {
                 TextButton(onClick = { writing = true }) {

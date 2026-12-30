@@ -44,6 +44,11 @@ internal fun CjkBridge.pairOf(engine: LanguageModule, word: String, token: RToke
     else -> null
 }
 
+/** What the Chinese usually say for the Japanese word of a card; nothing in a Chinese book. */
+internal fun CjkBridge.usualOf(engine: LanguageModule, word: String, token: RToken?): List<UsualWord> =
+    if (engine !is JaEngine || word !in usual) emptyList()
+    else usualChinese(word, token?.let(engine::lemmaReading) ?: engine.reading(word))
+
 /** The glyphs of the other language: 直 and 骨 have one code and two shapes. */
 @Composable
 internal fun otherScriptStyle(chinese: Boolean): SpanStyle =
@@ -68,4 +73,20 @@ internal fun CjkBridgeNote(pair: CjkPair, japanese: Boolean, sounds: Boolean, co
             Text(line, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
         }
     }
+}
+
+/** «По-китайски обычно 照片 zhào piàn», with the meanings when there are two words: 蓝 (синий), 绿 (зелёный). */
+@Composable
+internal fun UsualChineseNote(words: List<UsualWord>, modifier: Modifier = Modifier) {
+    if (words.isEmpty()) return
+    val script = otherScriptStyle(chinese = true)
+    Text(buildAnnotatedString {
+        append("По-китайски обычно ")
+        words.forEachIndexed { i, w ->
+            if (i > 0) append(", ")
+            withStyle(script) { append(w.chinese) }
+            append(" " + w.pinyin)
+            if (words.size > 1) append(" (${w.meaning})")
+        }
+    }, modifier, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
 }

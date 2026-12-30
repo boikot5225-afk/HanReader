@@ -24,6 +24,8 @@ VOICED = str.maketrans("かきくけこさしすせそたちつてとはひふ�
 HALF = str.maketrans("はひふへほ", "ぱぴぷぺぽ")
 # Current readings the Chinese dictionary gives another way.
 READINGS = {"佛": "fó", "匙": "chí", "长": "cháng", "泊": "bó"}
+# The same for the usual words: spoken readings of 剥 削 嚼, and 还 «to give back».
+SPOKEN = {("剥", "bāo"), ("削", "xiāo"), ("嚼", "jiáo"), ("还", "huán")}
 
 
 def rows(path):
@@ -154,7 +156,31 @@ def build():
             kind = "?"
             ja_ru, zh_ru = doubts[(word, kana, zh)]
         out.append("\t".join([word, kana, zh, pinyin, kind, ja_ru, zh_ru, law(word, kana, pinyin, on, stats)]).rstrip("\t"))
+    pairs = {tuple(line.split("\t")[:2]): line.split("\t")[2] for line in out}
+    usual = {}
+    for f in optional("usual.tsv"):
+        where = "usual " + " ".join(f[:3])
+        if len(f) != 5 or not all(f):
+            errors.append(f"{where}: five fields are needed")
+            continue
+        word, kana, zh, pinyin, ru = f
+        words = usual.setdefault((word, kana), [])
+        if kana not in japanese.get(word, ()):
+            errors.append(f"{where}: not in the Japanese dictionary")
+        if zh not in chinese:
+            errors.append(f"{where}: not in the Chinese dictionary")
+        elif chinese[zh].strip() and (zh, pinyin) not in SPOKEN and not set(plain(pinyin).split()) <= set(plain(chinese[zh]).split()):
+            errors.append(f"{where}: {pinyin} against {chinese[zh][:40]}")
+        if len(pinyin.split()) != len(zh) or pinyin != pinyin.lower() or "|" in ru or ";" in ru:
+            errors.append(f"{where}: {pinyin} {ru}")
+        if pairs.get((word, kana)) == zh:
+            errors.append(f"{where}: is the pair itself")
+        if len(words) == 2 or any(w.startswith(zh + "|") for w in words):
+            errors.append(f"{where}: twice")
+        words.append("|".join((zh, pinyin, ru)))
     texts = {
+        "usual.tsv": "# Built by tools/build_cjk_pairs.py from data/cjk/usual.tsv; do not edit.\n"
+                     + "".join("\t".join((*key, ";".join(words))) + "\n" for key, words in usual.items()),
         "pairs.tsv": "# Built by tools/build_cjk_pairs.py from data/cjk/pairs.tsv; do not edit.\n" + "\n".join(out) + "\n",
         "forms.tsv": "# Built by tools/build_cjk_pairs.py from data/cjk/forms.tsv; do not edit.\n"
                      + "\n".join(a + "\t" + b for a, b in forms.items()) + "\n",
@@ -185,7 +211,7 @@ def main():
     for kind in ("n", "ng"):
         held = [v for (k, _), v in stats.items() if k == kind]
         print(f"-{kind}: holds for {sum(held)} of {len(held)} signs")
-    print("Checked", texts["pairs.tsv"].count("\n") - 1, "pairs,", texts["forms.tsv"].count("\n") - 1, "forms")
+    print("Checked", texts["pairs.tsv"].count("\n") - 1, "pairs,", texts["usual.tsv"].count("\n") - 1, "usual words,", texts["forms.tsv"].count("\n") - 1, "forms")
 
 
 if __name__ == "__main__":

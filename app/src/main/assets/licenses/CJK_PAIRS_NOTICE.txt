@@ -9,3 +9,5 @@ CC-CEDICT, MDBG, CC BY-SA 4.0
 OpenCC, Apache License 2.0
 
 Список распространяется по лицензии CC BY-SA 4.0: https://creativecommons.org/licenses/by-sa/4.0/
+
+Обычные китайские слова (assets/cjk/usual.tsv) предложены моделью DeepSeek, сверены с CC-CEDICT и просмотрены вручную.
