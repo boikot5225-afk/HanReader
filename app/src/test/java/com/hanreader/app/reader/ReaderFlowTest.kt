@@ -150,6 +150,7 @@ class ReaderFlowTest {
     fun levelMarksAndManualMarks() {
         val vm = ReaderViewModel(app)
         val dao = LexiconDatabase.get(app).knownWordDao()
+        runBlocking { dao.removeAll() } // the database may be shared with an earlier class of this worker
         var r: Result<Int>? = null
         vm.setLevel(HskSystem.HSK3, 1) { r = it }
         waitFor(60_000) { r != null }

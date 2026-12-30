@@ -25,6 +25,9 @@ class MeaningOnlyStorageTest {
     private val app = ApplicationProvider.getApplicationContext<Application>()
     private val dao = LexiconDatabase.get(app).knownWordDao()
 
+    /** The database is one for all classes of a test worker: leave no marks for the next class. */
+    @org.junit.After fun clearMarks() = runBlocking { dao.removeAll() }
+
     private fun waitFor(condition: () -> Boolean) {
         val end = System.nanoTime() + 30_000_000_000L
         while (!condition()) {
