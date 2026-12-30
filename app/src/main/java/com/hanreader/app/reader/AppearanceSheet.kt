@@ -283,6 +283,15 @@ fun AppearanceSheet(onDismiss: () -> Unit, levelText: String? = null, showChapte
                 SwitchRow("Краткий словарь по нажатию", a.compactDictionary) { on ->
                     AppearanceStore.update { it.copy(compactDictionary = on) }
                 }
+                if (com.hanreader.app.cjk.CjkBridgeStore.applies()) {
+                    SwitchRow(if (chinese) "Связь с японским" else "Связь с китайским", a.cjkBridge) { on ->
+                        AppearanceStore.update { it.copy(cjkBridge = on) }
+                    }
+                    Text(if (chinese) "В карточке слова видно то же слово по-японски и отмечены ложные друзья."
+                        else "В карточке слова видно то же слово по-китайски и отмечены ложные друзья. Если ты знаешь слово по-китайски и значение то же, " +
+                            "над ним остаётся только чтение. Знакомым в японском оно от этого не становится.",
+                        style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                }
             }
             Section("Перемещение по тексту")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

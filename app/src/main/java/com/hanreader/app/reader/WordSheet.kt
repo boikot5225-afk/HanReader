@@ -60,6 +60,9 @@ import com.hanreader.app.Panel
 import com.hanreader.app.Speaker
 import com.hanreader.app.WordFont
 import com.hanreader.app.ai.*
+import com.hanreader.app.cjk.CjkBridgeNote
+import com.hanreader.app.cjk.pairOf
+import com.hanreader.app.cjk.rememberCjkBridge
 import com.hanreader.app.zh.TokenKind
 import com.hanreader.app.zh.isHan
 import kotlinx.coroutines.flow.first
@@ -157,6 +160,8 @@ internal fun WordSheet(
     bookVoiceLabel: String? = null,
     onMeaningOnly: ((String) -> Unit)? = null,
     onSelectiveReading: (() -> Unit)? = null,
+    /** A Japanese word whose meaning the reader knows from Chinese. */
+    clearThroughChinese: Boolean = false,
 ) {
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_PAUSE) { speaker.stop() }
     androidx.compose.runtime.DisposableEffect(speaker, selection.block, selection.first, selection.last) {
@@ -315,6 +320,12 @@ internal fun WordSheet(
     val otherExample = remember(writingCards, saveWord, sentence, engine, hint) {
         contrastCard(writingCards[saveWord].orEmpty(), saveWord, engine.info, sentence, hint)
     }
+    // The same signs in the other of the two languages: 手紙 is a letter, 手纸 is toilet paper.
+    val bridge = rememberCjkBridge(appearance?.cjkBridge != false)
+    val pair = remember(bridge, engine, cardWord, first, selection, aiExpression) {
+        if (aiExpression != null) null else bridge?.pairOf(engine, cardWord, first.takeIf { selection.first == selection.last })
+    }
+    val named = word in bookNames || word in userNames || cardWord in bookNames || cardWord in userNames
     var writing by remember(selection, shownWord) { mutableStateOf(false) }
     // Japanese: kanji and kana are written with KanjiVG strokes, readings from KANJIDIC2.
     val japaneseWriting = zh == null && com.hanreader.app.lang.Languages.current == com.hanreader.app.lang.Languages.JAPANESE &&
@@ -377,7 +388,7 @@ internal fun WordSheet(
                 wordChar(it) || it in "'’- " || Character.getType(it) == Character.NON_SPACING_MARK.toInt()
             } else word.length <= 8 && word.all(wordChar)
             val markable = canMark && saveWord == cardWord
-            val name = word in bookNames || word in userNames || cardWord in bookNames || cardWord in userNames
+            val name = named
             val splitReading = markable && !name && selection.first == selection.last &&
                 engine.info.readingTitle != null && first.canKeepReading(cardWord) &&
                 (appearance?.pinyinMode == PinyinMode.UNKNOWN || mark?.source == MEANING_ONLY) &&
@@ -392,7 +403,7 @@ internal fun WordSheet(
                 }
                 if (appearance != null && saveWord == cardWord) {
                     DictionaryMode(appearance, temporaryHelp, engine.info.readingTitle,
-                        knownNow, mark?.source, name, onSelectiveReading)
+                        knownNow, mark?.source, name, onSelectiveReading, clearThroughChinese)
                 }
             }
             if (preview) {
@@ -443,6 +454,7 @@ internal fun WordSheet(
                         }
                     }
                 )
+                if (pair != null && !named) CjkBridgeNote(pair, japanese = zh == null, sounds = false)
                 controls()
                 if (focus != null) DictionaryFocus(focus, hint, otherExample, compact = true)
                 if (aiChecking && userMeaning == null) Text("DeepSeek проверяет это слово…",
@@ -484,6 +496,7 @@ internal fun WordSheet(
                 Text(aiExpression, style = MaterialTheme.typography.titleMedium, fontFamily = WordFont)
             }
             MeaningSummary(primaryMeaning, russian, hint.contextual, own?.first, hint.russian)
+            if (pair != null && !named) CjkBridgeNote(pair, japanese = zh == null, sounds = true)
             controls()
             if (zh != null && shownWord.any { it.isHan() } || japaneseWriting) {
                 TextButton(onClick = { writing = true }) {

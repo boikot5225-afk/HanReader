@@ -44,6 +44,7 @@ import com.hanreader.app.ai.ContextAi
 import com.hanreader.app.ai.HanziAi
 import com.hanreader.app.ai.HanziAiExplanation
 import com.hanreader.app.ai.HanziAiPart
+import com.hanreader.app.cjk.rememberCjkBridge
 import com.hanreader.app.lang.Languages
 import com.hanreader.app.reader.ZhEngine
 import kotlinx.coroutines.CancellationException
@@ -145,6 +146,9 @@ private fun HanziStudyContent(
     var scheduledSession by remember { mutableStateOf(false) }
     var showRadicals by remember { mutableStateOf(false) }
     var showKana by remember { mutableStateOf(false) }
+    // 気 is 气 in Chinese: the signs a reader of Chinese has to learn to write anew.
+    var showForms by remember { mutableStateOf(false) }
+    val chineseForms = if (chinese) emptyMap<String, String>() else rememberCjkBridge(true)?.forms.orEmpty()
     val addedCorrections = remember { mutableSetOf<HanziDrill>() }
     val readyForWholeWord = remember { mutableSetOf<String>() }
     var methodTotals by remember(loaded) { mutableStateOf(loaded.profiles.values.methodTotals()) }
@@ -677,15 +681,20 @@ private fun HanziStudyContent(
                     if (target != null) start(listOfNotNull(target, drills.transfer(part, target.subject)))
                     else sources.firstOrNull()?.let { sign = it; showRadicals = false }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilterChip(selected = showRadicals, onClick = { showRadicals = !showRadicals; showKana = false; focus.clearFocus() },
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(selected = showRadicals, onClick = { showRadicals = !showRadicals; showKana = false; showForms = false; focus.clearFocus() },
                         label = { Text("Мои ключи") })
                     if (script == WritingScript.JAPANESE) FilterChip(selected = showKana,
-                        onClick = { showKana = !showKana; showRadicals = false; focus.clearFocus() }, label = { Text("Кана") })
+                        onClick = { showKana = !showKana; showRadicals = false; showForms = false; focus.clearFocus() }, label = { Text("Кана") })
+                    if (chineseForms.isNotEmpty()) FilterChip(selected = showForms,
+                        onClick = { showForms = !showForms; showKana = false; showRadicals = false; focus.clearFocus() },
+                        label = { Text("Не как в китайском") })
                     TextButton(onClick = { showPracticeStats = true }) { Text("Статистика") }
                 }
                 if (showKana) KanaPanel(Modifier.weight(1f).fillMaxWidth(), snapshot, onSelect = { sign = it; showKana = false },
                     onStart = { start(it) })
+                else if (showForms && loaded.lexicon is JaSignLexicon) FormsPanel(Modifier.weight(1f).fillMaxWidth(), chineseForms,
+                    loaded.lexicon, snapshot, onSelect = { sign = it; showForms = false }, onStart = { start(it) })
                 else if (showRadicals) RadicalsPanel(Modifier.weight(1f).fillMaxWidth(), drills, familiar + writingTargets(snapshot, cards),
                     parts, onSelect = { sign = it; showRadicals = false }, onStart = { start(it) })
                 else if (sign.isBlank()) Text("Здесь появятся иероглифы из сохранённых слов. Можно найти знак вручную.",
@@ -703,6 +712,7 @@ private fun HanziStudyContent(
                                 save(sign, HanziProfile(practice = HanziPracticeHistory(evidence = evidence)))
                             } else shown(setOf(sign))
                         }
+                        chineseForms[sign]?.let { ChineseFormNote(sign, it) }
                         StructurePanel(sign, loaded, familiar, drills, onSelect = { sign = it })
                         if (chinese) HanziFamilyLesson(sign, loaded, familiar, onShow = ::shown) { other ->
                             start(listOf(HanziDrill(HanziDrillType.Copy, other)))

@@ -165,7 +165,8 @@ internal fun rememberAdaptivePage(
     ready: ReaderGlosses, cards: Map<String, List<WordCard>>, known: Set<String>, marked: Set<String>,
     knownHere: Set<String>, hints: Map<String, String>, requests: ReadingRequests, includeUnknown: Boolean,
     names: Set<String>, history: Boolean, canGrant: Boolean = true,
-    manualMeanings: Map<String, String> = emptyMap(), grantSpans: List<WikiVisibleSpan> = visible
+    manualMeanings: Map<String, String> = emptyMap(), grantSpans: List<WikiVisibleSpan> = visible,
+    clear: Set<String> = emptySet()
 ): AdaptivePage {
     if (chapter == null || engine == null) return AdaptivePage()
     val context = LocalContext.current
@@ -175,7 +176,7 @@ internal fun rememberAdaptivePage(
         val revision = requests.revision
         val eligible = if (requests.hasPending()) grantSpans else emptyList()
         val page by produceState(AdaptivePage(), visible, ready, cards, known, marked, knownHere, hints,
-            revision, includeUnknown, names, manualMeanings, eligible) {
+            revision, includeUnknown, names, manualMeanings, eligible, clear) {
             if (visible.isEmpty()) {
                 value = AdaptivePage()
                 return@produceState
@@ -204,7 +205,7 @@ internal fun rememberAdaptivePage(
             value = withContext(Dispatchers.Default) {
                 adaptivePageForWords(source, chapter, engine, batch.words, blocks, keys, exposures,
                     ready, cards, known, marked, knownHere, hints, requests, includeUnknown, names,
-                    manualMeanings, eligible)
+                    manualMeanings, eligible, clear)
             }
         }
         // Keep a separate timer for each pending help request. Irrelevant scrolling
@@ -230,7 +231,9 @@ internal fun adaptivePageForWords(
     blocks: Map<String, Int>, keys: Map<String, String>, exposures: Map<String, Exposure?>,
     ready: ReaderGlosses, cards: Map<String, List<WordCard>>, known: Set<String>, marked: Set<String>,
     knownHere: Set<String>, hints: Map<String, String>, requests: ReadingRequests, includeUnknown: Boolean,
-    names: Set<String>, manualMeanings: Map<String, String>, eligible: List<WikiVisibleSpan>
+    names: Set<String>, manualMeanings: Map<String, String>, eligible: List<WikiVisibleSpan>,
+    /** Places «block:start» whose meaning is clear without a translation ([throughChinese]); help on request still returns it. */
+    clear: Set<String> = emptySet()
 ): AdaptivePage {
     val unknown = (known as? KnownWords)?.unknown.orEmpty()
     val grants = mutableMapOf<String, ReadingPlace>()
@@ -297,8 +300,9 @@ internal fun adaptivePageForWords(
                 (t.text != lemma && t.text in cards && lemma in cards) ||
                 ready.contextualSenses[bi]?.containsKey(t.start) == true
         }
+        val clearHere = "$bi:${t.start}" in clear
         val decision = decideAdaptive(t, gloss, related, signal, exposure,
-            address in values || pinned, need, matcher.isDirectlyKnown(t), explicit,
+            address in values && !clearHere || pinned, need, matcher.isDirectlyKnown(t) || clearHere, explicit,
             knownReading = explicit && t.text in knownHere, automatic = automatic,
             scoped = unit != lemma, markedHere = mark == true, pronunciationCard = pronunciation)
         out.getOrPut(bi) { mutableMapOf() }[t.start] = decision.copy(extra = extra)

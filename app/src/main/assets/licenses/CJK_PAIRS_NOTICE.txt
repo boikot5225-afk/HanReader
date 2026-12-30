@@ -1,0 +1,11 @@
+Общие слова и знаки японского и китайского (assets/cjk/pairs.tsv, assets/cjk/forms.tsv)
+
+Список составлен для Amauta Reader: японские слова из JMdict и китайские слова из CC-CEDICT, которые пишутся
+одними и теми же знаками, сверены вручную. Соответствие традиционных и упрощённых знаков взято из OpenCC и дополнено.
+
+Источники:
+JMdict, Electronic Dictionary Research and Development Group (EDRDG), CC BY-SA 4.0
+CC-CEDICT, MDBG, CC BY-SA 4.0
+OpenCC, Apache License 2.0
+
+Список распространяется по лицензии CC BY-SA 4.0: https://creativecommons.org/licenses/by-sa/4.0/

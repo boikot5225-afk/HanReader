@@ -292,7 +292,9 @@ data class Appearance(
     /** Optional exception to a known mark, only for a matching reading that needed help. */
     val restoreFailedReading: Boolean = false,
     /** Use the foreground ink for translation and uncoloured pronunciation rows. */
-    val highContrastHints: Boolean = false
+    val highContrastHints: Boolean = false,
+    /** Japanese and Chinese: the word of the other language in the card, no translation over what is clear from Chinese. */
+    val cjkBridge: Boolean = true
 ) {
     /** A temporary reveal expands only the channels the reader has enabled. */
     internal fun withTemporaryHelp() = copy(
@@ -392,6 +394,7 @@ internal class AppearancePreferences(context: Context) {
             pinyinScale = p.getFloat("pinyinScale", d.pinyinScale).coerceIn(Appearance.PINYIN_SCALE),
             glossScale = p.getFloat("glossScale", d.glossScale).coerceIn(Appearance.GLOSS_SCALE),
             highContrastHints = p.getBoolean("highContrastHints", d.highContrastHints),
+            cjkBridge = p.getBoolean("cjkBridge", d.cjkBridge),
             mode = ReadingMode.entries.firstOrNull { it.name == p.getString("mode", null) } ?: d.mode,
             volumeKeys = p.getBoolean("volumeKeys", d.volumeKeys),
             keepScreenOn = p.getBoolean("keepScreenOn", d.keepScreenOn),
@@ -443,6 +446,7 @@ internal class AppearancePreferences(context: Context) {
             putFloat("pinyinScale", next.pinyinScale)
             putFloat("glossScale", next.glossScale)
             putBoolean("highContrastHints", next.highContrastHints)
+            putBoolean("cjkBridge", next.cjkBridge)
             putString("mode", next.mode.name)
             putBoolean("volumeKeys", next.volumeKeys)
             putBoolean("keepScreenOn", next.keepScreenOn)

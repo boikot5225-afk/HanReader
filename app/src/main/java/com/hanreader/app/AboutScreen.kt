@@ -65,6 +65,7 @@ internal val CREDITS = listOf(
     Credit("Уровни HSK 3.0 и 2.0", "Complete HSK Vocabulary; hskhsk.com", "MIT", "HSK_LEVELS_NOTICE.txt", "zh"),
     Credit("Частоты слов HSK", "Complete HSK Vocabulary", "MIT", "HSK_FREQUENCY_NOTICE.txt", "zh"),
     Credit("Упрощённые и традиционные иероглифы", "OpenCC", "Apache 2.0", "OPENCC_NOTICE.txt", "zh"),
+    Credit("Общие слова и знаки японского и китайского", "производная от JMdict, CC-CEDICT и OpenCC, сверено вручную", "CC BY-SA 4.0", "CJK_PAIRS_NOTICE.txt"),
     Credit("Порядок черт иероглифов", "Make Me a Hanzi", "Arphic Public License", "MAKEMEAHANZI_NOTICE.txt", "zh"),
     Credit("Графические компоненты иероглифов", "Make Me a Hanzi", "LGPL 3.0 или новее", "HANZI_COMPONENTS_NOTICE.txt", "zh"),
     Credit("Дополнительные разложения иероглифов", "CHISE IDS", "GPL 2.0 или новее", "CHISE_IDS_NOTICE.txt", "zh"),

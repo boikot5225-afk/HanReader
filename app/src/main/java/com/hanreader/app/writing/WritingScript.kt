@@ -180,7 +180,7 @@ internal object Kana {
     }
 }
 
-internal class JaSignLexicon(private val kanji: KanjiTable) : SignLexicon {
+internal class JaSignLexicon(val kanji: KanjiTable) : SignLexicon {
     override val script get() = WritingScript.JAPANESE
     override fun reading(sign: String) = kanji[sign]?.let { it.on.firstOrNull() ?: it.kun.firstOrNull() } ?: Kana.clue(sign)?.substringBefore(" · ")
     override fun dictionaryReading(sign: String) = kanji[sign]?.readings

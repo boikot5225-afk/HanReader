@@ -114,6 +114,14 @@ class ReadingProfilePreferencesTest {
         assertEquals(GlossMode.UNKNOWN, current.gloss)
     }
 
+    @Test fun theBridgeBetweenJapaneseAndChineseIsOnUntilTurnedOffForEveryProfile() {
+        val prefs = AppearancePreferences(app)
+        assertEquals(true, prefs.read().cjkBridge)
+        prefs.write(prefs.read().copy(cjkBridge = false))
+        assertEquals(false, AppearancePreferences(app).read().cjkBridge)
+        assertEquals(false, prefs.withProfile(prefs.read(), ReadingProfile.ADAPTIVE).cjkBridge)
+    }
+
     @Test fun compactDictionaryIsIndependentForEachProfile() {
         val prefs = AppearancePreferences(app)
         val personal = Appearance()

@@ -177,6 +177,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     val known by vm.knownWords.collectAsState()
     val marked by vm.markedKnown.collectAsState()
     val meaningOnly by vm.meaningOnly.collectAsState()
+    val chineseKnown by vm.chineseKnown.collectAsState()
     val speed by vm.speed.collectAsState()
     val loadingState by vm.loadingState.collectAsState()
     // Keep the document launcher alive if loading completes while the file picker is open.
@@ -579,6 +580,14 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
         }
     }
     val readyGlosses = ready.values
+    // A Japanese word clear from Chinese keeps its furigana and underline and loses only the translation.
+    val bridge = com.hanreader.app.cjk.rememberCjkBridge(appearance.cjkBridge)
+    val clearPlaces = chapterWork(chapterScope, emptySet<String>(), bridge, chineseKnown, vocabulary, ready, studyHints, userMeanings, localMeanings) {
+        val eng = engine as? com.hanreader.app.ja.JaEngine
+        if (bridge == null || chapter == null || eng == null || vocabulary == null || chineseKnown.isEmpty()) emptySet()
+        else throughChinese(chapter, eng, bridge, chineseKnown, vocabulary.unknown, studyHints.keys,
+            userMeanings.keys + ContextMeanings.ofBook(userMeanings, book.entity.id).keys, localMeanings.keys, ready)
+    }.takeIf { appearance.gloss == GlossMode.UNKNOWN }.orEmpty()
     val contextualSenses = if (appearance.markContextSenses) ready.contextualSenses else emptyMap()
     // Reserve the row throughout asynchronous updates (known words, manual meanings, AI).
     // null means that the user turned translations off, never that a calculation is pending.
@@ -634,7 +643,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
         ready, cardsByWord, known, marked, knownHere, hintFor, requests,
         appearance.gloss == GlossMode.UNKNOWN, names, appearance.glossFade && trackHistory,
         canGrant = canObserveReading && appearance.gloss != GlossMode.OFF, manualMeanings = userMeanings,
-        grantSpans = historySpans) else null
+        grantSpans = historySpans, clear = clearPlaces) else null
     val presentedGlosses = remember(readyGlosses, adaptivePage) {
         if (readyGlosses == null || adaptivePage == null) readyGlosses else {
             val extra = buildMap<String, String> {
@@ -647,12 +656,14 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     }
     // The same final decision drives both the drawn translation and exposure tracking.
     val hideKnownGloss: (Int, RToken) -> Boolean = remember(adaptivePage, ready, matcher,
-        appearance.gloss, appearance.markContextSenses, unknownSet, known, marked, names, engine, localMeanings) {
+        appearance.gloss, appearance.markContextSenses, unknownSet, known, marked, names, engine, localMeanings, clearPlaces) {
         val filter = if (appearance.gloss == GlossMode.UNKNOWN) UnknownGlossFilter(unknownSet, known, names) else null
         val alphabetic = engine is com.hanreader.app.lang.AlphabeticModule
         val hide: (Int, RToken) -> Boolean = { bi, t ->
             ready.hideTranslation(bi, t, matcher, known, marked, names, localMeanings, alphabetic,
-                filter, adaptivePage, appearance.markContextSenses)
+                filter, adaptivePage, appearance.markContextSenses) ||
+                // The adaptive page has already weighed it, together with a request for help.
+                "$bi:${t.start}" in clearPlaces && adaptivePage?.at(bi, t) == null
         }
         hide
     }
@@ -1454,6 +1465,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
             onWikipedia = openWikipedia,
             entityPanel = entityControls,
             selection = sel,
+            clearThroughChinese = sel.first == sel.last && "${sel.block}:$start" in clearPlaces,
             wordFamiliarity = if (sel.first == sel.last) familiarity[block.tokens[sel.first].text] else null,
             markedContextSense = sel.first == sel.last && contextualSenses[sel.block]?.containsKey(start) == true,
             studyPanel = { cardWord, here, sentence ->

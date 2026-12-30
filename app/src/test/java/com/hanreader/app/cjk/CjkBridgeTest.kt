@@ -1,0 +1,133 @@
+package com.hanreader.app.cjk
+
+import com.hanreader.app.ja.JaEngineTest
+import com.hanreader.app.ja.JaScript
+import com.hanreader.app.zh.TokenKind
+import org.junit.Assert.*
+import org.junit.Test
+import java.io.File
+import java.util.zip.ZipFile
+
+/** The production list of pairs with the production Japanese dictionary. */
+class CjkBridgeTest {
+    companion object {
+        private val dir = File("src/main/assets/cjk")
+        val bridge by lazy { CjkBridge.read(File(dir, "pairs.tsv").readLines().asSequence(), File(dir, "forms.tsv").readLines().asSequence()) }
+    }
+
+    private fun ja(word: String, reading: String? = null) = bridge.forJapanese(word, reading)
+
+    @Test fun theSameWordIsFoundFromBothSides() {
+        val phone = ja("電話", "でんわ")!!
+        assertEquals(PairKind.SAME, phone.kind)
+        assertEquals("电话", phone.chinese)
+        assertEquals("diàn huà", phone.pinyin)
+        assertEquals(phone, bridge.forChinese("电话"))
+        assertNull(bridge.forChinese("電話")) // the dictionary form is simplified
+        assertNull(ja("食べる", "たべる"))
+    }
+
+    @Test fun falseFriendsSayWhatTheyMeanOnBothSides() {
+        for ((word, zh, here, there) in listOf(
+            listOf("手紙", "手纸", "письмо", "туалетная бумага"), listOf("娘", "娘", "дочь", "мать"),
+            listOf("汽車", "汽车", "поезд", "автомобиль"), listOf("勉強", "勉强", "учёба", "с трудом"),
+            listOf("約束", "约束", "обещание", "ограничивать"), listOf("新聞", "新闻", "газета", "новост"),
+            listOf("湯", "汤", "горячая вода", "суп"), listOf("東西", "东西", "восток", "вещь"),
+            listOf("大丈夫", "大丈夫", "порядке", "человек"), listOf("野菜", "野菜", "овощи", "трава"),
+            listOf("高校", "高校", "школа", "вузы"), listOf("人参", "人参", "морковь", "женьшень"))) {
+            val pair = ja(word) ?: error(word)
+            assertEquals(word, PairKind.FALSE_FRIEND, pair.kind)
+            assertEquals(zh, pair.chinese)
+            assertTrue("$word ${pair.japaneseMeaning}", here in pair.japaneseMeaning)
+            assertTrue("$word ${pair.chineseMeaning}", there in pair.chineseMeaning)
+            assertFalse(word, bridge.clearThroughChinese(word, null, setOf(zh)))
+        }
+    }
+
+    @Test fun anotherReadingIsAnotherWord() {
+        assertEquals(PairKind.FALSE_FRIEND, ja("大家", "おおや")!!.kind)
+        assertNull(ja("大家", "たいか"))
+        assertNull(ja("人気", "ひとけ"))
+        assertNull(bridge.forChinese("都", "dōu"))
+        assertEquals("都", bridge.forChinese("都", "dū")!!.japanese)
+        assertEquals("学生", bridge.forChinese("学生", "xuésheng")!!.japanese)
+        assertEquals("かわ", ja("川", "カワ")!!.kana) // the reading may come in katakana
+    }
+
+    @Test fun onlyTheSameMeaningIsClearThroughChinese() {
+        val chinese = setOf("电话", "会计", "手纸")
+        assertTrue(bridge.clearThroughChinese("電話", "でんわ", chinese))
+        assertFalse(bridge.clearThroughChinese("電話", "でんわ", emptySet()))
+        assertFalse(bridge.clearThroughChinese("電車", "でんしゃ", chinese))
+        assertEquals(PairKind.PARTLY, ja("会計")!!.kind)
+        assertFalse(bridge.clearThroughChinese("会計", "かいけい", chinese))
+        assertFalse(bridge.clearThroughChinese("手紙", "てがみ", chinese))
+    }
+
+    @Test fun aFinalNasalPredictsTheReading() {
+        assertEquals(listOf(SoundMatch("安", "ān", "あん", false), SoundMatch("全", "quán", "ぜん", false)), ja("安全")!!.sounds)
+        assertEquals(listOf("動 dòng → どう: китайское -ng в японском чтении обычно даёт долгий гласный"), ja("動物")!!.soundNotes())
+        assertEquals(2, ja("動物園")!!.soundNotes().size)
+        assertTrue(ja("手紙")!!.soundNotes().isEmpty()) // a Japanese word of its own: no rule to show
+        for (pair in bridge.pairs) for (s in pair.sounds) {
+            assertTrue(pair.toString(), s.sign in pair.japanese && s.kana in pair.kana && s.pinyin in pair.pinyin)
+            assertTrue(pair.toString(), if (s.longVowel) s.kana.last() in "ういお" else s.kana.last() == 'ん')
+        }
+    }
+
+    @Test fun theCardNamesTheOtherLanguage() {
+        assertEquals(CjkNote(null, "По-китайски", "电话", "diàn huà", "Значение то же"), ja("電話")!!.note(japanese = true))
+        assertEquals(CjkNote("Ложный друг", "По-японски", "手紙", "てがみ", "Там это «письмо», а здесь «туалетная бумага»"),
+            bridge.forChinese("手纸")!!.note(japanese = false))
+        assertEquals("Там: «${ja("会計")!!.chineseMeaning}». Совпадает не во всём", ja("会計")!!.note(true).meaning)
+    }
+
+    @Test fun everyPairIsWellFormed() {
+        val all = bridge.pairs
+        assertTrue("${all.size}", all.size > 4000)
+        assertEquals(all.size, all.map { it.japanese to it.kana }.toSet().size)
+        for (p in all) {
+            assertEquals(p.toString(), p.kind == PairKind.SAME, p.japaneseMeaning.isEmpty())
+            assertEquals(p.toString(), p.kind == PairKind.SAME, p.chineseMeaning.isEmpty())
+            assertEquals(p.toString(), p.japanese.length, p.chinese.length)
+            assertTrue(p.toString(), p.kana.all(JaScript::isKana))
+            assertTrue(p.toString(), p.pinyin.isNotBlank() && p.pinyin.none { it in 'а'..'я' })
+        }
+    }
+
+    @Test fun theReaderFindsFrequentWordsAsTheyAreReadOnThePage() {
+        val engine = JaEngineTest.engine
+        val missed = ArrayList<String>()
+        val words = bridge.pairs.filter { (engine.dictionary.jlpt[it.japanese] ?: 9) <= 2 }.map { it.japanese }.distinct()
+        for (word in words) {
+            val token = engine.tokens("これは${word}です。").firstOrNull { it.text == word && it.kind == TokenKind.HAN } ?: continue
+            if (bridge.pairOf(engine, token.pinyin, token) == null) missed += "$word ${engine.lemmaReading(token)}"
+        }
+        assertTrue("${missed.size} of ${words.size}: $missed", missed.size * 20 <= words.size)
+    }
+
+    /** The card shows the reading of this list, the Chinese book the one of its dictionary: they must not disagree. */
+    @Test fun pinyinAgreesWithTheChineseDictionary() {
+        val engine = com.hanreader.app.zh.ZhContextRegressionTest.engine
+        fun plain(s: String) = java.text.Normalizer.normalize(s.lowercase(), java.text.Normalizer.Form.NFD).filter { it in 'a'..'z' }
+        val other = bridge.pairs.filter { p -> engine.reading(p.chinese)?.let(::plain) != plain(p.pinyin) }.map { it.chinese }.toSet()
+        // One sign with several readings: the one that has the meaning of the pair.
+        assertEquals(setOf("佛", "匙", "朝", "都"), other)
+    }
+
+    @Test fun everyFormCanBeWrittenAndDiffers() {
+        fun signs(path: String) = ZipFile(File(path)).use { zip ->
+            zip.entries().asSequence().map { it.name }.filter { it.startsWith("characters/") && it.endsWith(".json") }
+                .map { String(Character.toChars(it.substringAfter('/').removeSuffix(".json").toInt(16))) }.toSet()
+        }
+        val japanese = signs("src/main/assets/ja/kanji-strokes.zip")
+        val chinese = signs("src/main/assets/hanzi/hanzi-strokes.zip")
+        assertTrue(bridge.forms.size > 700)
+        assertEquals("气", bridge.forms["気"])
+        assertEquals("图", bridge.forms["図"])
+        for ((a, b) in bridge.forms) {
+            assertNotEquals(a, b)
+            assertTrue("$a $b", a in japanese && b in chinese)
+        }
+    }
+}

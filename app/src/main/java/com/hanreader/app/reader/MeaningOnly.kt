@@ -40,6 +40,8 @@ internal fun dictionaryHelp(
     known: Boolean,
     source: String?,
     name: Boolean,
+    /** The meaning is known from Chinese ([throughChinese]). */
+    clear: Boolean = false,
 ): String {
     val adaptive = appearance.profile == ReadingProfile.ADAPTIVE
     val mode = if (temporary) "Временная помощь" else appearance.profile?.title ?: "Мои настройки"
@@ -49,6 +51,7 @@ internal fun dictionaryHelp(
         GlossMode.UNKNOWN -> when {
             name -> "Имена без перевода"
             known -> "Смысл знаком, перевод скрыт"
+            clear -> "Смысл знаком по китайскому, перевод скрыт"
             source == ReaderViewModel.UNKNOWN -> "Перевод по отметке «Не знаю»"
             adaptive && appearance.glossFade -> "Перевод зависит от встреч со словом и ответов"
             else -> "Перевод для незнакомых слов"

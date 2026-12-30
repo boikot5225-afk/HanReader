@@ -64,8 +64,9 @@ private fun MarkChoice(label: String, selected: Boolean, onClick: () -> Unit) {
 internal fun DictionaryMode(
     appearance: Appearance, temporary: Boolean, readingTitle: String?,
     known: Boolean, source: String?, name: Boolean, onSelectiveReading: (() -> Unit)?,
+    clear: Boolean = false,
 ) {
-    Text(dictionaryHelp(appearance, temporary, readingTitle, known, source, name),
+    Text(dictionaryHelp(appearance, temporary, readingTitle, known, source, name, clear),
         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     if (!temporary && readingTitle != null && appearance.pinyinMode == PinyinMode.ALL && onSelectiveReading != null) {
         TextButton(onClick = onSelectiveReading, contentPadding = PaddingValues(horizontal = 8.dp)) {

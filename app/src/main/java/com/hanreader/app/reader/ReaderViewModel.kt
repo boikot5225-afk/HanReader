@@ -261,6 +261,18 @@ class ReaderViewModel @JvmOverloads constructor(app: Application,
         KnownWords(words, no) as Set<String>
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LoadingVocabulary)
 
+    /** Words known in Chinese (marks, HSK level, learned cards), for a Japanese book: 电话 makes 電話 clear. */
+    internal val chineseKnown: StateFlow<Set<String>> =
+        if (lang != com.hanreader.app.lang.Languages.JAPANESE.tag) MutableStateFlow(emptySet())
+        else com.hanreader.app.lang.Languages.CHINESE.tag.let { zh ->
+            combine(knownDao.observeWords(zh), knownDao.observeUnknown(zh), cards.observeByLanguage(zh)) { marked, unknown, list ->
+                HashSet<String>(marked).apply {
+                    list.filter { it.isLearned() }.forEach { add(it.word) }
+                    removeAll(unknown.toSet())
+                } as Set<String>
+            }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+        }
+
     /** How [word] is marked: "manual", "meaning", "hsk3:4", "unknown"... or null. */
     fun knownMark(word: String) = knownDao.observe(lang, word)
 
