@@ -2,6 +2,18 @@
 
 Состояние на 26 ноября 2026, исходники **0.32.0** (versionCode 85), ветка **`amauta`**.
 
+## Английский: подсказки и контекст — после 0.53.1 (ветка `review/zh-readings-0.53`, без сборки)
+
+- `data/en/hints.tsv` (копия в `assets/en/`): выверенные короткие значения частых слов и выражений (`would/verb`, `look at/verb`),
+  обычная часть речи (`=do verb`), ложные выражения (`!red scarf`), чтения не для прозы (`-been/adj`). Формат описан в начале файла.
+- `data/en/usage.tsv`: значения по соседним словам (miss the train, the alarm went off). Формат тот же, что у `context.tsv`. Новые правила
+  добавляйте сюда, а не в `context.tsv`: от него зависят ключи оплаченных ответов.
+- `data/en/manual.tsv`: недостающие выражения (at first, on the other hand). После правки: `python3 tools/build_en_dict.py --sync-reader-data`.
+- `en/EnHints.kt` (`EnGloss`): первое значение без помет, сносок и отсылок «вариант …». `EnEngine.nameHere`: Rose, Will, Mark, John — имена по
+  заглавной букве внутри предложения или по глаголу после имени. `applyUsage`: used to, Mr, «Well, …».
+- Оплаченные ответы DeepSeek: ключ строится из прежней подсказки и словарной формы (`EnEngine.before`, `RToken.glossBefore`).
+  `shortBefore` и порядок в `Ranked.before` менять нельзя.
+
 ## Японский: чтения, подсказки, имена — после 0.53.1 (ветка `review/zh-readings-0.53`, без сборки)
 
 - `ja/JaReadings.kt`: чтения, которые токенизатор не знает по одной морфеме. Числа со счётными словами (一人, 四時, 三本, 三日, 3日,

@@ -21,7 +21,7 @@ SOURCES = {
     "lang": "Alphabetic ContextRules SentenceBoundary",
     "reader": ("AdaptiveUnits AdaptiveHints AdaptiveCards EncounterPolicy DictionaryHint "
                "ChapterRecall ChapterMeanings ContextMeanings PhraseBounds ReadingReview StudyStages"),
-    "en": "EnDictionary EnEngine EnForms EnSenseEvidence EnglishContext NarrativeContext",
+    "en": "EnDictionary EnHints EnEngine EnForms EnSenseEvidence EnglishContext NarrativeContext",
     "es": "EsEngine EsGrammar EsHyphenator SortedTsv",
     "zh": "Palladius Polyphones ZhDictionary ZhNumbers ZhReadings ZhRules ZhScript ZhSegmenter",
 }

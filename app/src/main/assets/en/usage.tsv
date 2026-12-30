@@ -1,0 +1,86 @@
+# Meanings by the neighbouring words, added after 0.53.1 (the format of context.tsv; docs in lang/ContextRules.kt).
+# A separate file: a stored DeepSeek answer is keyed by what context.tsv and the dictionary gave, so these never re-bill it.
+miss/verb	within:4:train,bus,flight,plane,boat,ferry,tram	опоздать на
+miss/verb	within:3:chance,opportunity,point,class,lesson,meeting,call,target,shot,turn	пропустить, упустить
+miss/verb	next:you,him,her,them,home,me,us	скучать (по)
+fire/verb	near:job,boss,employee,resign,hire	увольнять
+draw/verb	within:3:gun,pistol,sword,knife,weapon,revolver	выхватить, вытащить
+draw/verb	within:3:curtain,curtains	задёргивать, раздвигать
+draw/noun	near:match,game,end,score,team	ничья
+run/verb	within:4:business,company,shop,store,restaurant,hotel,farm,bank	управлять, вести
+match/noun	near:strike,light,box,burn,cigarette,candle	спичка
+match/noun	near:team,game,football,tennis,play,win,score,player,watch,cricket,boxing	матч
+court/noun	near:tennis,basketball,ball,play	корт
+court/noun	near:judge,guilty,law,trial,lawyer,jury,witness	суд
+court/noun	near:king,queen,prince,royal	двор (короля)
+bill/noun	near:pay,waiter,restaurant,hotel,electricity,gas,doctor	счёт
+stand/verb	prev:can't,cannot,couldn't	терпеть, выносить
+light/adj	next:bag,box,coat,jacket,meal,load,suitcase,touch,rain,snow,breakfast,lunch,sleep,step,steps	лёгкий
+light/verb	within:3:candle,fire,cigarette,match,lamp,pipe	зажигать
+bat/noun	near:ball,hit,baseball,cricket,swing	бита
+bat/noun	near:cave,fly,wing,night	летучая мышь
+watch/noun	prev:his,her,my,your,wrist,gold,pocket,the,a & within:4:look,at,wrist,gold,pocket,wear,check,time,glance	часы (наручные)
+ring/verb	near:bell,phone,telephone,doorbell	звонить
+ring/noun	near:finger,wedding,gold,diamond,engagement	кольцо
+case/noun	near:court,police,detective,murder,lawyer,evidence	дело (судебное)
+change/noun	near:coin,coins,dollar,dollars,small,pocket,shop	сдача, мелочь
+change/verb	within:2:mind	передумать (change one's mind)
+change/verb	within:3:clothes,dress,shirt	переодеваться
+date/noun	near:dinner,girl,boyfriend,girlfriend,romantic,blind,first	свидание
+fall/noun	near:autumn,september,october,november	осень
+bank/noun	prev:river,opposite,left,far,grassy	берег
+bow/noun	near:arrow,arrows	лук (оружие)
+object/verb	next:to	возражать (против)
+felt/noun	near:hat,made,wool,cloth,boots	фетр, войлок
+mean/adj	next:to & prev:is,are,was,were,be,so,very,been	злой, грубый (с кем-л.)
+mean/verb	next:to & prev:i,you,he,she,we,they,didn't,don't,not	намереваться; хотеть
+age/noun	prev:for,been,took,take	целая вечность
+about/adv	next:one,two,three,four,five,six,seven,eight,nine,ten,twelve,fifteen,twenty,thirty,forty,fifty,sixty,hundred,half	около, примерно
+get/verb	prev:he's,she's,i've,you've,they've,we've,it's,has,have & next:a,an,the,no,my,some,two,any	иметь (have got)
+get/verb	next:tired,better,worse,angry,cold,dark,old,older,ready,lost,hungry,bored,wet,late,sick,drunk	становиться
+get/verb	next:home,there,here	добираться
+rather/adv	prev:i'd,he'd,she'd,we'd,they'd,you'd,would	лучше (would rather)
+look/verb	next:tired,good,great,cold,beautiful,sad,happy,old,young,pale,sick,different,fine,nice,terrible,worried,angry,strange,surprised,lovely	выглядеть
+turn/verb	next:right,left	поворачивать
+turn/verb	next:pale,red,white,cold,green,grey,gray,blue	становиться
+right/adv	prev:turn,keep,go	направо
+right/adv	next:now,away,here,there,after,behind,before,in,at,on	прямо, как раз
+take/verb	within:3:bus,train,taxi,plane,tram,subway	ехать на
+take/verb	within:3:shower,bath,medicine,pill,pills	принимать
+take/verb	within:3:hour,hours,minute,minutes,days,weeks,months,years,long	занимать (время)
+pass/verb	within:3:salt,sugar,bread,butter,water	передавать
+pass/verb	within:3:test,exam,exams,tests	сдать (экзамен)
+pass/verb	next:the,by,a,my,your,his,her & near:street,house,shop,window,road,car,station	проходить, проезжать мимо
+clear/verb	within:2:throat	прочищать
+shake/verb	within:2:head	качать
+shake/verb	within:2:hand,hands	пожимать
+make up	within:3:mind	решиться
+make up	within:3:story,excuse,lie,stories,excuses,name	придумать
+go off	near:alarm,clock,phone,siren,bell	сработать, зазвенеть
+go off	near:bomb,gun,explosion	взорваться; выстрелить
+go out	near:light,lights,fire,candle,lamp,candles	погаснуть
+get on	near:bus,train,plane,horse,boat	садиться на
+break up	near:ice,ship,road	разбиваться, раскалываться
+wind/verb	near:clock,watch	заводить
+call/verb	near:phone,police,telephone,doctor,number,ambulance	звонить
+call/verb	next:me,him,her,them,us & near:back,later,tomorrow,phone	звонить
+order/verb	near:restaurant,food,pizza,coffee,beer,waiter,menu,lunch,dinner	заказывать
+play/noun	near:theatre,theater,stage,actor,shakespeare,scene	пьеса
+check/noun	near:bank,money,pay,cash	чек
+trip/verb	near:over,fell,fall	споткнуться
+save/verb	near:money	копить, экономить
+save/verb	near:life,lives	спасать
+spend/verb	near:time,night,day,days,summer,winter,year,years,hours,evening,weekend	проводить (время)
+last/verb	within:3:hours,minutes,days,years,long,weeks	длиться
+leave/verb	prev:nothing,anything,something,more,much,little,time,money,one,is,are & within:2:nothing,anything,something,there,there's,is,are,any,little	оставаться
+book/verb	within:3:room,table,ticket,tickets,flight,hotel	бронировать
+used/adj	next:car,cars,book,books,clothes	подержанный
+work/verb	near:phone,machine,engine,car,computer,broken,watch & within:3:phone,machine,engine,car,computer,it,doesn't,stop,stopped	работать (о технике)
+counter/noun	near:behind,shop,café,cafe,bar,clerk	прилавок, стойка
+second/noun	near:minute,wait,just	секунда
+paper/noun	near:read,morning,article	газета; бумага
+make up	after:up of	состоять (из)
+make of	prev:is,are,was,were,be,been	сделан из
+piece of cake	before:it's a	проще простого
+piece of cake	before:was a	проще простого
+piece of cake	before:is a	проще простого

@@ -7,7 +7,7 @@ data class AiTerm(val id: String, val original: String, val lemma: String, val b
     val surfaceReading: String? = null, val checkFurigana: Boolean = false,
     /** What the key of a stored answer was made of before the local hint or reading was corrected. */
     val before: Before? = null) {
-    data class Before(val base: String, val reading: String?, val surfaceReading: String?)
+    data class Before(val base: String, val reading: String?, val surfaceReading: String?, val lemma: String? = null)
 }
 
 /** Offline rules shared by the independent translator and the synthetic language checks. */

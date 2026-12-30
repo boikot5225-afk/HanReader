@@ -67,7 +67,10 @@ def sync_reader_data(out, source):
     """Sync small reviewed overlays; never regenerate/download the large source dictionaries."""
     manifest = out / "manifest.json"
     summary = json.loads(manifest.read_text(encoding="utf-8"))
-    for name in ("manual.tsv", "context.tsv"):
+    # hints.tsv: checked short hints; usage.tsv: meanings by the neighbouring words added after 0.53.1.
+    for name in ("manual.tsv", "context.tsv", "hints.tsv", "usage.tsv"):
+        if name in ("hints.tsv", "usage.tsv") and not (source / name).exists():
+            continue
         data = (source / name).read_bytes()
         (out / name).write_bytes(data)
         summary["files"][name] = {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}

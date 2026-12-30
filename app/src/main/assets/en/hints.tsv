@@ -1,0 +1,2976 @@
+# Short Russian hints for the most frequent English words and expressions, checked by hand: the first dictionary sense is
+# often rare (would «опоздает ли автобус», our «вариант hour»). word/part of speech \t hint. dict.tsv stays as built.
+# =word \t part of speech: the usual reading when neither the neighbours nor the grammar decide.
+# With ! at the end: also against an inflected homograph (feed is not the past of fee).
+# -word/part of speech: a reading ordinary prose does not have (been as «variant of bein»).
+# !expression: not an expression in ordinary prose, its words stay apart.
+bird/noun	птица
+be/verb	быть, являться
+jump/verb	прыгать
+jump/noun	прыжок
+feed/verb	кормить
+feed/noun	корм
+build/verb	строить
+build/noun	телосложение
+burn/verb	гореть; жечь
+burn/noun	ожог
+travel/verb	путешествовать
+travel/noun	путешествие
+bite/verb	кусать
+bite/noun	укус
+shake/verb	трясти; дрожать
+shake/noun	тряска
+dig/verb	копать
+hire/verb	нанимать
+scare/verb	пугать
+scare/noun	испуг
+invite/verb	приглашать
+guard/noun	охранник; охрана
+guard/verb	охранять
+mention/verb	упоминать
+mention/noun	упоминание
+scream/verb	кричать, визжать
+scream/noun	крик
+allow/verb	разрешать, позволять
+vacation/noun	отпуск, каникулы
+cream/noun	сливки; крем
+cream/adj	кремовый
+chicken/noun	курица
+surprise/noun	сюрприз; удивление
+surprise/verb	удивлять
+service/noun	обслуживание; служба
+service/verb	обслуживать
+damage/noun	ущерб
+damage/verb	повреждать
+naked/adj	голый
+united/adj	объединённый
+asshole/noun	придурок (груб.)
+bullshit/noun	чушь (груб.)
+goddamn/adj	проклятый
+bucks/noun	доллары (разг.)
+buck/noun	доллар (разг.); самец оленя
+crew/noun	экипаж, команда
+drug/noun	наркотик; лекарство
+lose/verb	терять; проигрывать
+suck/verb	сосать
+bomb/noun	бомба
+acting/noun	актёрская игра
+yep/intj	ага
+aye/intj	да, есть
+ugh/intj	фу
+pound/noun	фунт
+pound/verb	колотить
+kinda/adv	вроде как
+arms/noun	руки; оружие
+fit/verb	подходить (по размеру)
+fit/adj	в форме; подходящий
+fit/noun	приступ
+kind/adj	добрый
+kind/noun	вид, сорт
+light/adj	светлый; лёгкий
+light/noun	свет
+light/verb	зажигать
+scarf/noun	шарф
+ending/noun	конец, окончание
+warn/verb	предупреждать
+bury/verb	хоронить; зарывать
+hug/verb	обнимать
+hug/noun	объятие
+kiss/verb	целовать
+kiss/noun	поцелуй
+dance/verb	танцевать
+dance/noun	танец
+smoke/verb	курить; дымить
+smoke/noun	дым
+repeat/verb	повторять
+join/verb	присоединяться
+search/verb	искать, обыскивать
+search/noun	поиск
+award/noun	награда
+found/verb	основывать
+glance/verb	взглянуть
+glance/noun	взгляд
+stare/verb	пристально смотреть
+sigh/verb	вздыхать
+sigh/noun	вздох
+grin/verb	ухмыляться
+grin/noun	ухмылка
+shrug/verb	пожать плечами
+murmur/verb	бормотать
+murmur/noun	бормотание
+mutter/verb	бормотать
+reply/verb	отвечать
+reply/noun	ответ
+breath/noun	дыхание, вздох
+forehead/noun	лоб
+cheek/noun	щека
+chin/noun	подбородок
+elbow/noun	локоть
+lap/noun	колени (сидящего); круг
+sleeve/noun	рукав
+yard/noun	двор; ярд
+porch/noun	крыльцо
+stairs/noun	лестница
+hallway/noun	коридор
+ceiling/noun	потолок
+corridor/noun	коридор
+curtain/noun	занавеска
+candle/noun	свеча
+lamp/noun	лампа
+shelf/noun	полка
+bench/noun	скамейка
+garden/noun	сад
+path/noun	тропинка
+fence/noun	забор
+field/noun	поле; область
+hill/noun	холм
+shore/noun	берег
+lonely/adj	одинокий
+silent/adj	молчаливый; тихий
+quiet/adj	тихий
+narrow/adj	узкий
+wide/adj	широкий
+thin/adj	тонкий; худой
+thick/adj	толстый; густой
+sharp/adj	острый; резкий
+rude/adj	грубый
+gentle/adj	мягкий, нежный
+proud/adj	гордый
+stubborn/adj	упрямый
+handsome/adj	красивый
+pale/adj	бледный
+John/name	Джон
+Tom/name	Том
+Peter/name	Питер
+Paul/name	Пол
+Mary/name	Мэри
+Harry/name	Гарри
+George/name	Джордж
+James/name	Джеймс
+Sam/name	Сэм
+Mike/name	Майк
+Tony/name	Тони
+Jane/name	Джейн
+Kate/name	Кейт
+Anna/name	Анна
+Joe/name	Джо
+Steve/name	Стив
+Jeff/name	Джефф
+Eric/name	Эрик
+Daniel/name	Дэниел
+Henry/name	Генри
+Ben/name	Бен
+Martin/name	Мартин
+Simon/name	Саймон
+Larry/name	Ларри
+Jerry/name	Джерри
+Dave/name	Дейв
+Brian/name	Брайан
+Rachel/name	Рейчел
+Laura/name	Лора
+Emma/name	Эмма
+Jenny/name	Дженни
+Luke/name	Люк
+Helen/name	Хелен
+Joseph/name	Джозеф
+Nancy/name	Нэнси
+Will/name	Уилл
+Mark/name	Марк
+Rose/name	Роуз
+Bill/name	Билл
+Grace/name	Грейс
+Hope/name	Хоуп
+Faith/name	Фейт
+Joy/name	Джой
+June/name	Джун
+Frank/name	Фрэнк
+Pat/name	Пэт
+Sue/name	Сью
+Rob/name	Роб
+Art/name	Арт
+Jack/name	Джек
+Nick/name	Ник
+Dick/name	Дик
+Bob/name	Боб
+Lily/name	Лили
+Daisy/name	Дейзи
+Violet/name	Вайолет
+Ruby/name	Руби
+Max/name	Макс
+Victor/name	Виктор
+Ted/name	Тед
+Dan/name	Дэн
+Rick/name	Рик
+Josh/name	Джош
+William/name	Уильям
+Jimmy/name	Джимми
+Billy/name	Билли
+Alice/name	Элис
+Matt/name	Мэтт
+Pete/name	Пит
+Jim/name	Джим
+Tim/name	Тим
+Richard/name	Ричард
+Robert/name	Роберт
+David/name	Дэвид
+Charlie/name	Чарли
+Emily/name	Эмили
+Sarah/name	Сара
+Lucy/name	Люси
+Julia/name	Джулия
+=bird	noun
+=be	verb
+=jump	verb
+=build	verb
+=burn	verb
+=travel	verb
+=bite	verb
+=shake	verb
+=dig	verb
+=hire	verb
+=scare	verb
+=invite	verb
+=guard	noun
+=mention	verb
+=scream	verb
+=allow	verb
+=vacation	noun
+=cream	noun
+=chicken	noun
+=surprise	noun
+=service	noun
+=damage	noun
+=naked	adj
+=united	adj
+=asshole	noun
+=bullshit	noun
+=goddamn	adj
+=bucks	noun
+=buck	noun
+=lose	verb
+=suck	verb
+=bomb	noun
+=acting	noun
+=yep	intj
+=aye	intj
+=ugh	intj
+=pound	noun
+=kinda	adv
+=arms	noun
+=kind	adj
+=light	adj
+=scarf	noun
+=ending	noun
+=warn	verb
+=bury	verb
+=hug	verb
+=kiss	verb
+=dance	verb
+=smoke	verb
+=repeat	verb
+=join	verb
+=search	verb
+=award	noun
+=found	verb
+=glance	verb
+=stare	verb
+=sigh	verb
+=grin	verb
+=shrug	verb
+=murmur	verb
+=mutter	verb
+=reply	verb
+=breath	noun
+=forehead	noun
+=cheek	noun
+=chin	noun
+=elbow	noun
+=lap	noun
+=sleeve	noun
+=yard	noun
+=porch	noun
+=stairs	noun
+=hallway	noun
+=corridor	noun
+=curtain	noun
+=candle	noun
+=lamp	noun
+=shelf	noun
+=bench	noun
+=garden	noun
+=path	noun
+=fence	noun
+=field	noun
+=hill	noun
+=shore	noun
+=lonely	adj
+=silent	adj
+=quiet	adj
+=narrow	adj
+=wide	adj
+=thin	adj
+=thick	adj
+=sharp	adj
+=rude	adj
+=gentle	adj
+=proud	adj
+=stubborn	adj
+=handsome	adj
+=pale	adj
+=losing	lose/verb	!
+=keeps	keep/verb	!
+=red	red/adj	!
+=been	be/verb	!
+=ones	one/noun	!
+=rose	rise/verb	!
+you/pron	вы, ты
+you/det	вы, ты
+the/adv	чем …, тем …
+to/conj	чтобы
+it/pron	это; он, она
+in/prep	в
+in/adv	внутри
+that/pron	это; тот
+that/conj	что
+that/det	тот
+what/pron	что
+what/det	какой
+what/intj	что
+this/pron	это
+this/det	этот
+this/adv	настолько
+he/pron	он
+for/prep	для; за
+for/conj	потому что
+on/prep	на
+on/adv	дальше; включено
+your/pron	ваш, твой
+your/det	ваш, твой
+do/verb	делать
+not/adv	не
+no/det	нет; никакой
+no/particle	нет
+no/adv	не
+can/verb	мочь, уметь
+with/prep	с
+all/det	все, весь
+all/pron	все, всё
+all/adv	совсем
+so/adv	так; поэтому
+so/conj	поэтому, чтобы
+just/adv	просто; только что
+like/verb	нравиться, любить
+like/prep	как, похожий на
+like/conj	как
+like/adv	как
+like/adj	похожий
+get/verb	получать; становиться
+go/verb	идти, ехать
+go/noun	попытка; ход
+if/conj	если
+right/adj	правильный; правый
+right/adv	правильно; прямо
+right/noun	право
+out/adv	наружу; вне
+out/prep	из
+about/prep	о, об
+about/adv	около, примерно
+at/prep	в, у, на
+him/pron	его, ему
+now/adv	сейчас
+now/conj	раз уж
+one/num	один
+one/noun	один
+one/pron	некто; один
+one/adj	один
+one/det	один
+come/verb	приходить
+well/adv	хорошо
+well/adj	здоровый
+well/intj	ну, что ж
+well/noun	колодец
+her/pron	её, ей
+her/det	её
+yeah/intj	да
+yeah/particle	да
+will/verb	буду, будет (будущее время)
+will/noun	воля; завещание
+want/verb	хотеть
+want/noun	нужда
+think/verb	думать
+as/conj	как; когда
+as/adv	такой же; как
+as/prep	как, в качестве
+see/verb	видеть
+who/pron	кто; который
+why/adv	почему
+why/intj	да ведь
+from/prep	из, от
+let/verb	позволять
+his/pron	его
+his/det	его
+yes/particle	да
+yes/intj	да
+yes/noun	да
+when/adv	когда
+when/conj	когда
+when/pron	когда
+time/noun	время; раз
+time/verb	засекать время
+okay/adv	хорошо
+back/adv	назад, обратно
+back/adj	задний
+back/noun	спина
+back/verb	поддерживать
+look/verb	смотреть; выглядеть
+look/noun	взгляд
+would/verb	бы; (будущее в прошедшем)
+where/adv	где; куда
+where/conj	где, куда
+take/verb	брать
+or/conj	или
+our/det	наш
+our/pron	наш
+tell/verb	рассказывать, сказать
+some/det	несколько, немного
+some/pron	некоторые
+some/adj	некоторый
+some/adv	около
+say/verb	говорить, сказать
+could/verb	мог; мог бы
+by/prep	у, около; (кем, чем)
+by/adv	мимо; рядом
+need/verb	нуждаться; нужно
+need/noun	потребность
+too/adv	слишком; тоже
+more/adv	больше, более
+more/det	больше
+more/noun	больше
+way/noun	путь; способ
+way/adv	намного, слишком
+down/adv	вниз
+down/prep	вниз по
+down/adj	подавленный
+make/verb	делать; заставлять
+make/noun	марка (изделия)
+very/adv	очень
+very/adj	тот самый
+only/adv	только
+only/adj	единственный
+only/conj	только
+people/noun	люди; народ
+people/verb	населять
+over/prep	над; через
+over/adv	снова; окончено
+over/adj	окончен
+little/adj	маленький
+little/adv	мало, немного
+little/det	мало, немного
+please/adv	пожалуйста
+please/verb	радовать
+please/intj	пожалуйста
+should/verb	следует, должен бы
+mean/verb	значить; иметь в виду
+mean/adj	злой, подлый; скупой
+mean/noun	среднее
+sorry/adj	сожалеющий
+sorry/intj	извините
+give/verb	давать
+give/noun	эластичность
+off/prep	с, от
+off/adv	прочь; выключено
+off/adj	выключенный
+thank/verb	благодарить
+thank/noun	благодарность
+any/det	любой; какой-нибудь
+any/adj	любой
+any/pron	любой
+any/adv	сколько-нибудь
+two/num	два
+two/noun	двойка
+even/adv	даже
+even/adj	чётный; ровный
+much/det	много
+much/adv	много, гораздо
+sure/adj	уверенный
+sure/intj	конечно
+sure/adv	конечно
+thing/noun	вещь, дело
+first/adj	первый
+first/adv	сначала; впервые
+first/num	первый
+first/noun	первый
+still/adv	всё ещё; всё же
+still/adj	неподвижный, тихий
+still/noun	тишина
+still/verb	успокаивать
+find/verb	находить
+find/noun	находка
+nothing/pron	ничего
+sir/noun	сэр
+work/noun	работа
+work/verb	работать
+must/verb	должен
+before/prep	до, перед
+before/adv	раньше
+before/conj	прежде чем
+wait/verb	ждать
+wait/noun	ожидание
+stop/verb	останавливать(ся), прекращать
+stop/noun	остановка
+call/verb	звать; звонить
+call/noun	звонок
+after/prep	после
+after/conj	после того как
+after/adv	потом
+away/adv	прочь; далеко
+away/adj	отсутствующий
+home/noun	дом
+home/adv	домой; дома
+home/adj	домашний
+great/adj	замечательный; большой
+great/noun	великий
+great/intj	здорово
+last/adj	последний; прошлый
+last/det	последний; прошлый
+last/verb	длиться
+last/adv	в последний раз
+better/adj	лучше; лучший
+better/adv	лучше
+better/noun	лучшее
+new/adj	новый
+keep/verb	хранить; продолжать
+long/adj	длинный, долгий
+long/adv	долго
+long/verb	стремиться, тосковать
+leave/verb	уходить, покидать; оставлять
+leave/noun	отпуск; разрешение
+around/adv	вокруг; примерно
+around/prep	вокруг
+ever/adv	когда-либо
+guy/noun	парень
+which/pron	который, какой
+which/det	какой, который
+lot/noun	множество; участок; жребий
+nice/adj	приятный, милый
+nice/adv	приятно
+believe/verb	верить; считать
+girl/noun	девочка, девушка
+fine/adj	хороший, в порядке
+fine/adv	хорошо
+fine/noun	штраф
+fine/verb	штрафовать
+house/noun	дом
+house/verb	размещать
+every/det	каждый
+every/pron	каждый
+through/prep	через, сквозь
+through/adv	насквозь
+being/noun	существо; бытие
+course/noun	курс; ход
+course/verb	течь
+stay/verb	оставаться
+stay/noun	пребывание
+left/adj	левый
+left/adv	налево
+left/noun	левая сторона
+enough/adv	достаточно
+enough/det	достаточно
+enough/adj	достаточный
+enough/pron	достаточно
+happen/verb	случаться
+may/verb	мочь; возможно
+may/noun	боярышник
+wrong/adj	неправильный; не тот
+wrong/adv	неправильно
+bad/adj	плохой
+might/verb	мочь; возможно, мог бы
+might/noun	мощь
+three/num	три
+three/noun	тройка
+another/det	другой; ещё один
+another/adj	другой; ещё один
+remember/verb	помнить; вспоминать
+ask/verb	спрашивать; просить
+ask/noun	просьба
+own/adj	собственный
+own/verb	владеть
+same/adj	тот же, одинаковый
+same/pron	то же самое
+show/verb	показывать
+show/noun	шоу, представление
+else/adv	ещё, другой
+else/adj	ещё, другой
+kill/verb	убивать
+kill/noun	убийство
+next/adj	следующий
+next/adv	затем
+next/prep	рядом с
+care/noun	забота, осторожность
+care/verb	заботиться
+car/noun	машина, автомобиль
+try/verb	пытаться; пробовать
+try/noun	попытка
+hi/intj	привет
+many/det	много, многие
+many/adj	многие
+many/pron	многие
+mind/noun	ум, разум
+mind/verb	возражать; обращать внимание
+friend/noun	друг
+best/adj	лучший
+best/adv	лучше всего
+best/noun	лучшее
+mom/noun	мама
+hell/noun	ад
+hell/intj	чёрт
+together/adv	вместе
+yourself/pron	себя, сам
+job/noun	работа
+family/noun	семья
+family/adj	семейный
+real/adj	настоящий
+baby/noun	ребёнок, малыш
+room/noun	комната; место
+move/verb	двигать(ся); переезжать
+move/noun	движение; ход
+most/det	большинство
+most/adv	самый; больше всего
+most/adj	наибольший
+most/noun	большинство
+live/verb	жить
+live/adj	живой; прямой (эфир)
+live/adv	в прямом эфире
+miss/verb	скучать; пропустить
+miss/noun	промах
+actually/adv	на самом деле
+huh/intj	а? / да?
+once/adv	однажды; один раз
+once/conj	как только
+ready/adj	готовый
+head/noun	голова
+head/adj	главный
+head/verb	возглавлять; направляться
+used/adj	подержанный
+used/verb	использовать
+idea/noun	идея, мысль
+hold/verb	держать
+hold/noun	хватка
+such/det	такой
+such/adj	такой
+such/pron	такой
+pretty/adj	красивый, хорошенький
+pretty/adv	довольно
+bit/noun	кусочек, немного
+yet/adv	ещё; уже
+yet/conj	однако
+whole/adj	весь, целый
+start/verb	начинать(ся)
+start/noun	начало
+use/verb	использовать
+use/noun	использование
+while/conj	пока; в то время как
+while/noun	некоторое время
+since/conj	с тех пор как; так как
+since/prep	с
+since/adv	с тех пор
+guess/verb	догадываться; полагать
+guess/noun	догадка
+matter/noun	дело, вопрос
+matter/verb	иметь значение
+meet/verb	встречать(ся); знакомиться
+meet/noun	встреча
+run/verb	бежать
+run/noun	бег
+wanna/verb	хотеть (want to)
+gonna/verb	собираться (going to)
+gotta/verb	должен (have got to)
+hard/adj	трудный; твёрдый
+hard/adv	усердно; сильно
+alone/adj	один
+alone/adv	один
+myself/pron	себя, сам
+end/noun	конец
+end/verb	заканчивать(ся)
+phone/noun	телефон
+phone/verb	звонить
+play/verb	играть
+play/noun	игра; пьеса
+problem/noun	проблема
+few/det	мало; несколько
+few/adj	мало; несколько
+few/noun	немногие
+open/adj	открытый
+open/verb	открывать
+hope/verb	надеяться
+hope/noun	надежда
+face/noun	лицо
+face/verb	сталкиваться (с)
+excuse/verb	извинять
+excuse/noun	оправдание; повод
+turn/verb	поворачивать(ся); становиться
+turn/noun	поворот; очередь
+business/noun	дело, бизнес
+case/noun	случай; дело; футляр
+true/adj	верный, настоящий
+die/verb	умирать
+die/noun	игральная кость
+soon/adv	скоро
+worry/verb	беспокоиться
+worry/noun	беспокойство
+later/adv	позже
+later/adj	более поздний
+watch/verb	смотреть, наблюдать
+watch/noun	часы (наручные)
+hand/noun	рука (кисть)
+hand/verb	вручать
+having/noun	обладание
+sit/verb	сидеть; садиться
+eat/verb	есть
+thinking/noun	мышление
+second/adj	второй
+second/noun	секунда
+second/num	второй
+water/noun	вода
+water/verb	поливать
+part/noun	часть
+part/verb	расставаться
+late/adj	поздний
+late/adv	поздно
+stuff/noun	вещи, штуки
+stuff/verb	набивать
+minute/noun	минута
+minute/adj	крошечный
+pay/verb	платить
+pay/noun	зарплата, плата
+crazy/adj	сумасшедший
+forget/verb	забывать
+everybody/pron	все, каждый
+kid/noun	ребёнок
+kid/verb	шутить
+change/verb	менять(ся)
+change/noun	перемена; сдача
+damn/intj	чёрт
+damn/adj	проклятый
+damn/adv	чертовски
+five/num	пять
+five/noun	пятёрка
+drink/verb	пить
+drink/noun	напиток
+far/adv	далеко
+far/adj	далёкий
+whatever/pron	что бы ни; неважно
+whatever/det	какой бы ни
+whatever/intj	неважно
+shut/verb	закрывать
+hit/verb	ударять
+hit/noun	удар; хит
+easy/adj	лёгкий, простой
+easy/adv	легко
+check/verb	проверять
+check/noun	проверка; чек
+deal/noun	сделка
+deal/verb	иметь дело
+different/adj	другой, разный
+point/noun	точка; смысл; момент
+point/verb	указывать
+inside/prep	внутри
+inside/adv	внутри, внутрь
+inside/adj	внутренний
+inside/noun	внутренняя часть
+mine/pron	мой
+mine/noun	шахта; мина
+mine/verb	добывать
+body/noun	тело
+afraid/adj	испуганный (be afraid — бояться)
+sleep/verb	спать
+sleep/noun	сон
+chance/noun	шанс, возможность; случайность
+dear/adj	дорогой
+dear/noun	дорогой
+dear/intj	боже
+quite/adv	довольно; вполне
+four/num	четыре
+four/noun	четвёрка
+close/adj	близкий
+close/verb	закрывать
+close/adv	близко
+close/noun	конец
+party/noun	вечеринка; партия
+fun/noun	веселье
+fun/adj	весёлый
+against/prep	против; к
+set/verb	ставить; устанавливать
+set/noun	набор
+set/adj	установленный
+shall/verb	буду; должен
+story/noun	история, рассказ
+number/noun	число; номер
+least/adj	наименьший
+least/det	наименьший
+least/adv	меньше всего
+hurt/verb	причинять боль; болеть
+hurt/adj	раненый; обиженный
+hurt/noun	боль
+wish/verb	желать; хотеть
+wish/noun	желание
+fight/verb	бороться, драться
+fight/noun	драка, бой
+rest/noun	отдых; остаток
+rest/verb	отдыхать
+married/adj	женатый, замужняя
+fire/noun	огонь, пожар
+fire/verb	увольнять; стрелять
+fire/intj	огонь
+game/noun	игра
+nobody/pron	никто
+nobody/noun	ничтожество
+side/noun	сторона
+stand/verb	стоять
+stand/noun	стойка, стенд
+though/conj	хотя
+though/adv	однако
+cut/verb	резать
+cut/noun	порез
+between/prep	между
+between/adv	между
+behind/prep	за, позади
+behind/adv	позади
+behind/noun	зад
+lady/noun	леди, дама
+shot/noun	выстрел; попытка
+break/verb	ломать; нарушать
+break/noun	перерыв
+city/noun	город
+walk/verb	идти пешком, гулять
+walk/noun	прогулка
+trust/verb	доверять
+trust/noun	доверие
+office/noun	офис, кабинет
+question/noun	вопрос
+question/verb	допрашивать; сомневаться
+yours/pron	ваш, твой
+welcome/adj	желанный
+welcome/intj	добро пожаловать
+welcome/verb	приветствовать
+couple/noun	пара
+half/noun	половина
+half/adj	половинный
+half/adv	наполовину
+cool/adj	классный; прохладный
+cool/verb	охлаждать
+free/adj	свободный; бесплатный
+free/verb	освобождать
+either/adv	тоже (не)
+either/det	любой из двух
+either/conj	либо (either … or)
+either/adj	любой из двух
+power/noun	сила; власть
+bye/intj	пока
+buy/verb	покупать
+buy/noun	покупка
+honey/noun	мёд; милый, милая
+front/noun	перёд, передняя часть
+front/adj	передний
+team/noun	команда
+gun/noun	пистолет, ружьё
+line/noun	линия; строка; очередь
+line/verb	выстраивать
+news/noun	новости
+stupid/adj	глупый
+bed/noun	кровать
+bed/verb	укладывать
+hurry/verb	спешить
+hurry/noun	спешка
+full/adj	полный
+month/noun	месяц
+save/verb	спасать; сохранять, экономить
+along/prep	вдоль
+along/adv	вместе; дальше
+outside/prep	снаружи, вне
+outside/adv	снаружи, на улице
+outside/adj	внешний
+outside/noun	наружная сторона
+country/noun	страна; сельская местность
+country/adj	деревенский
+clear/adj	ясный; прозрачный
+clear/verb	очищать
+order/noun	порядок; приказ; заказ
+order/verb	приказывать; заказывать
+six/num	шесть
+six/noun	шестёрка
+hot/adj	горячий, жаркий
+funny/adj	смешной; странный
+alive/adj	живой
+pick/verb	выбирать; собирать
+pick/noun	выбор
+feeling/noun	чувство
+living/adj	живой
+living/noun	средства к жизни
+ahead/adv	вперёд, впереди
+king/noun	король
+dinner/noun	ужин, обед
+sort/noun	вид, сорт
+sort/verb	сортировать
+boss/noun	начальник
+alright/adj	хорошо, в порядке
+promise/verb	обещать
+promise/noun	обещание
+safe/adj	безопасный
+safe/noun	сейф
+ma/noun	мама
+book/noun	книга
+book/verb	бронировать
+special/adj	особенный
+perfect/adj	идеальный
+sick/adj	больной
+company/noun	компания
+scared/adj	испуганный
+poor/adj	бедный
+red/adj	красный
+red/noun	красный цвет
+past/prep	мимо; после
+past/adj	прошлый
+past/noun	прошлое
+past/adv	мимо
+earth/noun	земля
+shoot/verb	стрелять
+shoot/noun	съёмка; побег
+shoot/intj	чёрт
+touch/verb	трогать
+touch/noun	прикосновение
+sound/noun	звук
+sound/verb	звучать
+sound/adj	здравый; крепкий
+top/noun	верх, вершина
+top/adj	верхний
+ass/noun	задница
+win/verb	выигрывать, побеждать
+win/noun	победа
+glad/adj	рад, довольный
+control/noun	контроль, управление
+control/verb	управлять
+drive/verb	водить (машину); ехать
+drive/noun	поездка
+hair/noun	волосы
+jack/noun	домкрат; валет
+luck/noun	удача
+air/noun	воздух
+ten/num	десять
+ten/noun	десяток
+finally/adv	наконец
+fast/adv	быстро
+fast/adj	быстрый
+cold/adj	холодный
+cold/noun	холод; простуда
+seem/verb	казаться
+hang/verb	висеть; вешать
+meeting/noun	встреча, собрание
+till/prep	до
+till/conj	пока не
+till/noun	касса
+others/noun	другие
+catch/verb	ловить; поймать
+catch/noun	улов; подвох
+follow/verb	следовать
+sense/noun	чувство; смысл
+sense/verb	чувствовать
+sex/noun	секс; пол
+lie/verb	лежать; лгать
+lie/noun	ложь
+master/noun	хозяин, мастер
+dream/noun	сон; мечта
+dream/verb	мечтать; видеть сон
+sweet/adj	сладкий; милый
+sweet/noun	конфета
+rather/adv	скорее; довольно
+felt/noun	фетр, войлок
+felt/adj	фетровый
+sign/noun	знак
+sign/verb	подписывать
+lucky/adj	везучий, удачный
+bet/verb	держать пари; быть уверенным
+bet/noun	пари
+longer/adv	дольше
+longer/adj	длиннее
+less/adv	меньше
+less/det	меньше
+less/prep	минус
+pull/verb	тянуть
+pull/noun	тяга
+beat/verb	бить; побеждать
+beat/noun	ритм; удар
+careful/adj	осторожный
+return/verb	возвращать(ся)
+return/noun	возвращение
+date/noun	дата; свидание
+date/verb	встречаться (с кем-л.)
+fall/verb	падать
+fall/noun	падение; осень
+fault/noun	вина; дефект
+straight/adv	прямо
+straight/adj	прямой
+gentleman/noun	джентльмен
+calm/adj	спокойный
+calm/verb	успокаивать
+wonderful/adj	чудесный
+mad/adj	сумасшедший; злой
+drop/verb	ронять; падать
+drop/noun	капля
+learn/verb	учить(ся); узнавать
+step/noun	шаг
+step/verb	ступать
+early/adv	рано
+early/adj	ранний
+clean/adj	чистый
+clean/verb	чистить
+throw/verb	бросать
+throw/noun	бросок
+picture/noun	картина; фотография
+picture/verb	представлять
+land/noun	земля; страна
+land/verb	приземляться
+wonder/verb	интересоваться, задаваться вопросом
+wonder/noun	чудо; удивление
+worth/adj	стоящий
+worth/noun	ценность
+eye/noun	глаз
+moving/adj	трогательный; движущийся
+figure/noun	фигура; цифра
+figure/verb	полагать; понять
+state/noun	государство; штат; состояние
+state/verb	заявлять
+strong/adj	сильный
+none/pron	никто, ни один
+act/verb	действовать; играть (роль)
+act/noun	поступок; акт
+weird/adj	странный
+law/noun	закон
+chief/noun	начальник, глава
+chief/adj	главный
+pain/noun	боль
+pass/verb	проходить; передавать
+pass/noun	пропуск; перевал
+tired/adj	уставший
+class/noun	класс; занятие
+officer/noun	офицер; полицейский
+wake/verb	просыпаться; будить
+wake/noun	поминки
+worse/adj	хуже
+worse/adv	хуже
+busy/adj	занятый
+eh/intj	а?
+court/noun	суд; двор; корт
+finish/verb	заканчивать
+finish/noun	конец; финиш
+age/noun	возраст; эпоха
+age/verb	стареть
+ship/noun	корабль
+ship/verb	отправлять (груз)
+marry/verb	жениться, выходить замуж
+evidence/noun	доказательство, улики
+movie/noun	фильм
+ride/verb	ехать (верхом)
+ride/noun	поездка
+totally/adv	полностью
+imagine/verb	представлять, воображать
+unless/conj	если не
+train/noun	поезд
+train/verb	тренировать(ся)
+wear/verb	носить (одежду)
+wear/noun	износ
+attack/noun	атака, нападение
+attack/verb	нападать
+round/adj	круглый
+round/noun	раунд
+expect/verb	ожидать
+terrible/adj	ужасный
+bag/noun	сумка, мешок
+near/prep	около, рядом
+near/adv	близко
+near/adj	близкий
+near/verb	приближаться
+station/noun	станция; участок
+frank/adj	откровенный
+except/prep	кроме
+except/conj	кроме того что
+message/noun	сообщение
+entire/adj	весь, целый
+table/noun	стол; таблица
+across/prep	через
+across/adv	на другую сторону
+rock/noun	камень, скала; рок (музыка)
+rock/verb	качать
+lovely/adj	прекрасный, милый
+handle/verb	справляться; обращаться
+handle/noun	ручка
+middle/noun	середина
+middle/adj	средний
+floor/noun	пол; этаж
+swear/verb	клясться; ругаться
+situation/noun	ситуация
+ring/noun	кольцо; звонок
+ring/verb	звонить
+bill/noun	счёт; законопроект; купюра
+bill/verb	выставлять счёт
+lead/verb	вести, руководить
+lead/noun	свинец; первенство
+fair/adj	справедливый; светлый
+fair/noun	ярмарка
+letter/noun	письмо; буква
+club/noun	клуб; дубинка
+simple/adj	простой
+space/noun	место, пространство; космос
+test/noun	тест, испытание
+test/verb	проверять
+single/adj	один, единственный; холостой
+single/noun	сингл
+join/noun	соединение
+fear/noun	страх
+fear/verb	бояться
+peace/noun	мир, покой
+force/noun	сила
+force/verb	заставлять
+short/adj	короткий; невысокий
+present/noun	подарок; настоящее
+present/adj	нынешний; присутствующий
+present/verb	представлять; вручать
+ground/noun	земля; основание
+count/verb	считать
+count/noun	счёт; граф
+area/noun	район, область
+charge/noun	обвинение; плата; заряд
+charge/verb	обвинять; брать плату; заряжать
+lunch/noun	обед
+idiot/noun	идиот
+ball/noun	мяч, шар; бал
+paper/noun	бумага; газета
+paper/adj	бумажный
+key/noun	ключ
+key/adj	ключевой
+gold/noun	золото
+gold/adj	золотой
+bar/noun	бар; брусок
+bar/verb	запирать; запрещать
+mark/noun	след, знак; оценка
+mark/verb	отмечать
+accident/noun	несчастный случай, авария
+government/noun	правительство
+eight/num	восемь
+cover/verb	накрывать; прикрывать
+cover/noun	крышка; обложка
+certain/adj	уверенный; определённый
+certain/det	некоторый
+star/noun	звезда
+detective/noun	детектив, сыщик
+major/adj	крупный, важный
+major/noun	майор
+stick/noun	палка
+stick/verb	прилипать; втыкать
+difficult/adj	трудный
+smart/adj	умный
+personal/adj	личный
+record/noun	запись; рекорд
+record/verb	записывать
+hide/verb	прятать(ся)
+hide/noun	шкура
+whether/conj	ли
+bank/noun	банк; берег
+trip/noun	поездка
+trip/verb	споткнуться
+relax/verb	расслабляться
+list/noun	список
+list/verb	перечислять
+afternoon/noun	время после полудня, день
+brain/noun	мозг
+fix/verb	чинить, исправлять
+fix/noun	затруднение
+agent/noun	агент
+blow/verb	дуть
+blow/noun	удар
+scene/noun	сцена; место (событий)
+standing/adj	стоячий; постоянный
+tough/adj	трудный; жёсткий, крепкий
+church/noun	церковь
+cell/noun	камера (тюрьмы); клетка
+drunk/adj	пьяный
+drunk/noun	пьяница
+share/verb	делиться, разделять
+share/noun	доля
+within/prep	в пределах, внутри
+card/noun	карта, карточка
+fly/verb	летать
+fly/noun	муха
+girlfriend/noun	девушка, подруга
+laugh/verb	смеяться
+laugh/noun	смех
+smell/noun	запах
+smell/verb	пахнуть; нюхать
+often/adv	часто
+third/adj	третий
+third/num	третий
+third/noun	треть
+visit/verb	посещать
+visit/noun	визит
+judge/noun	судья
+judge/verb	судить
+relationship/noun	отношения
+prove/verb	доказывать
+private/adj	частный, личный
+private/noun	рядовой
+position/noun	положение; должность
+realize/verb	осознавать, понимать
+walking/noun	ходьба
+involved/adj	вовлечённый, замешанный
+cry/verb	плакать; кричать
+cry/noun	крик
+neither/adv	тоже не
+neither/conj	ни … ни
+neither/pron	ни один (из двух)
+neither/det	ни один (из двух)
+boyfriend/noun	парень (друг)
+queen/noun	королева
+teacher/noun	учитель
+sake/noun	ради (for the sake of)
+carry/verb	нести
+teach/verb	учить, преподавать
+upset/adj	расстроенный
+upset/verb	расстраивать
+cute/adj	милый
+cop/noun	полицейский
+store/noun	магазин; запас
+store/verb	хранить
+lawyer/noun	адвокат, юрист
+continue/verb	продолжать
+driving/noun	вождение
+quit/verb	бросать, прекращать
+sleeping/adj	спящий
+sleeping/noun	сон
+slow/adj	медленный
+slow/verb	замедлять
+slow/adv	медленно
+glass/noun	стекло; стакан
+hundred/num	сто
+hundred/noun	сотня
+plane/noun	самолёт; плоскость
+plane/adj	плоский
+push/verb	толкать
+push/noun	толчок
+gift/noun	подарок; дар
+truck/noun	грузовик
+bear/noun	медведь
+bear/verb	нести; выносить, терпеть
+grab/verb	хватать
+grab/noun	захват
+board/noun	доска; правление
+board/verb	садиться (на самолёт, поезд)
+reach/verb	достигать; дотягиваться
+wind/noun	ветер
+wind/verb	наматывать, заводить
+experience/noun	опыт
+experience/verb	испытывать
+cheers/intj	за здоровье; спасибо
+upon/prep	на
+rid/verb	избавлять
+arrest/verb	арестовывать
+arrest/noun	арест
+holding/noun	владение
+knock/verb	стучать
+knock/noun	стук
+owe/verb	быть должным
+yo/intj	эй
+worst/adj	худший
+worst/adv	хуже всего
+worst/noun	худшее
+patient/noun	пациент
+patient/adj	терпеливый
+fat/adj	толстый
+fat/noun	жир
+final/adj	последний, окончательный
+final/noun	финал
+summer/noun	лето
+escape/verb	убегать, спасаться
+escape/noun	побег
+moon/noun	луна
+address/noun	адрес
+address/verb	обращаться (к)
+match/noun	матч; спичка; пара
+match/verb	подходить, совпадать
+grand/adj	величественный
+grand/noun	тысяча
+mate/noun	приятель; помощник
+mate/verb	спариваться
+press/verb	нажимать
+press/noun	пресса
+bother/verb	беспокоить; утруждаться
+bother/noun	беспокойство
+foot/noun	ступня, нога; фут
+blame/verb	винить
+blame/noun	вина
+crap/noun	дерьмо
+crap/intj	чёрт
+type/noun	тип
+type/verb	печатать
+mission/noun	задание, миссия
+heaven/noun	небеса, рай
+race/noun	гонка; раса
+race/verb	мчаться
+risk/noun	риск
+risk/verb	рисковать
+further/adv	дальше
+further/adj	дальнейший
+learned/adj	учёный
+price/noun	цена
+otherwise/adv	иначе
+favor/noun	одолжение, услуга
+favor/verb	предпочитать
+favour/noun	одолжение, услуга
+favour/verb	предпочитать
+favourite/adj	любимый
+favourite/noun	любимец
+notice/verb	замечать
+notice/noun	объявление, уведомление
+awesome/adj	потрясающий
+smile/noun	улыбка
+smile/verb	улыбаться
+spot/noun	место; пятно
+spot/verb	замечать
+herself/pron	себя, сама
+himself/pron	себя, сам
+itself/pron	себя, само
+ourselves/pron	себя, сами
+themselves/pron	себя, сами
+nine/num	девять
+seven/num	семь
+gay/adj	гей, гомосексуальный
+gay/noun	гей
+department/noun	отдел, департамент
+apart/adv	врозь; отдельно
+earlier/adv	раньше
+earlier/adj	более ранний
+duty/noun	долг, обязанность
+suit/noun	костюм; иск
+suit/verb	подходить
+hero/noun	герой
+stage/noun	сцена; этап
+bunch/noun	куча, пучок; компания
+admit/verb	признавать; впускать
+closed/adj	закрытый
+witness/noun	свидетель
+witness/verb	быть свидетелем
+arm/noun	рука
+steal/verb	красть
+kick/verb	пинать
+kick/noun	пинок
+cross/verb	пересекать
+cross/noun	крест
+indeed/adv	действительно
+gas/noun	газ; бензин
+pregnant/adj	беременная
+waste/noun	трата; отходы
+waste/verb	тратить зря
+writing/noun	письмо; почерк
+form/noun	форма; бланк
+form/verb	образовывать
+hole/noun	дыра
+track/noun	след; путь, дорожка
+track/verb	отслеживать
+leg/noun	нога
+above/prep	над, выше
+above/adv	выше, наверху
+engine/noun	двигатель
+however/adv	однако
+weapon/noun	оружие
+sky/noun	небо
+study/verb	учиться, изучать
+study/noun	изучение; кабинет
+crowd/noun	толпа
+treat/verb	обращаться; лечить; угощать
+treat/noun	угощение
+roll/verb	катиться
+roll/noun	булочка; рулон
+cost/verb	стоить
+cost/noun	стоимость
+level/noun	уровень
+level/adj	ровный
+memory/noun	память; воспоминание
+nose/noun	нос
+following/adj	следующий
+following/prep	после
+bathroom/noun	ванная
+closer/adv	ближе
+ray/noun	луч
+band/noun	группа (музыканты); лента
+apparently/adv	по-видимому
+excited/adj	взволнованный, в восторге
+animal/noun	животное
+animal/adj	животный
+flight/noun	рейс; полёт
+raise/verb	поднимать; растить
+raise/noun	повышение
+neck/noun	шея
+suspect/verb	подозревать
+suspect/noun	подозреваемый
+extra/adj	дополнительный
+extra/adv	особенно
+bottle/noun	бутылка
+van/noun	фургон
+heavy/adj	тяжёлый
+ridiculous/adj	нелепый
+camp/noun	лагерь
+medical/adj	медицинский
+shame/noun	стыд; жалость
+rain/noun	дождь
+rain/verb	идти (о дожде)
+local/adj	местный
+deserve/verb	заслуживать
+grace/noun	грация; благодать
+consider/verb	рассматривать; считать
+weekend/noun	выходные
+lay/verb	класть
+lay/noun	расположение
+plenty/noun	множество, достаток
+plenty/pron	много
+pants/noun	брюки
+faith/noun	вера
+beg/verb	умолять, просить
+opportunity/noun	возможность
+common/adj	общий; обычный
+bottom/noun	дно, низ
+german/adj	немецкий
+cook/verb	готовить (еду)
+cook/noun	повар
+justice/noun	справедливость; правосудие
+hall/noun	зал; коридор
+dick/noun	член (груб.)
+clearly/adv	ясно
+corner/noun	угол
+note/noun	записка, заметка
+note/verb	отмечать
+due/adj	должен; ожидаемый
+correct/adj	правильный
+correct/verb	исправлять
+apologize/verb	извиняться
+fellow/noun	парень; товарищ
+grandma/noun	бабушка
+blind/adj	слепой
+tight/adj	тугой, плотный
+tight/adv	крепко
+hanging/noun	повешение
+beyond/prep	за, вне
+beyond/adv	дальше
+hardly/adv	едва, почти не
+cousin/noun	двоюродный брат, сестра
+trial/noun	суд; испытание
+emergency/noun	чрезвычайная ситуация
+ought/verb	следует
+account/noun	счёт; отчёт
+file/noun	файл; папка (дело)
+tape/noun	лента, плёнка
+powerful/adj	мощный, влиятельный
+practice/noun	практика
+pardon/noun	прощение
+pardon/intj	простите
+minister/noun	министр; священник
+natural/adj	естественный, природный
+copy/noun	копия; экземпляр
+copy/verb	копировать
+cake/noun	торт, пирожное
+operation/noun	операция
+challenge/noun	вызов, испытание
+challenge/verb	бросать вызов
+size/noun	размер
+nearly/adv	почти
+sight/noun	зрение; вид
+coach/noun	тренер; автобус
+serve/verb	служить; подавать
+older/adj	старше
+pack/verb	упаковывать
+pack/noun	пачка, стая
+training/noun	обучение, тренировка
+trick/noun	трюк, обман
+trick/verb	обманывать
+character/noun	персонаж; характер
+survive/verb	выживать
+nurse/noun	медсестра
+fake/adj	поддельный
+fake/noun	подделка
+suicide/noun	самоубийство
+belong/verb	принадлежать
+original/adj	первоначальный; оригинальный
+original/noun	оригинал
+credit/noun	кредит; заслуга
+view/noun	вид; взгляд
+strike/verb	ударять; бастовать
+strike/noun	забастовка; удар
+condition/noun	состояние; условие
+nowhere/adv	нигде, никуда
+audience/noun	публика, зрители
+shirt/noun	рубашка
+comfortable/adj	удобный
+dry/adj	сухой
+dry/verb	сушить
+release/verb	освобождать; выпускать
+release/noun	освобождение; выпуск
+pray/verb	молиться
+ho/noun	шлюха (груб.)
+unfortunately/adv	к сожалению
+prepare/verb	готовить(ся)
+soldier/noun	солдат
+program/noun	программа
+heat/noun	жара, тепло
+base/noun	база, основа
+lift/verb	поднимать
+lift/noun	лифт; подъём
+command/noun	приказ, команда
+command/verb	командовать
+afford/verb	позволить себе
+dumb/adj	глупый; немой
+nuts/adj	сумасшедший
+social/adj	социальный, общественный
+brilliant/adj	блестящий, гениальный
+tie/verb	завязывать
+tie/noun	галстук; ничья
+focus/verb	сосредоточиться
+focus/noun	фокус
+draw/verb	рисовать; тянуть
+draw/noun	ничья
+purpose/noun	цель
+opening/noun	отверстие; открытие
+lately/adv	в последнее время
+suggest/verb	предлагать; намекать
+issue/noun	вопрос, проблема; выпуск
+shower/noun	душ
+desk/noun	письменный стол
+pool/noun	бассейн; лужа
+property/noun	собственность, имущество
+settle/verb	улаживать; поселяться
+gang/noun	банда
+surgery/noun	операция, хирургия
+babe/noun	малышка
+staff/noun	персонал; посох
+unit/noun	единица; подразделение
+fan/noun	поклонник; вентилятор
+introduce/verb	представлять, знакомить
+split/verb	разделять
+split/noun	раскол
+recently/adv	недавно
+add/verb	добавлять
+alarm/noun	тревога; будильник
+alarm/verb	тревожить
+member/noun	член, участник
+enter/verb	входить
+finger/noun	палец
+medicine/noun	лекарство; медицина
+access/noun	доступ
+flat/adj	плоский
+flat/noun	квартира
+screw/verb	завинчивать
+screw/noun	винт
+bright/adj	яркий; умный
+post/noun	столб; пост; почта
+post/verb	размещать
+wet/adj	мокрый
+manage/verb	управлять; суметь
+block/noun	квартал; блок
+block/verb	блокировать
+fancy/adj	модный, изысканный
+fancy/verb	хотеть
+chest/noun	грудь; сундук
+trade/noun	торговля
+trade/verb	торговать; менять
+journey/noun	путешествие, поездка
+stomach/noun	живот, желудок
+football/noun	футбол
+spread/verb	распространять(ся)
+spread/noun	распространение
+coat/noun	пальто; слой
+spring/noun	весна; пружина; источник
+spring/verb	прыгать
+barely/adv	едва
+lover/noun	любовник, возлюбленный
+subject/noun	предмет, тема; подданный
+mood/noun	настроение
+likely/adj	вероятный
+likely/adv	вероятно
+rent/noun	арендная плата
+rent/verb	снимать, сдавать
+rush/verb	спешить, мчаться
+rush/noun	спешка
+rough/adj	грубый; трудный
+goodness/noun	доброта
+square/noun	площадь; квадрат
+square/adj	квадратный
+genius/noun	гений
+clock/noun	часы
+smith/noun	кузнец
+boring/adj	скучный
+plant/noun	растение; завод
+plant/verb	сажать
+crash/noun	авария; грохот
+crash/verb	разбиться
+lower/adj	нижний
+lower/verb	опускать
+defense/noun	защита, оборона
+defence/noun	защита, оборона
+event/noun	событие
+shape/noun	форма
+royal/adj	королевский
+fortune/noun	удача; состояние
+familiar/adj	знакомый
+insurance/noun	страховка
+pleased/adj	довольный
+period/noun	период; точка
+delicious/adj	вкусный
+particular/adj	конкретный, особенный
+proper/adj	правильный, надлежащий
+site/noun	место; сайт
+eventually/adv	в конце концов
+assume/verb	предполагать; принимать
+rise/verb	подниматься; восходить
+rise/noun	подъём
+attorney/noun	адвокат, прокурор
+location/noun	место, расположение
+grant/verb	предоставлять
+grant/noun	грант
+meal/noun	еда, приём пищи
+regular/adj	обычный, регулярный
+official/adj	официальный
+official/noun	чиновник
+jacket/noun	куртка, пиджак
+switch/noun	выключатель
+switch/verb	переключать
+grave/noun	могила
+grave/adj	серьёзный
+odd/adj	странный; нечётный
+affair/noun	дело; роман (связь)
+badly/adv	плохо; сильно
+committed/adj	преданный
+wherever/adv	где бы ни, куда бы ни
+plate/noun	тарелка; пластина
+appear/verb	появляться; казаться
+deck/noun	палуба; колода (карт)
+trap/noun	ловушка
+butt/noun	зад; окурок
+traffic/noun	дорожное движение, пробка
+appointment/noun	встреча, приём; назначение
+crack/noun	трещина
+crack/verb	трескаться
+threat/noun	угроза
+physical/adj	физический
+rick/noun	стог
+shopping/noun	покупки
+march/verb	маршировать
+march/noun	марш
+pure/adj	чистый
+jerk/noun	придурок; рывок
+mail/noun	почта
+spell/noun	заклинание
+spell/verb	писать по буквам
+freak/noun	чудак, урод
+wood/noun	дерево (материал); лес
+modern/adj	современный
+firm/adj	твёрдый
+firm/noun	фирма
+prime/adj	главный
+concern/noun	беспокойство; забота
+concern/verb	касаться
+available/adj	доступный
+ear/noun	ухо
+text/noun	текст
+remove/verb	удалять, убирать
+rate/noun	скорость; ставка; оценка
+rate/verb	оценивать
+desert/noun	пустыня
+desert/verb	бросать, покидать
+vehicle/noun	машина, транспортное средство
+curious/adj	любопытный; странный
+edge/noun	край
+load/noun	груз
+load/verb	грузить
+holiday/noun	праздник; отпуск
+decent/adj	приличный
+tip/noun	кончик; чаевые; совет
+fail/verb	потерпеть неудачу; не суметь
+fail/noun	провал
+claim/verb	утверждать; требовать
+claim/noun	требование
+counter/noun	прилавок, стойка; счётчик
+counter/adj	противоположный
+counter/verb	противостоять
+wave/noun	волна
+wave/verb	махать
+object/noun	предмет; цель
+object/verb	возражать
+bow/noun	лук (оружие); бант; поклон
+bow/verb	кланяться
+tear/noun	слеза
+tear/verb	рвать
+airy/adj	просторный, воздушный
+platform/noun	платформа, перрон
+colour/noun	цвет
+color/noun	цвет
+color/verb	красить
+theatre/noun	театр
+upstairs/adv	наверху, наверх
+whisper/verb	шептать
+whisper/noun	шёпот
+nod/verb	кивать
+nod/noun	кивок
+throat/noun	горло
+toast/noun	тост
+novel/noun	роман (книга)
+novel/adj	новый
+fork/noun	вилка
+bucket/noun	ведро
+bean/noun	боб, фасоль
+cave/noun	пещера
+bat/noun	летучая мышь; бита
+award/verb	награждать
+ma'am/noun	мэм, сударыня
+elder/adj	старший
+elderly/adj	пожилой
+folk/noun	люди, народ
+folks/noun	люди, ребята; родители
+although/conj	хотя
+nor/conj	и не, ни
+among/prep	среди
+toward/prep	к, по направлению к
+towards/prep	к, по направлению к
+beneath/prep	под
+beneath/adv	ниже
+beside/prep	рядом с
+onto/prep	на
+per/prep	в, за (каждый)
+whom/pron	кого, кому
+whose/det	чей; которого
+someone/pron	кто-то
+something/pron	что-то
+anything/pron	что-нибудь; ничего
+anyone/pron	кто-нибудь; никто
+anybody/pron	кто-нибудь; никто
+everyone/pron	все, каждый
+look at/verb	смотреть на
+look back/phrase	оглядываться; вспоминать
+look back/verb	оглядываться; вспоминать
+first time/phrase	первый раз
+first time/noun	первый раз
+come to/verb	приходить к; прийти в себя
+go off/verb	сработать, взорваться; уйти
+go out/verb	выходить; погаснуть
+go on/verb	продолжать(ся), происходить
+break up/phrase	расставаться; распадаться
+break up/verb	расставаться; распадаться
+break down/verb	сломаться
+make up/phrase	придумывать; составлять; мириться
+make up/verb	придумывать; составлять; мириться
+get on/verb	ладить; садиться (в транспорт)
+get to/verb	добраться до; удаётся
+get over/verb	оправиться, преодолеть
+on time/adj	вовремя
+old man/noun	старик
+old woman/noun	старуха, пожилая женщина
+old lady/noun	старушка
+do you mind/phrase	вы не против?
+be there/verb	быть там; быть рядом
+in front of/prep	перед
+all in/adj	без сил; ва-банк
+run into/verb	случайно встретить; врезаться
+turn up/verb	появляться; прибавить (звук)
+turn out/verb	оказаться
+turn into/verb	превращаться в
+turn in/verb	сдавать; ложиться спать
+take in/verb	воспринимать; приютить
+take up/verb	взяться за; занимать (место)
+take on/verb	браться за; нанимать
+take back/verb	взять обратно
+take down/verb	снять; записать
+take for/verb	принимать за
+take over/verb	взять под контроль, перенять
+take point/verb	пойти первым
+set up/verb	устанавливать, организовать
+set out/verb	отправиться; намереваться
+set off/verb	отправиться; вызвать
+shut up/verb	замолчать, заткнуться
+show up/verb	появиться
+look out/verb	осторожно!; выглядывать
+look over/verb	просматривать
+look to/verb	обращаться к
+let down/verb	подводить, разочаровать
+line up/verb	выстраиваться в очередь
+put out/verb	тушить; вытягивать
+put up/verb	вешать; приютить
+put through/verb	соединять (по телефону)
+put down/verb	положить; записать
+pull off/verb	суметь, провернуть; снять
+run down/verb	сбегать вниз; сбить
+run out/verb	закончиться; выбежать
+run away/verb	убегать
+see through/verb	видеть насквозь; довести до конца
+send out/verb	рассылать
+sleep in/verb	спать допоздна
+sleep on/verb	отложить решение до утра
+stand by/verb	быть наготове; поддерживать
+step down/verb	уйти с поста; сойти
+step up/verb	подойти; активизироваться
+talk about/verb	говорить о
+think of/verb	думать о; придумать
+use up/verb	израсходовать
+work out/verb	решить; получиться; тренироваться
+grow up/verb	вырасти, повзрослеть
+wake up/verb	просыпаться
+find out/verb	узнать, выяснить
+fill in/verb	заполнять
+fall in/verb	провалиться; построиться
+fall out/verb	выпадать; поссориться
+fall behind/verb	отставать
+hand over/verb	передавать, вручать
+hang on/verb	подождать; держаться
+hang up/verb	повесить (трубку)
+hold on/verb	подождать; держаться
+hold out/verb	протягивать; держаться
+hold off/verb	сдерживать; откладывать
+how come/adv	почему же
+in kind/adv	натурой
+in time/phrase	вовремя
+in order/adj	в порядке
+keep up/verb	не отставать; продолжать
+drop off/verb	завезти; задремать
+drive off/verb	уехать; отогнать
+drive out/verb	изгонять; выезжать
+eat out/verb	есть вне дома
+get by/verb	сводить концы с концами
+get even/verb	отомстить, поквитаться
+get in/verb	входить; садиться (в машину)
+get off/verb	выходить (из транспорта); слезать
+get up/verb	вставать
+get used/verb	привыкать
+getting used to/noun	привыкание
+give in/verb	уступать
+give out/verb	раздавать; отказать (сломаться)
+give away/verb	отдать; выдать (секрет)
+give up/verb	сдаваться; бросать (привычку)
+go about/verb	браться за
+go down/verb	спускаться; падать
+go over/verb	подойти; просмотреть
+go up/verb	подниматься
+go with/verb	идти с; подходить к
+go by/verb	проходить (мимо)
+go home/verb	идти домой
+hit on/verb	приставать, заигрывать
+bring in/verb	вносить; привлекать
+call off/verb	отменить
+call out/verb	окликнуть; вызвать
+check out/verb	выписаться; проверить
+check in/verb	регистрироваться
+come after/verb	следовать за; преследовать
+come along/verb	идти вместе; появиться
+come around/verb	зайти; прийти в себя
+come by/verb	зайти; раздобыть
+come down/verb	спускаться
+come first/verb	быть на первом месте
+come off/verb	отвалиться; удаться
+come on/verb	давай; ну же
+come on/intj	давай; ну же
+come out/verb	выходить
+come over/verb	подойти; зайти в гости
+cut down/verb	срубить; сократить
+cut out/verb	вырезать; прекратить
+clean up/verb	убирать, наводить порядок
+catch up/verb	догонять
+break in/verb	вламываться; прерывать
+break off/verb	отломить; разорвать (отношения)
+break out/verb	вспыхнуть; сбежать
+back up/verb	поддержать; отъехать назад
+back out/verb	отказаться, пойти на попятную
+be in for/verb	ожидать (о неприятностях)
+wait on/verb	обслуживать; ждать
+watch out/verb	осторожно!; остерегаться
+walk out on/verb	бросить (кого-л.)
+well done/adj	хорошо прожаренный
+well done/intj	молодец
+up to/prep	до; на усмотрение
+up front/adv	заранее; честно
+too much/adv	слишком
+make of/verb	думать о; понимать
+make for/verb	направляться к; способствовать
+make out/verb	разобрать, разглядеть
+make off/verb	скрыться, сбежать
+lie down/verb	ложиться
+leave alone/verb	оставить в покое
+start up/verb	запускать
+stay up/verb	не ложиться спать
+send off/verb	отправить
+see off/verb	провожать
+pick out/verb	выбрать; различить
+pick up/verb	поднять; забрать
+pay back/verb	вернуть долг; отплатить
+own up/verb	признаться
+at sign/noun	знак @
+one up/verb	превзойти
+turn around/verb	обернуться; развернуться
+turn away/verb	отвернуться; прогнать
+turn over/verb	перевернуть(ся)
+throw up/verb	рвать (тошнота); подбросить
+try on/verb	примерять
+=you	pron
+=the	adv
+=to	conj
+=it	pron
+=in	prep
+=that	pron
+=what	pron
+=this	pron
+=he	pron
+=for	prep
+=on	prep
+=your	pron
+=do	verb
+=not	adv
+=no	det
+=can	verb
+=with	prep
+=all	det
+=so	adv
+=just	adv
+=like	verb
+=get	verb
+=go	verb
+=if	conj
+=right	adj
+=out	adv
+=about	prep
+=at	prep
+=him	pron
+=now	adv
+=one	num
+=come	verb
+=well	adv
+=her	pron
+=yeah	intj
+=will	verb
+=want	verb
+=think	verb
+=as	conj
+=see	verb
+=who	pron
+=why	adv
+=from	prep
+=let	verb
+=his	pron
+=yes	particle
+=when	adv
+=time	noun
+=okay	adv
+=back	adv
+=look	verb
+=would	verb
+=where	adv
+=take	verb
+=or	conj
+=our	det
+=tell	verb
+=some	det
+=say	verb
+=could	verb
+=by	prep
+=need	verb
+=too	adv
+=more	adv
+=way	noun
+=down	adv
+=make	verb
+=very	adv
+=only	adv
+=over	prep
+=little	adj
+=please	adv
+=should	verb
+=mean	verb
+=sorry	adj
+=give	verb
+=off	prep
+=thank	verb
+=any	det
+=two	num
+=even	adv
+=much	det
+=sure	adj
+=thing	noun
+=first	adj
+=still	adv
+=find	verb
+=nothing	pron
+=sir	noun
+=work	noun
+=must	verb
+=before	prep
+=wait	verb
+=stop	verb
+=call	verb
+=after	prep
+=away	adv
+=home	noun
+=great	adj
+=last	adj
+=better	adj
+=new	adj
+=keep	verb
+=long	adj
+=leave	verb
+=around	adv
+=ever	adv
+=guy	noun
+=which	pron
+=lot	noun
+=nice	adj
+=believe	verb
+=girl	noun
+=fine	adj
+=house	noun
+=every	det
+=through	prep
+=being	noun
+=course	noun
+=stay	verb
+=left	adj
+=enough	adv
+=happen	verb
+=may	verb
+=wrong	adj
+=bad	adj
+=might	verb
+=three	num
+=another	det
+=remember	verb
+=ask	verb
+=own	adj
+=same	adj
+=show	verb
+=else	adv
+=kill	verb
+=next	adj
+=care	noun
+=car	noun
+=try	verb
+=hi	intj
+=many	det
+=mind	noun
+=friend	noun
+=best	adj
+=mom	noun
+=hell	noun
+=together	adv
+=yourself	pron
+=job	noun
+=family	noun
+=real	adj
+=baby	noun
+=room	noun
+=move	verb
+=most	det
+=live	verb
+=miss	verb
+=actually	adv
+=huh	intj
+=once	adv
+=ready	adj
+=head	noun
+=used	adj
+=idea	noun
+=hold	verb
+=such	det
+=pretty	adj
+=bit	noun
+=yet	adv
+=whole	adj
+=start	verb
+=use	verb
+=while	conj
+=since	conj
+=guess	verb
+=matter	noun
+=meet	verb
+=run	verb
+=wanna	verb
+=gonna	verb
+=gotta	verb
+=hard	adj
+=alone	adj
+=myself	pron
+=end	noun
+=phone	noun
+=play	verb
+=problem	noun
+=few	det
+=open	adj
+=hope	verb
+=face	noun
+=excuse	verb
+=turn	verb
+=business	noun
+=case	noun
+=true	adj
+=die	verb
+=soon	adv
+=worry	verb
+=later	adv
+=watch	verb
+=hand	noun
+=sit	verb
+=eat	verb
+=second	adj
+=water	noun
+=part	noun
+=late	adj
+=stuff	noun
+=minute	noun
+=pay	verb
+=crazy	adj
+=forget	verb
+=everybody	pron
+=kid	noun
+=change	verb
+=damn	intj
+=five	num
+=drink	verb
+=far	adv
+=whatever	pron
+=shut	verb
+=hit	verb
+=easy	adj
+=check	verb
+=deal	noun
+=different	adj
+=point	noun
+=inside	prep
+=mine	pron
+=body	noun
+=afraid	adj
+=sleep	verb
+=chance	noun
+=dear	adj
+=quite	adv
+=four	num
+=close	adj
+=party	noun
+=fun	noun
+=against	prep
+=set	verb
+=shall	verb
+=story	noun
+=number	noun
+=least	adj
+=hurt	verb
+=wish	verb
+=fight	verb
+=rest	noun
+=fire	noun
+=game	noun
+=nobody	pron
+=side	noun
+=stand	verb
+=though	conj
+=cut	verb
+=between	prep
+=behind	prep
+=lady	noun
+=shot	noun
+=break	verb
+=city	noun
+=walk	verb
+=trust	verb
+=office	noun
+=question	noun
+=yours	pron
+=welcome	adj
+=couple	noun
+=half	noun
+=cool	adj
+=free	adj
+=power	noun
+=bye	intj
+=buy	verb
+=honey	noun
+=front	noun
+=team	noun
+=gun	noun
+=line	noun
+=news	noun
+=stupid	adj
+=hurry	verb
+=full	adj
+=month	noun
+=save	verb
+=along	prep
+=outside	prep
+=country	noun
+=clear	adj
+=order	noun
+=six	num
+=hot	adj
+=funny	adj
+=alive	adj
+=pick	verb
+=living	adj
+=ahead	adv
+=king	noun
+=dinner	noun
+=sort	noun
+=boss	noun
+=alright	adj
+=promise	verb
+=safe	adj
+=ma	noun
+=special	adj
+=perfect	adj
+=sick	adj
+=company	noun
+=poor	adj
+=past	prep
+=earth	noun
+=shoot	verb
+=touch	verb
+=sound	noun
+=top	noun
+=ass	noun
+=win	verb
+=glad	adj
+=control	noun
+=drive	verb
+=hair	noun
+=jack	noun
+=luck	noun
+=air	noun
+=ten	num
+=finally	adv
+=fast	adv
+=cold	adj
+=seem	verb
+=hang	verb
+=meeting	noun
+=till	prep
+=others	noun
+=catch	verb
+=follow	verb
+=sense	noun
+=sex	noun
+=lie	verb
+=master	noun
+=dream	noun
+=sweet	adj
+=rather	adv
+=felt	noun
+=sign	noun
+=lucky	adj
+=bet	verb
+=longer	adv
+=less	adv
+=pull	verb
+=beat	verb
+=careful	adj
+=return	verb
+=date	noun
+=fall	verb
+=fault	noun
+=straight	adv
+=gentleman	noun
+=calm	adj
+=wonderful	adj
+=mad	adj
+=drop	verb
+=learn	verb
+=step	noun
+=early	adv
+=clean	adj
+=throw	verb
+=picture	noun
+=land	noun
+=wonder	verb
+=worth	adj
+=eye	noun
+=moving	adj
+=figure	noun
+=state	noun
+=strong	adj
+=none	pron
+=act	verb
+=weird	adj
+=law	noun
+=chief	noun
+=pain	noun
+=pass	verb
+=class	noun
+=officer	noun
+=wake	verb
+=worse	adj
+=busy	adj
+=eh	intj
+=court	noun
+=finish	verb
+=age	noun
+=ship	noun
+=marry	verb
+=evidence	noun
+=movie	noun
+=ride	verb
+=totally	adv
+=imagine	verb
+=unless	conj
+=train	noun
+=wear	verb
+=attack	noun
+=round	adj
+=expect	verb
+=terrible	adj
+=bag	noun
+=near	prep
+=station	noun
+=frank	adj
+=except	prep
+=message	noun
+=entire	adj
+=table	noun
+=across	prep
+=rock	noun
+=lovely	adj
+=handle	verb
+=middle	noun
+=floor	noun
+=swear	verb
+=situation	noun
+=ring	noun
+=bill	noun
+=lead	verb
+=fair	adj
+=letter	noun
+=club	noun
+=simple	adj
+=space	noun
+=test	noun
+=single	adj
+=fear	noun
+=peace	noun
+=force	noun
+=short	adj
+=count	verb
+=area	noun
+=charge	noun
+=lunch	noun
+=idiot	noun
+=ball	noun
+=paper	noun
+=key	noun
+=gold	noun
+=bar	noun
+=mark	noun
+=accident	noun
+=government	noun
+=eight	num
+=cover	verb
+=certain	adj
+=star	noun
+=detective	noun
+=major	adj
+=stick	noun
+=difficult	adj
+=smart	adj
+=personal	adj
+=record	noun
+=hide	verb
+=whether	conj
+=bank	noun
+=trip	noun
+=relax	verb
+=list	noun
+=afternoon	noun
+=brain	noun
+=fix	verb
+=agent	noun
+=blow	verb
+=scene	noun
+=tough	adj
+=church	noun
+=cell	noun
+=drunk	adj
+=share	verb
+=within	prep
+=card	noun
+=fly	verb
+=girlfriend	noun
+=laugh	verb
+=smell	noun
+=often	adv
+=third	adj
+=visit	verb
+=judge	noun
+=relationship	noun
+=prove	verb
+=private	adj
+=position	noun
+=realize	verb
+=cry	verb
+=neither	adv
+=boyfriend	noun
+=queen	noun
+=teacher	noun
+=sake	noun
+=carry	verb
+=teach	verb
+=upset	adj
+=cute	adj
+=cop	noun
+=store	noun
+=lawyer	noun
+=continue	verb
+=quit	verb
+=slow	adj
+=glass	noun
+=hundred	num
+=plane	noun
+=push	verb
+=gift	noun
+=truck	noun
+=bear	noun
+=grab	verb
+=board	noun
+=reach	verb
+=wind	noun
+=experience	noun
+=cheers	intj
+=upon	prep
+=rid	verb
+=arrest	verb
+=knock	verb
+=owe	verb
+=yo	intj
+=worst	adj
+=patient	noun
+=fat	adj
+=final	adj
+=summer	noun
+=escape	verb
+=moon	noun
+=address	noun
+=match	noun
+=grand	adj
+=mate	noun
+=press	verb
+=bother	verb
+=foot	noun
+=blame	verb
+=crap	noun
+=type	noun
+=mission	noun
+=heaven	noun
+=race	noun
+=risk	noun
+=further	adv
+=learned	adj
+=price	noun
+=otherwise	adv
+=favor	noun
+=favour	noun
+=favourite	adj
+=notice	verb
+=awesome	adj
+=smile	noun
+=spot	noun
+=herself	pron
+=himself	pron
+=itself	pron
+=ourselves	pron
+=themselves	pron
+=nine	num
+=seven	num
+=gay	adj
+=department	noun
+=apart	adv
+=earlier	adv
+=duty	noun
+=suit	noun
+=hero	noun
+=stage	noun
+=bunch	noun
+=admit	verb
+=closed	adj
+=witness	noun
+=arm	noun
+=steal	verb
+=kick	verb
+=cross	verb
+=indeed	adv
+=gas	noun
+=pregnant	adj
+=waste	noun
+=writing	noun
+=form	noun
+=hole	noun
+=track	noun
+=leg	noun
+=above	prep
+=engine	noun
+=however	adv
+=weapon	noun
+=sky	noun
+=study	verb
+=crowd	noun
+=treat	verb
+=roll	verb
+=cost	verb
+=level	noun
+=memory	noun
+=nose	noun
+=following	adj
+=bathroom	noun
+=closer	adv
+=ray	noun
+=band	noun
+=apparently	adv
+=animal	noun
+=flight	noun
+=raise	verb
+=neck	noun
+=suspect	verb
+=extra	adj
+=bottle	noun
+=van	noun
+=heavy	adj
+=ridiculous	adj
+=camp	noun
+=medical	adj
+=shame	noun
+=rain	noun
+=local	adj
+=deserve	verb
+=grace	noun
+=consider	verb
+=weekend	noun
+=lay	verb
+=plenty	noun
+=pants	noun
+=faith	noun
+=beg	verb
+=opportunity	noun
+=common	adj
+=bottom	noun
+=german	adj
+=cook	verb
+=justice	noun
+=hall	noun
+=dick	noun
+=clearly	adv
+=corner	noun
+=note	noun
+=due	adj
+=correct	adj
+=apologize	verb
+=fellow	noun
+=grandma	noun
+=blind	adj
+=tight	adj
+=beyond	prep
+=hardly	adv
+=cousin	noun
+=trial	noun
+=emergency	noun
+=ought	verb
+=account	noun
+=file	noun
+=tape	noun
+=powerful	adj
+=practice	noun
+=pardon	noun
+=minister	noun
+=natural	adj
+=copy	noun
+=cake	noun
+=operation	noun
+=challenge	noun
+=size	noun
+=nearly	adv
+=sight	noun
+=coach	noun
+=serve	verb
+=older	adj
+=pack	verb
+=training	noun
+=trick	noun
+=character	noun
+=survive	verb
+=nurse	noun
+=fake	adj
+=suicide	noun
+=belong	verb
+=original	adj
+=credit	noun
+=view	noun
+=strike	verb
+=condition	noun
+=nowhere	adv
+=audience	noun
+=shirt	noun
+=comfortable	adj
+=dry	adj
+=release	verb
+=pray	verb
+=ho	noun
+=unfortunately	adv
+=prepare	verb
+=soldier	noun
+=program	noun
+=heat	noun
+=base	noun
+=lift	verb
+=command	noun
+=afford	verb
+=dumb	adj
+=nuts	adj
+=social	adj
+=brilliant	adj
+=tie	verb
+=focus	verb
+=draw	verb
+=purpose	noun
+=opening	noun
+=lately	adv
+=suggest	verb
+=issue	noun
+=shower	noun
+=desk	noun
+=pool	noun
+=property	noun
+=settle	verb
+=gang	noun
+=surgery	noun
+=babe	noun
+=staff	noun
+=unit	noun
+=fan	noun
+=introduce	verb
+=split	verb
+=recently	adv
+=add	verb
+=alarm	noun
+=member	noun
+=enter	verb
+=finger	noun
+=medicine	noun
+=access	noun
+=flat	adj
+=screw	verb
+=bright	adj
+=post	noun
+=wet	adj
+=manage	verb
+=block	noun
+=fancy	adj
+=chest	noun
+=trade	noun
+=journey	noun
+=stomach	noun
+=football	noun
+=spread	verb
+=coat	noun
+=spring	noun
+=barely	adv
+=lover	noun
+=subject	noun
+=mood	noun
+=likely	adj
+=rent	noun
+=rush	verb
+=rough	adj
+=goodness	noun
+=square	noun
+=genius	noun
+=clock	noun
+=smith	noun
+=boring	adj
+=plant	noun
+=crash	noun
+=lower	adj
+=defense	noun
+=defence	noun
+=event	noun
+=shape	noun
+=royal	adj
+=fortune	noun
+=familiar	adj
+=insurance	noun
+=period	noun
+=delicious	adj
+=particular	adj
+=proper	adj
+=site	noun
+=eventually	adv
+=assume	verb
+=rise	verb
+=attorney	noun
+=location	noun
+=grant	verb
+=meal	noun
+=regular	adj
+=official	adj
+=jacket	noun
+=switch	noun
+=grave	noun
+=odd	adj
+=affair	noun
+=badly	adv
+=committed	adj
+=wherever	adv
+=plate	noun
+=appear	verb
+=deck	noun
+=trap	noun
+=butt	noun
+=traffic	noun
+=appointment	noun
+=crack	noun
+=threat	noun
+=physical	adj
+=rick	noun
+=shopping	noun
+=march	verb
+=pure	adj
+=jerk	noun
+=mail	noun
+=spell	noun
+=freak	noun
+=wood	noun
+=modern	adj
+=firm	adj
+=prime	adj
+=concern	noun
+=available	adj
+=ear	noun
+=text	noun
+=remove	verb
+=rate	noun
+=desert	noun
+=vehicle	noun
+=curious	adj
+=edge	noun
+=load	noun
+=holiday	noun
+=decent	adj
+=tip	noun
+=fail	verb
+=claim	verb
+=counter	noun
+=wave	noun
+=object	noun
+=bow	noun
+=tear	noun
+=airy	adj
+=platform	noun
+=colour	noun
+=color	noun
+=theatre	noun
+=upstairs	adv
+=whisper	verb
+=nod	verb
+=throat	noun
+=toast	noun
+=novel	noun
+=fork	noun
+=bucket	noun
+=bean	noun
+=cave	noun
+=bat	noun
+=ma'am	noun
+=elder	adj
+=elderly	adj
+=folk	noun
+=folks	noun
+=although	conj
+=nor	conj
+=among	prep
+=toward	prep
+=towards	prep
+=beneath	prep
+=beside	prep
+=onto	prep
+=per	prep
+=whom	pron
+=whose	det
+=someone	pron
+=something	pron
+=anything	pron
+=anyone	pron
+=anybody	pron
+=everyone	pron
+!red scarf
+!for one
+!white matter
+!white night
+!old boy
+!small white
+!stand on end
+!heavy metal
+!house poor
+!hot war
+!shoot in
+!take a wife
+!two years ago
+!man and boy
+!man day
+Christmas/name	Рождество
+Houston/name	Хьюстон
+May/name	май
+May/noun	май
+God/name	Бог
+-presend/verb
+-been/adj
+-been/noun
+-been/verb
+-bein/adj
+-bein/adv
+-bein/verb
+-bene/noun
+-never/verb
+-never/intj
+-would/noun
+-our/noun
+-Christmas/verb
+-Christmas/intj
+-Christmas/noun
+-Christmas/adj
+-May/adj
+=fit	fit/verb	!
+=drug	drug/noun	!
+=feed	feed/verb	!
+=crew	crew/noun	!
+=present	present/noun	!
+=bed	bed/noun	!
+=book	book/noun	!
+=things	thing/noun	!
+=words	word/noun	!
+=comes	come/verb	!
+=feels	feel/verb	!
+=times	time/noun	!
+=ground	ground/noun	!
+=born	born/adj	!
+=tired	tired/adj	!
+=married	married/adj	!
+=scared	scared/adj	!
+=interested	interested/adj	!
+=involved	involved/adj	!
+=stuck	stuck/adj	!
+=complicated	complicated/adj	!
+=pleased	pleased/adj	!
+=sooner	soon/adv	!
+=excited	excited/adj	!
+=worried	worried/adj	!
+=surprised	surprised/adj	!
+=building	building/noun
+=beginning	beginning/noun
+=painting	painting/noun
+=warning	warning/noun
+=evening	evening/noun
+=morning	morning/noun
+=wedding	wedding/noun
+=ceiling	ceiling/noun
+=stocking	stocking/noun
+=clothing	clothing/noun
+=drawing	drawing/noun
+=greeting	greeting/noun
+=landing	landing/noun
+=feeling	feeling/noun
+=meaning	meaning/noun
+=running	run/verb
+=standing	stand/verb
+=sitting	sit/verb
+=crying	cry/verb
+=walking	walk/verb
+=driving	drive/verb
+=sleeping	sleep/verb
+=working	work/verb
+=fighting	fight/verb
+=thinking	think/verb
+=holding	hold/verb
+=hanging	hang/verb
+=having	have/verb
+=seeing	see/verb
+means/noun	средство, способ
+born/adj	рождённый (be born — родиться)
+building/noun	здание
+worried/adj	обеспокоенный
+surprised/adj	удивлённый
+interested/adj	заинтересованный
+stuck/adj	застрявший
+goodbye/intj	до свидания
+bored/adj	скучающий
+=bored	adj	!
+concerned/adj	обеспокоенный
+=concerned	adj	!
+confused/adj	сбитый с толку
+=confused	adj	!
+disappointed/adj	разочарованный
+=disappointed	adj	!
+embarrassed/adj	смущённый
+=embarrassed	adj	!
+frightened/adj	испуганный
+=frightened	adj	!
+satisfied/adj	довольный
+=satisfied	adj	!
+impressed/adj	впечатлённый
+=impressed	adj	!
+exhausted/adj	измученный
+=exhausted	adj	!
+determined/adj	решительный
+=determined	adj	!
+injured/adj	раненый
+=injured	adj	!
+divorced/adj	разведённый
+=divorced	adj	!
+engaged/adj	помолвленный; занятый
+=engaged	adj	!
+annoyed/adj	раздражённый
+=annoyed	adj	!
+relieved/adj	испытывающий облегчение
+=relieved	adj	!
+amused/adj	весёлый, позабавленный
+=amused	adj	!
+shocked/adj	потрясённый
+=shocked	adj	!
+terrified/adj	в ужасе
+=terrified	adj	!
+delighted/adj	в восторге
+=delighted	adj	!
+disgusted/adj	испытывающий отвращение
+=disgusted	adj	!
+astonished/adj	изумлённый
+=astonished	adj	!
+amazed/adj	поражённый
+=amazed	adj	!
+puzzled/adj	озадаченный
+=puzzled	adj	!
+depressed/adj	подавленный
+=depressed	adj	!
+relaxed/adj	расслабленный
+=relaxed	adj	!
+crowded/adj	переполненный
+=crowded	adj	!
+wounded/adj	раненый
+=wounded	adj	!
+beloved/adj	любимый
+=beloved	adj	!
+damned/adj	проклятый
+=damned	adj	!
+=people	person/noun	!
+=means	mean/noun	!
+word/noun	слово
+about to/phrase	вот-вот, собираться
+=either	det
+=flew	fly/verb	!
+-something/noun
+-something/adj
+-something/verb
+there is/phrase	есть, имеется
+there are/phrase	есть, имеются
+there be/verb	есть, имеется
+there be/phrase	есть, имеется
+forth/adv	вперёд; наружу
+=forth	adv

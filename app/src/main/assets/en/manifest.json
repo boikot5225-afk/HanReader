@@ -37,12 +37,20 @@
       "sha256": "b4a77b7df73a31105f4cdb7576762ff3ba90b3d726c0de015fe4a53b5276bf2f"
     },
     "manual.tsv": {
-      "bytes": 1668,
-      "sha256": "2415dfb150e5be1812230794407c85dcbba47e004e4862c2f00c4ad4633acaf7"
+      "bytes": 7286,
+      "sha256": "54ec61ba9986c799d3bb7017b5b082521cd40d77e73ed2679cb1775b06b9b600"
     },
     "context.tsv": {
       "bytes": 2003,
       "sha256": "6fed6feae06ac69aa0f91bee9f1cc40e3202105d3f7e12336a2fba286356115f"
+    },
+    "hints.tsv": {
+      "bytes": 75889,
+      "sha256": "96b4a758208455890ade7aafceb34cd5ea205ab1c80086329293ce6bd117f931"
+    },
+    "usage.tsv": {
+      "bytes": 6691,
+      "sha256": "91f32f3f30c362a22278e0656d0b900ab2e9d4e827a4c3ad5dbe22073ba37805"
     }
   }
 }

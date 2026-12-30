@@ -35,9 +35,9 @@ data class AiFragment(val book: Long, val chapter: Int, val block: Int, val reso
         AiContext.hash(JSONArray(fields).toString())
     }
     fun key(term: AiTerm, model: String, legacy: Boolean = false): String {
-        // A corrected Japanese hint or reading must not re-bill an old check either.
+        // A corrected local hint or reading must not re-bill an old check either.
         val old = term.before ?: AiTerm.Before(term.base, term.reading, term.surfaceReading)
-        val parts = mutableListOf<Any>(contextHash, model, term.start, term.end, term.original, term.lemma, old.base)
+        val parts = mutableListOf<Any>(contextHash, model, term.start, term.end, term.original, old.lemma ?: term.lemma, old.base)
         // A corrected dictionary reading must not re-bill an old check: the key keeps the earlier one.
         old.reading?.let { parts += if (language == "zh-CN") ZhReadings.current.before(term.original, it) else it }
         if (language == "zh-CN" && !legacy && term.original.all { it.isHan() }) parts += "pinyin-v1"
@@ -215,7 +215,10 @@ object AiContext {
                 surfaceReading = token.jaReading.takeIf { japaneseWord }, checkFurigana = japaneseWord && !token.authorRuby,
                 before = if (engine is JaEngine) engine.before(token).let { b ->
                     AiTerm.Before(b.base, b.lemmaReading?.takeIf { it != lemma }, b.reading.takeIf { japaneseWord })
-                }.takeIf { it.base != base || it.reading != reading || it.surfaceReading != token.jaReading.takeIf { japaneseWord } } else null)
+                }.takeIf { it.base != base || it.reading != reading || it.surfaceReading != token.jaReading.takeIf { japaneseWord } }
+                else if (engine is com.hanreader.app.en.EnEngine) engine.before(token).let { b ->
+                    AiTerm.Before(b.base, reading, null, b.lemma?.takeIf { ' ' !in key } ?: lemma)
+                }.takeIf { it.base != base || it.lemma != lemma } else null)
             if (range != null) break
         }
         if (terms.isEmpty()) return null
