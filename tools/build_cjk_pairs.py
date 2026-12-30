@@ -5,6 +5,9 @@ The pairs are compared by hand: which Japanese word is written with the same sig
 whether it means the same. This script only checks them against the dictionaries of the app and adds the
 last column, the signs whose Chinese final predicts the Japanese on'yomi: 安 ān -> あん (n), 動 dòng -> どう (ng).
 
+A pair we call the same becomes unconfirmed (?) in the assets when DeepSeek disagrees (tools/review_cjk_pairs.py,
+data/cjk/deepseek.tsv), until a person looks at it and lists it in data/cjk/confirmed.tsv or changes pairs.tsv.
+
 Usage: python3 tools/build_cjk_pairs.py          writes the assets
        python3 tools/build_cjk_pairs.py --check  only checks that they are up to date
 """
@@ -106,6 +109,11 @@ def build():
     extra = {}
     for f in rows(os.path.join(DATA, "variants.tsv")):
         extra.setdefault(f[0], set()).add(f[1])
+    def optional(name):
+        path = os.path.join(DATA, name)
+        return rows(path) if os.path.exists(path) else ()
+    doubts = {tuple(f[:3]): f[4:6] for f in optional("deepseek.tsv") if len(f) >= 6 and f[3] != "same"}
+    confirmed = {tuple(f[:3]) for f in optional("confirmed.tsv")}
     japanese = {}
     for f in rows(os.path.join(ASSETS, "ja/dict.tsv")):
         japanese[f[0]] = {e.split("|")[1] for e in f[1:]}
@@ -137,6 +145,9 @@ def build():
         for a, b in zip(word, zh):
             if not (a == b or a == "々" or forms.get(a) == b or simplified.get(a) == b or b in extra.get(a, ())):
                 errors.append(f"{where}: {a} is not {b}")
+        if kind == "=" and (word, kana, zh) in doubts and (word, kana, zh) not in confirmed:
+            kind = "?"
+            ja_ru, zh_ru = doubts[(word, kana, zh)]
         out.append("\t".join([word, kana, zh, pinyin, kind, ja_ru, zh_ru, law(word, kana, pinyin, on, stats)]).rstrip("\t"))
     texts = {
         "pairs.tsv": "# Built by tools/build_cjk_pairs.py from data/cjk/pairs.tsv; do not edit.\n" + "\n".join(out) + "\n",

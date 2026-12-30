@@ -582,11 +582,12 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
     val readyGlosses = ready.values
     // A Japanese word clear from Chinese keeps its furigana and underline and loses only the translation.
     val bridge = com.hanreader.app.cjk.rememberCjkBridge(appearance.cjkBridge)
-    val clearPlaces = chapterWork(chapterScope, emptySet<String>(), bridge, chineseKnown, vocabulary, ready, studyHints, userMeanings, localMeanings) {
+    val clearPlaces = chapterWork(chapterScope, emptySet<String>(), bridge, chineseKnown, vocabulary, ready, studyHints, userMeanings, localMeanings, validAiRows) {
         val eng = engine as? com.hanreader.app.ja.JaEngine
         if (bridge == null || chapter == null || eng == null || vocabulary == null || chineseKnown.isEmpty()) emptySet()
         else throughChinese(chapter, eng, bridge, chineseKnown, vocabulary.unknown, studyHints.keys,
-            userMeanings.keys + ContextMeanings.ofBook(userMeanings, book.entity.id).keys, localMeanings.keys, ready)
+            userMeanings.keys + ContextMeanings.ofBook(userMeanings, book.entity.id).keys, localMeanings.keys, ready,
+            validAiRows.filter { it.state == "proposed" && it.translation != null })
     }.takeIf { appearance.gloss == GlossMode.UNKNOWN }.orEmpty()
     val contextualSenses = if (appearance.markContextSenses) ready.contextualSenses else emptyMap()
     // Reserve the row throughout asynchronous updates (known words, manual meanings, AI).

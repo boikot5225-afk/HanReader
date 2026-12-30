@@ -52,8 +52,8 @@ internal fun otherScriptStyle(chinese: Boolean): SpanStyle =
 
 /** «По-китайски 电话 diàn huà. Значение то же» under the meaning of the card. [sounds]: also the rule of the readings. */
 @Composable
-internal fun CjkBridgeNote(pair: CjkPair, japanese: Boolean, sounds: Boolean, modifier: Modifier = Modifier) {
-    val note = pair.note(japanese)
+internal fun CjkBridgeNote(pair: CjkPair, japanese: Boolean, sounds: Boolean, context: String? = null, modifier: Modifier = Modifier) {
+    val note = pair.note(japanese, context)
     val colors = MaterialTheme.colorScheme
     val script = otherScriptStyle(chinese = japanese)
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {

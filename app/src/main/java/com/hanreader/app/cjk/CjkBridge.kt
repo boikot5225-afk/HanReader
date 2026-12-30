@@ -2,8 +2,11 @@ package com.hanreader.app.cjk
 
 import com.hanreader.app.ja.JaScript
 
-/** How a Japanese word and the Chinese word of the same signs relate. */
-enum class PairKind { SAME, PARTLY, FALSE_FRIEND }
+/**
+ * How a Japanese word and the Chinese word of the same signs relate. [DISPUTED]: compared by hand as the same,
+ * but DeepSeek sees a difference and nobody has settled it: never a reason to leave out a translation.
+ */
+enum class PairKind { SAME, PARTLY, FALSE_FRIEND, DISPUTED }
 
 /** 安 ān -> あん: the Chinese final -n answers ん, -ng ([longVowel]) answers a long vowel. */
 data class SoundMatch(val sign: String, val pinyin: String, val kana: String, val longVowel: Boolean)
@@ -64,7 +67,7 @@ class CjkBridge(pairs: List<CjkPair>, val forms: Map<String, String>) {
 
         private fun pair(f: List<String>): CjkPair? {
             if (f.size < 5) return null
-            val kind = when (f[4]) { "=" -> PairKind.SAME; "~" -> PairKind.PARTLY; "!" -> PairKind.FALSE_FRIEND; else -> return null }
+            val kind = when (f[4]) { "=" -> PairKind.SAME; "~" -> PairKind.PARTLY; "!" -> PairKind.FALSE_FRIEND; "?" -> PairKind.DISPUTED; else -> return null }
             return CjkPair(f[0], f[1], f[2], f[3], kind, f.getOrNull(5).orEmpty(), f.getOrNull(6).orEmpty(),
                 f.getOrNull(7).orEmpty().split(';').mapNotNull { s ->
                     s.split('|').takeIf { it.size == 4 }?.let { SoundMatch(it[0], it[1], it[2], it[3] == "ng") }

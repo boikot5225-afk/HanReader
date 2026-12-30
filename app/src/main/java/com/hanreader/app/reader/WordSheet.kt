@@ -325,6 +325,13 @@ internal fun WordSheet(
     val pair = remember(bridge, engine, cardWord, first, selection, aiExpression) {
         if (aiExpression != null) null else bridge?.pairOf(engine, cardWord, first.takeIf { selection.first == selection.last })
     }
+    // The safety net: DeepSeek read the sentence and found another meaning than the usual one of the pair.
+    val pairContext = remember(pair, aiCheck, wordOnly, userMeaning, engine, cardWord) {
+        val row = aiCheck?.takeIf { pair != null && !wordOnly && userMeaning == null && it.state in setOf("accepted", "proposed") }
+        row?.translation?.takeIf { it.isNotBlank() && !sharesMeaning(it, listOfNotNull(
+            if (zh == null) pair?.japaneseMeaning else pair?.chineseMeaning,
+            engine.glossShort(first), engine.cardTranslation(cardWord, if (zh == null) japaneseReading else pageReading))) }
+    }
     val named = word in bookNames || word in userNames || cardWord in bookNames || cardWord in userNames
     var writing by remember(selection, shownWord) { mutableStateOf(false) }
     // Japanese: kanji and kana are written with KanjiVG strokes, readings from KANJIDIC2.
@@ -454,7 +461,7 @@ internal fun WordSheet(
                         }
                     }
                 )
-                if (pair != null && !named) CjkBridgeNote(pair, japanese = zh == null, sounds = false)
+                if (pair != null && !named) CjkBridgeNote(pair, japanese = zh == null, sounds = false, context = pairContext)
                 controls()
                 if (focus != null) DictionaryFocus(focus, hint, otherExample, compact = true)
                 if (aiChecking && userMeaning == null) Text("DeepSeek проверяет это слово…",
@@ -496,7 +503,7 @@ internal fun WordSheet(
                 Text(aiExpression, style = MaterialTheme.typography.titleMedium, fontFamily = WordFont)
             }
             MeaningSummary(primaryMeaning, russian, hint.contextual, own?.first, hint.russian)
-            if (pair != null && !named) CjkBridgeNote(pair, japanese = zh == null, sounds = true)
+            if (pair != null && !named) CjkBridgeNote(pair, japanese = zh == null, sounds = true, context = pairContext)
             controls()
             if (zh != null && shownWord.any { it.isHan() } || japaneseWriting) {
                 TextButton(onClick = { writing = true }) {

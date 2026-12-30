@@ -2,6 +2,7 @@ package com.hanreader.app.reader
 
 import com.hanreader.app.Appearance
 import com.hanreader.app.GlossMode
+import com.hanreader.app.ai.AiCheck
 import com.hanreader.app.cjk.CjkBridgeTest
 import com.hanreader.app.ja.JaEngineTest
 import org.junit.Assert.*
@@ -18,8 +19,9 @@ class ThroughChineseTest {
         "0:" + (if (last) tokens.last { it.text == word } else tokens.first { it.text == word }).start
 
     private fun clear(unknown: Set<String> = emptySet(), studied: Set<String> = emptySet(), own: Set<String> = emptySet(),
-                      places: Set<String> = emptySet(), glosses: ReaderGlosses = ReaderGlosses(emptyMap()), known: Set<String> = chinese) =
-        throughChinese(chapter, engine, CjkBridgeTest.bridge, known, unknown, studied, own, places, glosses)
+                      places: Set<String> = emptySet(), glosses: ReaderGlosses = ReaderGlosses(emptyMap()), known: Set<String> = chinese,
+                      proposals: List<AiCheck> = emptyList()) =
+        throughChinese(chapter, engine, CjkBridgeTest.bridge, known, unknown, studied, own, places, glosses, proposals)
 
     @Test fun onlyWordsOfTheSameMeaningAreClear() {
         assertEquals(setOf(place("電話"), place("電話", true), place("時間")), clear())
@@ -43,6 +45,18 @@ class ThroughChineseTest {
         assertEquals(rest, clear(glosses = ReaderGlosses(emptyMap(), units = mapOf(at to "電話で約束"))))
         val start = at.substringAfter(':').toInt()
         assertEquals(rest, clear(glosses = ReaderGlosses(emptyMap(), contextualSenses = mapOf(0 to mapOf(start to "вызов")))))
+    }
+
+    @Test fun aMereDoubtOfDeepSeekReturnsTheTranslation() {
+        val phone = tokens.first { it.text == "電話" }
+        fun row(translation: String?, state: String = "proposed") = AiCheck("k", 1L, 0, 0, "h", phone.start, phone.end,
+            phone.start, phone.end, "電話", "телефон", translation, null, "medium", state)
+        val rest = setOf(place("電話", true), place("時間"))
+        assertEquals(rest, clear(proposals = listOf(row("вызов"))))
+        assertEquals(rest + place("電話"), clear(proposals = listOf(row("телефонный разговор"))))
+        assertEquals(rest + place("電話"), clear(proposals = listOf(row(null, "checked"))))
+        // The proposal wins even when the applied translation agrees with the dictionary.
+        assertEquals(rest, clear(glosses = ReaderGlosses(mapOf("@${place("電話")}" to "телефон ·")), proposals = listOf(row("вызов"))))
     }
 
     @Test fun theAdaptivePageHidesItUntilHelpIsRequested() {

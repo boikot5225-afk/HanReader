@@ -64,6 +64,14 @@ class CjkBridgeTest {
         assertFalse(bridge.clearThroughChinese("手紙", "てがみ", chinese))
     }
 
+    @Test fun aDisputedPairNeverHidesATranslation() {
+        val one = CjkBridge.read(sequenceOf("# head", "家庭\tかてい\t家庭\tjiā tíng\t?\tдом\tсемья"), emptySequence())
+        val pair = one.forJapanese("家庭", "かてい")!!
+        assertEquals(PairKind.DISPUTED, pair.kind)
+        assertFalse(one.clearThroughChinese("家庭", "かてい", setOf("家庭")))
+        assertEquals("Значения близки, но DeepSeek видит разницу. Там: «семья»", pair.note(japanese = true).meaning)
+    }
+
     @Test fun aFinalNasalPredictsTheReading() {
         assertEquals(listOf(SoundMatch("安", "ān", "あん", false), SoundMatch("全", "quán", "ぜん", false)), ja("安全")!!.sounds)
         assertEquals(listOf("動 dòng → どう: китайское -ng в японском чтении обычно даёт долгий гласный"), ja("動物")!!.soundNotes())
@@ -80,6 +88,8 @@ class CjkBridgeTest {
         assertEquals(CjkNote("Ложный друг", "По-японски", "手紙", "てがみ", "Там это «письмо», а здесь «туалетная бумага»"),
             bridge.forChinese("手纸")!!.note(japanese = false))
         assertEquals("Там: «${ja("会計")!!.chineseMeaning}». Совпадает не во всём", ja("会計")!!.note(true).meaning)
+        assertEquals("Обычно значение то же. В этой фразе по DeepSeek: «вызов»", ja("電話")!!.note(true, "вызов").meaning)
+        assertTrue(ja("手紙")!!.note(true, "записка").meaning.endsWith("а здесь «письмо». В этой фразе по DeepSeek: «записка»"))
     }
 
     @Test fun everyPairIsWellFormed() {
