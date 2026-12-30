@@ -84,3 +84,10 @@ make of	prev:is,are,was,were,be,been	сделан из
 piece of cake	before:it's a	проще простого
 piece of cake	before:was a	проще простого
 piece of cake	before:is a	проще простого
+leave/verb	before:there is	оставаться
+leave/verb	before:there was	оставаться
+leave/verb	before:there are	оставаться
+take out	within:3:phone,wallet,key,keys,money,letter,book,gun,knife,cigarette	достать, вынуть
+feel like	next:a,an,the	казаться, быть похожим на
+feel like	after:like a	казаться, быть похожим на
+feel like	after:like an	казаться, быть похожим на

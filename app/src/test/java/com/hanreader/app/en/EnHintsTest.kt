@@ -47,7 +47,10 @@ class EnHintsTest {
             Triple("What does it mean?", "mean", "значить"), Triple("What music do you like?", "like", "нравиться"),
             Triple("At first I was afraid.", "At", "сначала"), Triple("Well, let us go.", "Well", "ну"),
             Triple("Look at that bird!", "Look", "смотреть"), Triple("For the first time she smiled.", "first", "первый раз"),
-            Triple("A woman in a red scarf waved.", "red", "красный")))
+            Triple("There was a light in the window.", "light", "свет"), Triple("It is a light bag.", "light", "лёгкий"),
+            Triple("He walked quickly down the steps.", "down", "вниз"), Triple("I see the two houses.", "I", "я"),
+            Triple("I see the two houses.", "two", "два"), Triple("She is coming to meet me.", "coming", "приходить"),
+            Triple("There is some soup left.", "left", "оставаться"), Triple("A woman in a red scarf waved.", "red", "красный")))
             assertTrue("$text ${hint(text, word)}", hint(text, word).startsWith(meaning))
         assertTrue(tokens("Leaves fall in the fall.").none { it.pinyin == IN_PHRASE })
     }

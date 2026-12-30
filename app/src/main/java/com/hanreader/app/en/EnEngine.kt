@@ -261,6 +261,13 @@ class EnEngine(val dictionary: EnDictionary, override val loadMs: Long = 0, priv
             val usual = hints.usual(key)
             if (a.entry.pos == "сущ." && (following in FINITE_AUX || following in MODALS) && (previous in NOUN_MARKERS ||
                 previous == null && usual != null && usual.substringAfter('/') in setOf("verb", "adj", "noun") && key !in MODALS + FINITE_AUX)) bonus += 12
+            // A light in the window, the café light was on.
+            if (a.entry.pos == "сущ." && (previous in NOUN_MARKERS && following in AFTER_NOUN ||
+                following in FINITE_AUX && previousChoices.firstOrNull()?.entry?.pos == "сущ.")) bonus += 12
+            // The two platforms.
+            if (a.entry.pos == "числ." && key in NUMBER_WORDS && previous in NOUN_MARKERS && next.any { it.entry.pos == "сущ." }) bonus += 20
+            // Down the steps, past the house: the direction, not «to down».
+            if (a.entry.pos == "предл." && key in DIRECTIONS && following in NOUN_MARKERS && previous !in SUBJECTS && previous != "to" && previous !in MODALS) bonus += 20
             if (usual == null && key.endsWith("ing") && previous !in NOUN_MARKERS && ordinary.any { it.entry.isVerb && "-ing" in it.grammar }) {
                 // sat looking, kept talking: the verb rather than its verbal noun; «taking» as a verb of its own is «принимаемый».
                 if (a.entry.pos == "сущ.") bonus -= 3
@@ -594,6 +601,8 @@ class EnEngine(val dictionary: EnDictionary, override val loadMs: Long = 0, priv
         val exact = if (dictionary.contains(surface)) lexical(surface).firstOrNull { usefulPhrase(it.entry.lemma) } else null
         fun valid(key: String): Boolean {
             if (hints.apart(EnForms.key(key))) return false
+            // She is coming to meet me: an infinitive follows, not «come to».
+            if (key == "come to" && hints !== EnHints.EMPTY && nextWord(tokens, b, 1)?.let { baseVerb(tokens[it].text) && EnForms.key(tokens[it].text) !in NOUN_MARKERS } == true) return false
             // He was «about to» leave; a book is about cats.
             if (key.endsWith(" about") && EnForms.key(key).substringBefore(' ').let { it == "be" || it in BE_FORMS }) return false
             // Leaves fall in the fall, it runs in the family: the place, not «fall in», «run in».
@@ -947,6 +956,8 @@ class EnEngine(val dictionary: EnDictionary, override val loadMs: Long = 0, priv
 
     companion object {
         private const val USUAL_BONUS = 4
+        private val AFTER_NOUN = setOf("in", "on", "at", "of", "from", "by", "with", "for", "under", "near", "and")
+        private val DIRECTIONS = setOf("down", "up", "through", "past", "near", "round", "along", "over", "across", "inside", "outside", "behind")
         /** Hints that were already written by hand in [shortBefore]. */
         private val FIXED = setOf("huh/intj", "dinge/noun", "with/prep", "me/pron", "of/prep", "to/particle", "a/article", "an/article",
             "the/article", "the/adv", "can/noun")
