@@ -17,7 +17,9 @@ object JaParticles {
     fun note(engine: JaEngine, tokens: List<RToken>, i: Int): String? {
         val t = tokens.getOrNull(i) ?: return null
         val before = tokens.getOrNull(i - 1)?.takeIf { it.kind == TokenKind.HAN && it.end == t.start }
-        val after = tokens.getOrNull(i + 1)?.takeIf { it.kind == TokenKind.HAN && it.start == t.end }
+        // 海へ 行った: a book for children has a space after the particle.
+        val after = tokens.getOrNull(i + 1)?.let { if (it.kind == TokenKind.SPACE && '\n' !in it.text) tokens.getOrNull(i + 2) else it }
+            ?.takeIf { it.kind == TokenKind.HAN }
         val last = before?.let { engine.wordOf(it.text).parts.last() }
         // 食べ|た, 高い, だ: a finished phrase; a noun or another particle is not one.
         val phrase = last != null && last.pos1 in setOf("動詞", "形容詞", "助動詞")

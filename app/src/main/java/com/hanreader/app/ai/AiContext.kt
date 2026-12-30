@@ -218,8 +218,8 @@ object AiContext {
                 base, token.start, end, ChapterBuilder.sentence(text, token.start, end), reading,
                 surfaceReading = token.jaReading.takeIf { japaneseWord }, checkFurigana = japaneseWord && !token.authorRuby,
                 before = if (engine is JaEngine) engine.before(token).let { b ->
-                    AiTerm.Before(b.base, b.lemmaReading?.takeIf { it != lemma }, b.reading.takeIf { japaneseWord })
-                }.takeIf { it.base != base || it.reading != reading || it.surfaceReading != token.jaReading.takeIf { japaneseWord } }
+                    AiTerm.Before(b.base, b.lemmaReading?.takeIf { it != lemma }, b.reading.takeIf { japaneseWord }, b.lemma)
+                }.takeIf { it.lemma != null || it.base != base || it.reading != reading || it.surfaceReading != token.jaReading.takeIf { japaneseWord } }
                 else if (engine is com.hanreader.app.en.EnEngine) engine.before(token).let { b ->
                     AiTerm.Before(b.base, reading, null, b.lemma?.takeIf { ' ' !in key } ?: lemma)
                 }.takeIf { it.base != base || it.lemma != lemma } else null)

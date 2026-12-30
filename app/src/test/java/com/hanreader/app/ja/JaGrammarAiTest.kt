@@ -36,4 +36,40 @@ class JaGrammarAiTest {
         // The stored answer is found again among the nested terms.
         assertTrue(fragment(JaEngineTest.engine, nested = true).terms.any { it.original == "ほうがいい" })
     }
+
+    /** 海へ 行った used to be 行う: the answer paid for then is found under 行く too, also below the furigana of the book. */
+    @Test fun theAnswerAboutWentStaysValid() {
+        val engine = JaEngineTest.engine
+        val went = "私は、 北の 海へ 行った ことが ありません。"
+        fun key(tokens: List<com.hanreader.app.reader.RToken>): Pair<String, String> {
+            val f = AiContext.build(7, ChapterContent(0, "", listOf(ReaderBlock.Text(went, false, tokens)), 0, went.length), 0, "c.xhtml",
+                engine, emptyMap(), "ANY", includeMissing = true)!!
+            val term = f.terms.single { it.original == "行った" }
+            return term.lemma to f.key(term, "deepseek-flash")
+        }
+        val now = engine.tokens(went)
+        val old = now.map { if (it.text == "行った") it.copy(pinyin = "行う", jaReading = "おこなった", readBefore = null) else it }
+        assertEquals("行く", key(now).first)
+        assertEquals("行う", key(old).first)
+        assertEquals(key(old).second, key(now).second)
+        val ruby = listOf(com.hanreader.app.epub.EpubRuby(went.indexOf("行"), went.indexOf("行") + 1, "い"))
+        val oldRuby = old.map { if (it.text == "行った") it.copy(jaReading = "いった", authorRuby = true) else it }
+        val nowRuby = engine.withAuthorRuby(went, now, ruby)
+        assertEquals("行く", key(nowRuby).first)
+        assertEquals(key(oldRuby).second, key(nowRuby).second)
+    }
+
+    @Test fun cardsSavedAsHeldBecomeWent() {
+        val engine = JaEngineTest.engine
+        fun card(example: String, translation: String) = com.hanreader.app.WordCard(id = 5, language = "ja-JP", word = "行う", reading = "おこなう",
+            translation = translation, example = example, exampleTranslation = "", successfulReviews = 3)
+        val went = "私は、 北の 海へ 行った ことが ありません。"
+        val fixed = JaCardRepair.fix(card(went, "ездить, побывать"), listOf(went), engine)!!
+        assertEquals(listOf("行く", "いく", "ездить, побывать", 3), listOf(fixed.word, fixed.reading, fixed.translation, fixed.successfulReviews))
+        val dictionary = JaCardRepair.fix(card(went, engine.cardTranslation("行う", "おこなう")!!), emptyList(), engine)!!
+        assertEquals(engine.cardTranslation("行く", "いく"), dictionary.translation)
+        assertNull(JaCardRepair.fix(card("会議を行った。", "проводить"), emptyList(), engine))
+        assertNull(JaCardRepair.fix(card(went, "проводить"), listOf("会議を行った。"), engine))
+        assertNull(JaCardRepair.fix(card("", "проводить"), emptyList(), engine))
+    }
 }

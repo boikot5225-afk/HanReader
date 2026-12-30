@@ -650,6 +650,9 @@ interface CardDao {
     )
     suspend fun countOtherCards(id: Long, language: String, word: String, translation: String): Int
 
+    @Query("SELECT * FROM cards WHERE language = :language AND word = :word")
+    suspend fun cardsOf(language: String, word: String): List<WordCard>
+
     @Query("UPDATE cards SET word = :word, reading = :reading, translation = :translation WHERE id = :id")
     suspend fun updateCardText(id: Long, word: String, reading: String, translation: String)
 

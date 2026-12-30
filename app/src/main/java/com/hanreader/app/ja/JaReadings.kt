@@ -110,7 +110,12 @@ internal object JaReadings {
         return word.drop(n.length).takeIf { n.isNotEmpty() && (it in COUNTERS || it == "日" || it == "月") }
     }
 
-    fun correct(raw: List<JaRaw>, readings: (String) -> List<String>): List<JaRaw> = numbers(context(tens(raw)), readings)
+    /** The neighbours are looked at past the spaces of a book for children: 何 ですか, 辛い カレー. */
+    fun correct(raw: List<JaRaw>, readings: (String) -> List<String>): List<JaRaw> {
+        val (spaces, solid) = raw.partition { r -> r.part.surface.all { it == ' ' || it == '\u3000' || it == '\u00A0' } }
+        val done = numbers(context(tens(solid)), readings)
+        return if (spaces.isEmpty()) done else (done + spaces).sortedBy { it.start }
+    }
 
     /** 二|十分 is 二|十|分, twenty minutes; 九分 is nine minutes, not nine tenths (but 九分九厘). */
     private fun tens(raw: List<JaRaw>): List<JaRaw> {
@@ -258,6 +263,72 @@ internal object JaReadings {
     private val EMPTY = setOf("腹", "お腹", "おなか", "電車", "道", "道路", "バス")
     private val FREE = setOf("席", "部屋", "時間", "手", "間", "穴", "予定", "枠")
 
+    /**
+     * 行った is 行く いった «ездил» and 行う おこなった «проводил». The tokenizer takes 行う whenever nothing right before says otherwise,
+     * and a space (海へ 行った in books for children) hides 海へ from it. Here the sentence decides: whether 行っ at [i] is 行く.
+     */
+    private fun goes(raw: List<JaRaw>, i: Int): Boolean {
+        fun blank(k: Int) = raw[k].part.surface.isBlank()
+        fun back(from: Int): Int { var k = from; while (k >= 0 && blank(k)) k--; return k }
+        val last = back(i - 1)
+        // 持って 行った, 歩いて 行った; but 集中して行った.
+        if (last > 0 && raw[last].part.let { it.pos2 == "接続助詞" && it.surface in setOf("て", "で") })
+            return raw[last - 1].part.let { it.pos1 == "動詞" && it.base != "する" }
+        var went = false
+        var held = false // a thing that is held rather than goes: 会議が, 調査は
+        var by = false // 大学で行った: «held at» as likely as «went»
+        var k = i - 1
+        while (k >= 0) {
+            val p = raw[k].part
+            if (p.surface.any { it in "。．！？!?「」『』（）()\n" }) break
+            // 作って、行った: what stands before another verb belongs to that verb.
+            if (p.pos1 == "動詞" && p.pos2 == "自立" || p.pos1 == "接続詞") break
+            if (p.pos1 == "助詞") {
+                val noun = back(k - 1).takeIf { it >= 0 }?.let { raw[it].part }
+                val event = noun != null && (noun.pos2 == "サ変接続" && noun.surface !in WHO || EVENTS.any { noun.surface.endsWith(it) })
+                when (p.surface) {
+                    "を" -> return noun?.surface in WAYS
+                    "へ" -> return true
+                    "まで" -> went = true
+                    // 積極的に, 午後に; 泳ぎに and 東京に go.
+                    "に" -> if (noun != null && noun.pos2 !in setOf("形容動詞語幹", "副詞可能", "数") && noun.pos3 !in setOf("形容動詞語幹", "副詞可能", "助数詞") &&
+                        noun.pos1 != "副詞" && !(p.pos2 == "副詞化")) went = true
+                    "が", "は", "も" -> if (event) held = true
+                    "で" -> if (noun != null && noun.surface !in BY && noun.pos2 != "数" && noun.pos3 != "助数詞") by = true
+                }
+            }
+            k--
+        }
+        if (went) return true
+        if (held || by) return false
+        if (last >= 0 && raw[last].part.let { it.pos1 == "形容詞" }) return raw[last].part.base in setOf("うまい", "上手い", "早い", "速い", "遠い", "近い")
+        // 積極的に 行った, 正式に 行った; but 前に 行った.
+        if (last > 0 && raw[last].part.surface == "に" && raw[back(last - 1).coerceAtLeast(0)].part.pos2 != "副詞可能") return false
+        // 彼が行った研究 has its object after it; 行ったこと, 行った時 and a place do not.
+        var n = i + 1
+        while (n < raw.size && (blank(n) || raw[n].part.pos1 == "助動詞")) n++
+        val past = raw.getOrNull(i + 1)?.part?.surface == "た"
+        val next = raw.getOrNull(n)?.part
+        if (past && next?.pos1 == "名詞" && next.pos2 !in setOf("非自立", "副詞可能", "代名詞") && next.surface !in PLACES_TO_GO) return false
+        return true
+    }
+
+    private val WHO = setOf("先生", "友達", "友だち", "ともだち")
+    private val EVENTS = listOf("会議", "会談", "大会", "試合", "式", "祭", "祭り", "まつり", "試験", "テスト", "イベント", "コンサート", "授業", "儀式", "選挙", "パーティー", "公演", "作業", "検査")
+    private val WAYS = setOf("道", "山道", "通り", "坂", "坂道", "橋", "先")
+    private val BY = setOf("バス", "電車", "車", "自転車", "飛行機", "船", "タクシー", "新幹線", "汽車", "バイク", "地下鉄", "馬", "みんな", "皆", "皆さん", "二人", "三人", "一人", "ふたり", "ひとり",
+        "家族", "自分", "歩き", "全員", "急ぎ", "あと", "後", "人", "それ", "そこ", "ところ")
+    private val PLACES_TO_GO = setOf("店", "お店", "国", "町", "街", "村", "場所", "所", "海", "山", "川", "島", "学校", "公園", "病院", "レストラン", "喫茶店", "映画館", "図書館", "大学",
+        "美術館", "博物館", "動物園", "水族館", "温泉", "ホテル", "旅館", "城", "神社", "寺", "お寺", "駅", "都市", "人", "きり", "ばかり", "先", "道")
+
+    /** The dictionary form of 行っ- for [reading]: 行く when it is read い-, 行う when おこな-; any other word keeps [lemma]. */
+    fun goOrDo(text: String, lemma: String, reading: String?): String = when {
+        reading == null || !text.startsWith("行っ") -> lemma
+        lemma == "行う" && reading.startsWith("いっ") -> "行く"
+        lemma == "行く" && reading.startsWith("おこなっ") -> "行う"
+        else -> lemma
+    }
+
     /** [p] of the verb read [lemma] in its dictionary form: 破れ of やぶれる → やぶれ. */
     private fun inflected(p: JaPart, lemma: String): JaPart {
         var k = 0
@@ -286,6 +357,7 @@ internal object JaReadings {
             when {
                 USUAL[p.surface]?.let { it != p.reading?.let(JaScript::hiragana) } == true -> put(i, p.read(USUAL.getValue(p.surface)))
                 p.base == "降りる" && p.surface == "降り" && subject(WEATHER) -> put(i, p.copy(base = "降る").read("ふり"))
+                p.surface == "行っ" && p.base == "行う" && goes(raw, i) -> put(i, p.copy(base = "行く").read("いっ"))
                 p.base == "開く" && p.reading?.startsWith("ヒラ") == true && subject(OPENS_ITSELF) ->
                     put(i, p.read("あ" + JaScript.hiragana(p.reading.drop(2))))
                 p.base == "辛い" && p.reading?.startsWith("ツラ") == true && (surface(i + 1) in HOT || subject(HOT)) ->

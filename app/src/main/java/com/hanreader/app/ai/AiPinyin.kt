@@ -1,5 +1,6 @@
 package com.hanreader.app.ai
 
+import com.hanreader.app.ja.JaReadings
 import com.hanreader.app.ja.JaText
 import com.hanreader.app.reader.ChapterContent
 import com.hanreader.app.reader.ReaderBlock
@@ -28,7 +29,8 @@ internal object AiPinyin {
         if (token.ruby != null) {
             if (token.authorRuby || row.start != token.start || row.end != token.end || row.original != token.text) return token
             val reading = row.pinyin?.let { JaText.checkedReading(token.text, it) } ?: return token
-            return token.copy(jaReading = reading, readBefore = null, ruby = JaText.furigana(token.text, reading, strict = true).map { Ruby(it.from, it.to, it.text) })
+            // いった for 行った: the word is 行く, whatever the tokenizer took it for.
+            return token.copy(pinyin = JaReadings.goOrDo(token.text, token.pinyin, reading), jaReading = reading, readBefore = null, ruby = JaText.furigana(token.text, reading, strict = true).map { Ruby(it.from, it.to, it.text) })
         }
         if (!token.text.all { it.isHan() }) return token
         val all = row.pinyin?.let { parse(it, row.original) } ?: return token

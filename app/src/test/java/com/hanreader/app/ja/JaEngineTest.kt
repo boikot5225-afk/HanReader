@@ -215,8 +215,29 @@ class JaEngineTest {
         for ((text, reading) in listOf("雨が降りました。" to "あめがふりました", "階段を降りました。" to "かいだんをおりました", "窓が開いた。" to "まどがあいた",
             "本を開いた。" to "ほんをひらいた", "辛いカレー" to "からいかれー", "辛い生活" to "つらいせいかつ", "角を曲がる。" to "かどをまがる",
             "空の箱" to "からのはこ", "青い空" to "あおいそら", "入り口" to "いりぐち", "友達が来た。" to "ともだちがきた", "お金がない。" to "おかねがない",
-            "何の話" to "なんのはなし", "お腹が空いた。" to "おなかがすいた", "帽子を被る。" to "ぼうしをかぶる"))
+            "何の話" to "なんのはなし", "お腹が空いた。" to "おなかがすいた", "帽子を被る。" to "ぼうしをかぶる",
+            "何 の 話" to "なんのはなし", "辛い カレー" to "からいかれー", "角を 曲がる。" to "かどをまがる"))
             assertEquals(text, reading, readings(text))
+    }
+
+    /** 行った is both; a space before it, as in books for children, must not make «проводил» of «ездил». */
+    @Test fun wentIsNotHeld() {
+        fun verbs(s: String) = words(s).filter { it.text.startsWith("行っ") }
+        for (s in listOf("私は、 北の 海へ 行った ことが ありません。", "海へ行ったことがありません。", "昨日、友だちと 行った。", "おじいさんは 山へ しばかりに 行って、おばあさんは 川へ 洗濯に 行った。", "宿題を して、 学校へ 行った。", "バスで 行った。", "パンを 持って 行った。", "去年 行った 海", "おばあさんは どこかへ 行って しまいました。", "まだ 行った ことが ない。", "前に 行った ことの ある 町", "あした行って返して来い。", "私が一人で行って談判する。"))
+            for (t in verbs(s).also { assertTrue(s, it.isNotEmpty()) }) {
+                assertEquals(s, "行く", t.pinyin)
+                assertTrue(s, t.jaReading!!.startsWith("いっ"))
+                assertEquals(s, "いく", engine.lemmaReading(t))
+            }
+        for (s in listOf("試合を行った。", "実験を 行った。", "調査は 先月 行った。", "入学式が 終わった 後、会議を 行った。", "政府が 行った 発表", "積極的に 行って いる。", "大学で 行った 実験", "集中して 行った。", "彼らは 儀式を 山で 行った。", "彼が行った研究"))
+            for (t in verbs(s).also { assertTrue(s, it.isNotEmpty()) }) {
+                assertEquals(s, "行う", t.pinyin)
+                assertTrue(s, t.jaReading!!.startsWith("おこなっ"))
+            }
+        // Furigana of the book decides against any rule.
+        val text = "政府が行った発表"
+        val token = engine.withAuthorRuby(text, words(text), listOf(EpubRuby(3, 4, "い"))).single { it.text == "行った" }
+        assertEquals("行く", token.pinyin)
     }
 
     @Test fun hintsGiveTheUsualMeaning() {

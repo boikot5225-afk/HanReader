@@ -398,12 +398,24 @@ class ReaderViewModel @JvmOverloads constructor(app: Application,
             val core = runCatching { attempt.core.await() }.getOrNull() ?: return@launch
             if (engineLoad !== attempt) return@launch
             _engine.value = core
+            if (core is com.hanreader.app.ja.JaEngine) repairCards(core)
             // Never send the Chinese core's temporary English fallbacks for paid checks.
             val full = runCatching { attempt.full.await() }.getOrNull() ?: return@launch
             if (engineLoad !== attempt) return@launch
             _engine.value = full
             _aiReady.value = true
         }
+    }
+
+    /** Japanese cards saved under the wrong dictionary form (行う for 海へ 行った); usually there are none. */
+    internal suspend fun repairCards(engine: com.hanreader.app.ja.JaEngine) {
+        runCatching {
+            for (card in cards.cardsOf(engine.info.tag, com.hanreader.app.ja.JaCardRepair.WORD)) {
+                val examples = cards.examplesFor(card.id).map { it.example }
+                val fixed = withContext(Dispatchers.Default) { com.hanreader.app.ja.JaCardRepair.fix(card, examples, engine) } ?: continue
+                cards.editCard(card.id, card.language, fixed.word, fixed.reading, fixed.translation)
+            }
+        }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
     }
 
     init {

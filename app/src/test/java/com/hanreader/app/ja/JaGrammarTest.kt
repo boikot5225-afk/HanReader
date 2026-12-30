@@ -55,6 +55,25 @@ class JaGrammarTest {
         check("逃げようとしたが、転んだ。", "とした=～うとする")
     }
 
+    /** Books for children put a space between the words; the page of the reader's own book is the first line. */
+    @Test fun aSpaceBetweenTheWordsDoesNotHideAConstruction() {
+        check("私は、 北の 海へ 行った ことが ありません。", "ことが ありません=～たことがない")
+        check("早く 帰った ほうが いい です。", "ほうが いい です=～ほうがいい")
+        check("ここに　座っては　いけません。", "は　いけません=～てはいけない")
+        check("宿題を しなければ なりません。", "なりません=～なければならない")
+        check("雨が 降って いる ので、 出かけない。", "いる=～ている", "ので=～ので")
+        check("まだ 食べて いません。", "いません=～ていない")
+        check("明日は 雨が 降る そうだ。", "そうだ=～るそうだ")
+        check("山へ 行く つもり です。", "つもり です=～つもりだ")
+        // Not across a sentence, a line or a wider gap; without a space the endings stay a part of the verb.
+        check("見て。 いるよ。"); check("見て\nいるよ。"); check("食べて　　いる"); check("猫は 庭に いる。")
+        check("本を読んでいます。"); check("ここで待ってください。"); check("宿題をしなければなりません。")
+        // «нужно» stands over なりません, not «если не» over しなければ as well.
+        assertNull(engine.tokens("宿題を しなければ なりません。").first { it.text == "しなければ" }.glossPrefix)
+        val text = "私は、 北の 海へ 行った ことが ありません。"
+        assertEquals(text, engine.tokens(text).joinToString("") { it.text })
+    }
+
     @Test fun theSameWordsWithAnotherMeaningAreLeftAlone() {
         for (text in listOf(
             "大事なことがある。", "右のほうがいい。", "この部屋はいい。", "雨が降りそうだ。", "美味しそうなケーキ",

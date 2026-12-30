@@ -76,6 +76,7 @@ class JaEngine(val dictionary: JaDictionary, tokenizer: Tokenizer, override val 
         return (base to baseReading).takeIf { dictionary.entries(base).any { it.word == base && it.reading == baseReading && it.pos == "гл." } }
     }
 
+    private val DUTY = setOf("～なくてはいけない", "～なければならない")
     private val calendarMonth = Regex("(?:[一二三四五六七八九十]|十一|十二|[0０]?[1-9１-９]|[1１][0-2０-２])月$")
 
     /** 本 after a number counts long things; 森 before さん is a family name. */
@@ -106,8 +107,8 @@ class JaEngine(val dictionary: JaDictionary, tokenizer: Tokenizer, override val 
             contextMeaning = if (word) occurrenceMeaning(words, index) else null,
             ruby = if (word) rubyOf(w) else emptyList(),
             jaReading = w.reading, readBefore = w.before, glossPrefix = if (word) JaText.meaningPrefix(w, paragraph.getOrNull(w.end))
-                // しなくって|はいけない: «делать» and «нужно», the «не» belongs to the construction.
-                ?.takeUnless { it == "не" && words.getOrNull(index + 1)?.lemma == "～なくてはいけない" } else null)
+                // しなくって|はいけない, しなければ|なりません: «делать» and «нужно», the «не» belongs to the construction.
+                ?.takeUnless { (words.getOrNull(index + 1)?.takeIf { it.kind != JaWord.Kind.SPACE } ?: words.getOrNull(index + 2))?.lemma in DUTY } else null)
     } }.let { tokens ->
         if ("一日" !in paragraph) return@let tokens
         val out = ArrayList<RToken>(tokens.size)
@@ -164,10 +165,15 @@ class JaEngine(val dictionary: JaDictionary, tokenizer: Tokenizer, override val 
                 }
                 append(surface.substring(prior))
             }.let(JaScript::hiragana).takeIf { it.all(JaScript::isKana) }
-            val revised = if (group.size == 1) token else RToken(surface, wordOf(surface).lemma,
+            val single = group.size == 1
+            val revised = if (single) token else RToken(surface, wordOf(surface).lemma,
                 TokenKind.HAN, token.start, end, dictionary.contains(surface))
             group.clear()
-            out.add(first, revised.copy(ruby = ordered, jaReading = complete, authorRuby = true, readBefore = null))
+            // い over 行 of 行った: the book itself says 行く. Stored answers are keyed by what stood here before, see [before].
+            val lemma = JaReadings.goOrDo(revised.text, revised.pinyin, complete)
+            val earlier = if (single) JaReadings.goOrDo(token.text, token.pinyin, token.readBefore) else lemma
+            out.add(first, revised.copy(pinyin = lemma, ruby = ordered, jaReading = complete, authorRuby = true,
+                readBefore = if (earlier == lemma) null else if (earlier == "行う") "おこなっ" else "いっ"))
         }
         return out
     }
@@ -251,17 +257,20 @@ class JaEngine(val dictionary: JaDictionary, tokenizer: Tokenizer, override val 
      * reading of the dictionary form and the reading in the text. The answer stays valid and is not paid for again.
      */
     fun before(token: RToken): Before {
-        val old = token.copy(contextMeaning = null, jaReading = token.readBefore ?: token.jaReading)
+        val lemma = JaReadings.goOrDo(token.text, token.pinyin, token.readBefore)
+        // Under the furigana of the book the reading has always been the book's own.
+        val old = token.copy(contextMeaning = null, pinyin = lemma, jaReading = if (token.authorRuby) token.jaReading else token.readBefore ?: token.jaReading)
         val w = occurrence(old)
         val entries = ordered(w, found(w), meant = false)
         val base = entries.firstOrNull()?.let { e ->
             SHORT[e.word + "|" + e.reading] ?: SHORT[e.word] ?: e.russian.firstNotNullOfOrNull(JaGloss::before)
                 ?: e.english.firstOrNull()?.substringBefore(';')?.take(48)
         }
-        return Before(base.orEmpty(), w.lemmaReading ?: entries.firstOrNull()?.reading, old.jaReading)
+        return Before(base.orEmpty(), w.lemmaReading ?: entries.firstOrNull()?.reading, old.jaReading, lemma.takeIf { it != token.pinyin })
     }
 
-    class Before(val base: String, val lemmaReading: String?, val reading: String?)
+    /** [lemma]: the earlier dictionary form, when it has changed (行った: 行う, now 行く). */
+    class Before(val base: String, val lemmaReading: String?, val reading: String?, val lemma: String? = null)
 
     override fun cardTranslation(word: String, reading: String?): String? {
         val w = withReading(wordOf(word), reading)

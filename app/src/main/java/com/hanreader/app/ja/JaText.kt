@@ -82,11 +82,28 @@ class JaText(private val tokenizer: Tokenizer, private val contains: (String) ->
             at = until
         }
         fun adjacent(k: Int) = raw[k].first == raw[k - 1].first + raw[k - 1].second.surface.length
+        // Books for children put a space between the words (行った ことが ありません): a construction is looked for across it.
+        val blanks = raw.any { it.second.surface.isBlank() }
+        val solid = if (blanks) raw.filter { it.second.surface.isNotBlank() } else raw
+        val places = if (blanks) raw.runningFold(0) { n, x -> if (x.second.surface.isBlank()) n else n + 1 } else null
+        fun near(k: Int): Boolean {
+            val from = solid[k - 1].first + solid[k - 1].second.surface.length
+            val gap = solid[k].first - from
+            return gap == 0 || gap == 1 && text[from].let { it == ' ' || it == '\u3000' || it == '\u00A0' }
+        }
+        fun construction(k: Int): JaGrammar.Found? {
+            if (raw[k].second.surface.isBlank()) return null
+            val found = grammar.at(solid, places?.get(k) ?: k, alone, ::near, ::isEnding) { copulaEnd(solid, it, ::near) } ?: return null
+            if (places == null) return found
+            var until = k
+            while (places[until] < found.until) until++
+            return JaGrammar.Found(until, found.lemma)
+        }
         while (i < raw.size) {
             val (start, p) = raw[i]
             if (start < at) { i++; continue }
             gap(start)
-            val point = grammar.at(raw, i, alone, ::adjacent, ::isEnding) { copulaEnd(raw, it, ::adjacent) }
+            val point = construction(i)
             // 眠くてしょうがない «ужасно» against しょうがない «ничего не поделаешь»: the construction knows what stands before.
             val phrase = phraseAt(raw, i, ::adjacent)?.takeIf { point == null || it.first > point.until }
             if (phrase != null) {
@@ -264,7 +281,7 @@ class JaText(private val tokenizer: Tokenizer, private val contains: (String) ->
 
     private fun word(surface: String, start: Int, parts: List<JaPart>, core: Int = parts.size): JaWord {
         val head = parts.first()
-        fun readingOf(ps: List<JaPart>) = if (ps.all { it.reading != null }) JaScript.hiragana(ps.joinToString("") { it.reading!! }) else null
+        fun readingOf(ps: List<JaPart>) = if (ps.all { it.reading != null || it.surface.isBlank() }) JaScript.hiragana(ps.joinToString("") { it.reading ?: "" }) else null
         val reading = readingOf(parts)
         val own = parts.take(core)
         val compound = core > 1 && !canInflect(head)

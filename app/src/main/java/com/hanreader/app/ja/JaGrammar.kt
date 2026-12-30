@@ -43,7 +43,8 @@ class JaGrammar private constructor(private val rules: List<Rule>, private val p
         val start = before == null || before.pos1 == "記号"
         var best: Found? = null
         for (r in byStart[first.surface[0]].orEmpty() + if (first.base in inflectedBases) inflected else emptyList()) {
-            if (!free && !(start && START in r.before) && (before == null || r.before.none { follows(it, parts, i) })) continue
+            // いる or みる looked up alone is the verb itself, not 食べて いる.
+            if (!(free && (r.fixed.isNotEmpty() || "*" in r.before)) && !(start && START in r.before) && (before == null || r.before.none { follows(it, parts, i) })) continue
             var k = i
             var length = 0
             while (k < parts.size && length < r.fixed.length && (k == i || adjacent(k)) && r.fixed.startsWith(parts[k].second.surface, length)) {
@@ -52,7 +53,9 @@ class JaGrammar private constructor(private val rules: List<Rule>, private val p
             }
             if (length != r.fixed.length || r.single && k != i + 1) continue
             // より «скорее» and まで of another part of speech are other words.
-            if (r.fixed.length <= 2 && r.bases.isEmpty() && k == i + 1 && before != null && first.pos1 != "助詞" && first.pos1 != "名詞") continue
+            if (r.fixed.length <= 2 && r.bases.isEmpty() && k == i + 1 && before != null && first.pos1 != "助詞" && first.pos1 != "名詞" &&
+                // 降る そうだ, 寝巻の まま: after a space the tokenizer takes them for adverbs.
+                first.surface != "そう" && first.surface != "まま") continue
             if (r.bases.isNotEmpty()) {
                 val word = parts.getOrNull(k)?.takeIf { k == i || adjacent(k) }?.second ?: continue
                 if (word.base !in r.bases) continue
@@ -65,7 +68,7 @@ class JaGrammar private constructor(private val rules: List<Rule>, private val p
                 if (best == null || k > best.until) best = Found(k, lemma)
             } else {
                 val core = k
-                if (parts[k - 1].second.pos1 == "名詞") k = copula(k)
+                if (parts[k - 1].second.let { it.pos1 == "名詞" || it.surface == "そう" }) k = copula(k)
                 // 訳ではない, ようでもない: the negation goes on after で.
                 if (r.closes && k > core && parts[k - 1].second.surface == "で" && parts.getOrNull(k)?.second?.surface in setOf("は", "も")) continue
                 if (r.closes && k == core && parts.getOrNull(k)?.takeIf { adjacent(k) }?.second?.let { it.pos1 != "記号" && it.pos2 != "終助詞" } == true) continue
@@ -113,6 +116,8 @@ class JaGrammar private constructor(private val rules: List<Rule>, private val p
             "ちゃ" -> p.pos1 == "助詞" && (p.surface == "ちゃ" || p.surface == "じゃ") && inflects(earlier) && !negative(earlier!!)
             // しなくてはいけない is a duty, してはいけない a ban.
             "なくて" -> p.pos1 == "助詞" && p.surface in setOf("て", "ちゃ") && earlier != null && negative(earlier)
+            // Only met across a space (しなければ なりません): without it the whole is one word.
+            "なければ" -> p.surface == "ば" && earlier != null && negative(earlier)
             "たら" -> p.pos1 == "助動詞" && (p.surface == "たら" || p.surface == "だら")
             "ば" -> p.surface == "ば" && p.pos1 == "助詞"
             // Not だろう and でしょう: 来るだろうと思う is a guess.
