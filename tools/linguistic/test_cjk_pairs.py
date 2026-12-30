@@ -12,6 +12,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 import build_cjk_pairs  # noqa: E402
+import find_cjk_usual as usual  # noqa: E402
 import review_cjk_pairs as review  # noqa: E402
 
 
@@ -92,6 +93,44 @@ class DeepSeekReviewTest(unittest.TestCase):
             self.assertEqual(line("手紙")[4], "!")
             (self.data / "confirmed.tsv").write_text("電話\tでんわ\t电话\n", encoding="utf-8")
             self.assertEqual(line("電話")[4], "=")
+
+
+class UsualChineseWordTest(unittest.TestCase):
+    """The paid client is always replaced."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        patch = mock.patch.object(usual, "ANSWERS", str(Path(folder.name) / "answers.tsv"))
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_words_without_a_clear_pair_are_asked_once(self):
+        rows = usual.todo()
+        words = {r[0] for r in rows}
+        self.assertTrue({"働く", "写真", "高い", "手紙"} <= words)
+        self.assertFalse({"電話", "笑う", "ああ"} & words)  # the same word in Chinese, or no kanji
+        self.assertEqual(len(rows), len({usual.key_of(r) for r in rows}))
+        self.assertTrue(3000 < len(rows) < 4500, len(rows))
+        asked = []
+
+        def ask(key, batch):
+            asked.extend(usual.key_of(r) for r in batch)
+            return {usual.key_of(r): "工作=работать" if r[0] == "働く" else "" for r in batch}, {}
+        with contextlib.redirect_stdout(io.StringIO()):
+            usual.find("key", ask, pause=lambda _: None)
+            usual.find("key", ask, pause=lambda _: None)
+        self.assertEqual(len(asked), len(rows))
+        self.assertEqual(usual.todo(), [])
+
+    def test_only_well_formed_answers_count(self):
+        batch = [("働く", "はたらく", "работать"), ("高い", "たかい", "высокий"), ("粋", "いき", "шик")]
+        content = json.dumps({"items": [
+            {"id": "0", "words": [{"zh": "工作", "ru": "работать; трудиться"}, {"zh": "work", "ru": "работа"}, "x"]},
+            {"id": "1", "words": [{"zh": "高", "ru": "высокий"}, {"zh": "贵", "ru": "дорогой"}, {"zh": "大", "ru": "большой"}]},
+            {"id": "2", "words": []}, {"id": "7", "words": []}, {"id": "1"}, 5]})
+        self.assertEqual(usual.parse(content, batch), {
+            ("働く", "はたらく"): "工作=работать трудиться", ("高い", "たかい"): "高=высокий;贵=дорогой", ("粋", "いき"): ""})
 
 
 if __name__ == "__main__":

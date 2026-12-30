@@ -22,7 +22,7 @@ ANSWERS = os.path.join(DATA, "deepseek.tsv")
 DISPUTED = os.path.join(DATA, "disputed.tsv")
 MODEL = "deepseek-flash"
 BATCH = 40
-MAX_REQUESTS = 220  # 4,343 pairs need 109; the rest is for halves of a failed batch.
+MAX_REQUESTS = 150  # 4,343 pairs needed 109; the rest is for halves of a failed batch.
 KINDS = {"same": "=", "partly": "~", "different": "!"}
 
 PROMPT = """Ты проверяешь учебный список: японское слово и китайское слово, записанные одними и теми же иероглифами.
@@ -63,53 +63,66 @@ def parse(content, batch):
     return out
 
 
-def ask(key, batch):
-    items = [{"id": str(i), "ja": r[0], "kana": r[1], "zh": r[2], "pinyin": r[3]} for i, r in enumerate(batch)]
+def call(key, prompt, items):
+    """One paid request: the text of the answer and its usage."""
     body = json.dumps({
         "model": MODEL, "temperature": 0, "stream": False, "max_tokens": 6000, "thinking": {"type": "disabled"},
         "response_format": {"type": "json_object"},
-        "messages": [{"role": "system", "content": PROMPT},
+        "messages": [{"role": "system", "content": prompt},
                      {"role": "user", "content": json.dumps({"items": items}, ensure_ascii=False)}],
     }).encode()
     request = urllib.request.Request("https://api.deepseek.com/chat/completions", body,
                                      {"Content-Type": "application/json", "Authorization": "Bearer " + key})
     with urllib.request.urlopen(request, timeout=180) as response:
         reply = json.load(response)
-    return parse(reply["choices"][0]["message"]["content"], batch), reply.get("usage", {})
+    return reply["choices"][0]["message"]["content"], reply.get("usage", {})
+
+
+def ask(key, batch):
+    content, usage = call(key, PROMPT, [{"id": str(i), "ja": r[0], "kana": r[1], "zh": r[2], "pinyin": r[3]} for i, r in enumerate(batch)])
+    return parse(content, batch), usage
+
+
+def drain(todo, key, ask, keep, pause=time.sleep):
+    """Asks about [todo] in batches and hands every answered batch to [keep] at once. A failed batch is halved."""
+    queue = [todo[n:n + BATCH] for n in range(0, len(todo), BATCH)]
+    requests, tokens, failures = 0, 0, 0
+    while queue and requests < MAX_REQUESTS and failures < 5:
+        batch = queue.pop(0)
+        requests += 1
+        try:
+            got, usage = ask(key, batch)
+            failures = 0
+        except Exception as e:  # network, limit, malformed JSON: the halves may pass
+            print("failed:", type(e).__name__, getattr(e, "code", ""), flush=True)
+            failures += 1
+            if getattr(e, "code", None) in (401, 402, 403):
+                break
+            if len(batch) > 1:
+                half = len(batch) // 2
+                queue[:0] = [batch[:half], batch[half:]]
+            pause(5 * failures)
+            continue
+        tokens += usage.get("total_tokens", 0)
+        keep(batch, got)
+    print(requests, "requests,", tokens, "tokens", flush=True)
 
 
 def review(key, ask=ask, pause=time.sleep):
     done = {key_of(r) for r in read(ANSWERS)}
     todo = [r for r in read(os.path.join(DATA, "pairs.tsv")) if key_of(r) not in done]
-    queue = [todo[n:n + BATCH] for n in range(0, len(todo), BATCH)]
     print(len(todo), "pairs to ask,", len(done), "answered before", flush=True)
-    requests, tokens, failures = 0, 0, 0
     fresh = not os.path.exists(ANSWERS)
     with open(ANSWERS, "a", encoding="utf-8", newline="\n") as out:
         if fresh:
             out.write("# Answers of DeepSeek, see tools/review_cjk_pairs.py. Not edited by hand.\n")
-        while queue and requests < MAX_REQUESTS and failures < 5:
-            batch = queue.pop(0)
-            requests += 1
-            try:
-                got, usage = ask(key, batch)
-                failures = 0
-            except Exception as e:  # network, limit, malformed JSON: the halves may pass
-                print("failed:", type(e).__name__, getattr(e, "code", ""), flush=True)
-                failures += 1
-                if getattr(e, "code", None) in (401, 402, 403):
-                    break
-                if len(batch) > 1:
-                    half = len(batch) // 2
-                    queue[:0] = [batch[:half], batch[half:]]
-                pause(5 * failures)
-                continue
-            tokens += usage.get("total_tokens", 0)
+
+        def keep(batch, got):
             for row in batch:
                 if key_of(row) in got:
                     out.write("\t".join([*key_of(row), *got[key_of(row)]]).rstrip("\t") + "\n")
             out.flush()
-    print(requests, "requests,", tokens, "tokens", flush=True)
+        drain(todo, key, ask, keep, pause)
 
 
 def disputes():

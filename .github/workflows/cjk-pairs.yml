@@ -1,5 +1,6 @@
 name: Second opinion on Japanese-Chinese pairs (DeepSeek)
 # Paid: about 110 requests of deepseek-flash for the whole list, answers are kept and never asked again.
+# tools/find_cjk_usual.py: about 100 more for the usual Chinese word (写真 -> 照片).
 # Runs only when tools/cjk_review_request.txt changes; that file is pushed after the owner agrees to the cost.
 on:
   push:
@@ -19,7 +20,9 @@ jobs:
       - name: Ask DeepSeek
         env:
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
-        run: python3 tools/review_cjk_pairs.py
+        run: |
+          python3 tools/review_cjk_pairs.py
+          python3 tools/find_cjk_usual.py
       - name: Rebuild and check the assets
         run: python3 tools/build_cjk_pairs.py
       - name: Commit the answers
@@ -29,6 +32,6 @@ jobs:
           if git diff --cached --quiet; then echo "Nothing new"; exit 0; fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -m "Пары японский–китайский: второе мнение DeepSeek (автосборка)"
+          git commit -m "Пары японский–китайский: ответы DeepSeek (автосборка)"
           git pull --rebase
           git push
