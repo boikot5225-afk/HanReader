@@ -184,7 +184,8 @@ class JaEngine(val dictionary: JaDictionary, tokenizer: Tokenizer, override val 
         val base = potentialOf(w)
         val grammar = listOfNotNull(base?.let { "возможность: мочь, уметь (от ${it.first})" }, JaText.grammar(w).takeIf { it.isNotEmpty() }).joinToString(" · ")
         return entriesOf(w).mapIndexed { i, e ->
-            val entry = LexEntry(w.lemma, e.pos, if (i == 0) russian(w, e) else e.russian, e.english, rank = if (e.common) 1 else 0,
+            val entry = LexEntry(w.lemma, e.pos, if (i == 0) russian(w, e) else JaGloss.list(e.russian), e.english, rank = if (e.common) 1 else 0,
+                oneSense = e.russian.size == 1 && chosen(w, e) == null,
                 key = w.lemma, pronunciation = (if (base != null) w.lemmaReading.orEmpty() else e.reading).takeIf { it != w.lemma }.orEmpty(), source = if (e.machineRussian) "JMdict, перевод с английского DeepSeek" else "JMdict")
             LexAnalysis(w.surface, entry, grammar)
         }
@@ -242,14 +243,22 @@ class JaEngine(val dictionary: JaDictionary, tokenizer: Tokenizer, override val 
         return if (potentialOf(w) == null) gloss else "мочь " + gloss
     }
 
-    private fun shortEntry(w: JaWord, e: JaEntry): String? = dictionary.grammar[e.word]?.meaning ?: dictionary.hints.of(w.lemma, e) ?: SHORT[e.word + "|" + e.reading] ?: SHORT[e.word]
+    private fun shortEntry(w: JaWord, e: JaEntry): String? = chosen(w, e)
         ?: e.russian.firstNotNullOfOrNull(JaGloss::short) ?: e.russian.firstNotNullOfOrNull(JaGloss::counter)
         ?: e.english.firstOrNull()?.substringBefore(';')?.take(48)
 
-    /** The senses of an entry, the usual one first (空: «небо» before «наизусть»). */
+    /** The meaning written by hand: of a construction, of ja/hints.tsv or of the most frequent words. */
+    private fun chosen(w: JaWord, e: JaEntry): String? =
+        dictionary.grammar[e.word]?.meaning ?: dictionary.hints.of(w.lemma, e) ?: SHORT[e.word + "|" + e.reading] ?: SHORT[e.word]
+
+    /**
+     * What the card says first, in a few words (空: «небо», not «наизусть»; 乗る: «садиться; ехать», not its whole article), then the
+     * article line by line.
+     */
     private fun russian(w: JaWord, e: JaEntry): List<String> {
-        val hint = dictionary.hints.of(w.lemma, e) ?: return e.russian
-        return listOf(hint) + e.russian.filter { it != hint }
+        val whole = JaGloss.list(e.russian).ifEmpty { e.russian }
+        val first = chosen(w, e) ?: JaGloss.brief(e.russian) ?: shortEntry(w, e).takeIf { e.russian.isNotEmpty() } ?: return whole
+        return listOf(first) + whole.filter { it != first }
     }
 
     /**
@@ -275,8 +284,24 @@ class JaEngine(val dictionary: JaDictionary, tokenizer: Tokenizer, override val 
     override fun cardTranslation(word: String, reading: String?): String? {
         val w = withReading(wordOf(word), reading)
         val e = entriesOf(w).firstOrNull() ?: return null
-        val text = russian(w, e).ifEmpty { e.english }.take(2).joinToString("; ").ifEmpty { return null }
+        val text = russian(w, e).firstOrNull() ?: e.english.firstOrNull()?.split("; ")?.take(3)?.joinToString("; ") ?: return null
         return if (potentialOf(w) == null) text else "мочь, уметь: $text"
+    }
+
+    override fun wholeMeaning(word: String, reading: String?): String? {
+        val w = withReading(wordOf(word), reading)
+        val e = entriesOf(w).firstOrNull() ?: return null
+        return (listOfNotNull(chosen(w, e)) + e.russian).joinToString("; ").ifEmpty { cardTranslation(word, reading) }
+    }
+
+    /** What the cards of [word] were saved with up to 0.54.0: a whole article, or two of them. */
+    internal fun articles(word: String, reading: String?): Set<String> {
+        val w = withReading(wordOf(word), reading)
+        val e = entriesOf(w).firstOrNull() ?: return emptySet()
+        val hint = dictionary.hints.of(w.lemma, e)
+        val old = listOfNotNull(hint) + e.russian.filter { it != hint }
+        val text = old.take(2).joinToString("; ")
+        return setOfNotNull(e.russian.firstOrNull(), text, "мочь, уметь: $text")
     }
 
     /** A particle, an auxiliary or a sign alone: は, が, です, の. */

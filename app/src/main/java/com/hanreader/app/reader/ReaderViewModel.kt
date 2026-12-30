@@ -407,12 +407,13 @@ class ReaderViewModel @JvmOverloads constructor(app: Application,
         }
     }
 
-    /** Japanese cards saved under the wrong dictionary form (行う for 海へ 行った); usually there are none. */
+    /** Japanese cards saved under the wrong dictionary form (行う for 海へ 行った) or with a whole article for the meaning. */
     internal suspend fun repairCards(engine: com.hanreader.app.ja.JaEngine) {
         runCatching {
-            for (card in cards.cardsOf(engine.info.tag, com.hanreader.app.ja.JaCardRepair.WORD)) {
-                val examples = cards.examplesFor(card.id).map { it.example }
-                val fixed = withContext(Dispatchers.Default) { com.hanreader.app.ja.JaCardRepair.fix(card, examples, engine) } ?: continue
+            val repair = com.hanreader.app.ja.JaCardRepair
+            for (card in cards.cardsOf(engine.info.tag)) {
+                val examples = if (card.word == repair.WORD) cards.examplesFor(card.id).map { it.example } else emptyList()
+                val fixed = withContext(Dispatchers.Default) { repair.fix(card, examples, engine) ?: repair.shorten(card, engine) } ?: continue
                 cards.editCard(card.id, card.language, fixed.word, fixed.reading, fixed.translation)
             }
         }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }

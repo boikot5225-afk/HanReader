@@ -258,7 +258,7 @@ internal fun WordSheet(
     // credit for the first one just because its part of speech has only one gloss.
     val candidates = if (chosen || es.size < 2 || russian.isEmpty()) russian
         else russian + es.drop(1).flatMap { it.entry.ru }
-    val hint = dictionaryHint(userMeaning, aiTranslation, nameInRussian, candidates, chosen) {
+    val hint = dictionaryHint(userMeaning, aiTranslation, nameInRussian, candidates, chosen, oneSense = es.singleOrNull()?.entry?.oneSense == true) {
         (if (zh == null) engine.cardTranslation(expression?.key ?: cardWord.takeIf(com.hanreader.app.ja.JaGrammar::isKey) ?: word, alphaReading) else zh.cardTranslation(word, pageReading, selectedMeaning))
             ?: chars.joinToString(" + ") { engine.cardTranslation(it.word) ?: it.shortGloss(1) }
     }
@@ -338,7 +338,7 @@ internal fun WordSheet(
         val row = aiCheck?.takeIf { pair != null && !wordOnly && userMeaning == null && it.state in setOf("accepted", "proposed") }
         row?.translation?.takeIf { it.isNotBlank() && !sharesMeaning(it, listOfNotNull(
             if (zh == null) pair?.japaneseMeaning else pair?.chineseMeaning,
-            engine.glossShort(first), engine.cardTranslation(cardWord, if (zh == null) japaneseReading else pageReading))) }
+            engine.glossShort(first), engine.wholeMeaning(cardWord, if (zh == null) japaneseReading else pageReading))) }
     }
     val named = word in bookNames || word in userNames || cardWord in bookNames || cardWord in userNames
     var writing by remember(selection, shownWord) { mutableStateOf(false) }

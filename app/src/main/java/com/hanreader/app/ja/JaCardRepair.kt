@@ -17,9 +17,26 @@ internal object JaCardRepair {
             val here = engine.tokens(s).filter { it.pinyin == WORD || it.pinyin == "行く" && it.text.startsWith("行っ") }
             if (here.isEmpty() || here.any { it.pinyin == WORD }) return null
         }
-        val wrong = setOfNotNull(engine.cardTranslation(WORD, "おこなう"), engine.glossShort(WORD, "おこなう"))
+        val wrong = setOfNotNull(engine.cardTranslation(WORD, "おこなう"), engine.glossShort(WORD, "おこなう")) + engine.articles(WORD, "おこなう")
         // «ездить», chosen by the reader or by DeepSeek from the sentence, is right already.
         val translation = if (card.translation.trim() in wrong) engine.cardTranslation("行く", "いく") ?: return null else card.translation
         return card.copy(word = "行く", reading = "いく", translation = translation)
     }
+
+    /**
+     * A card saved with a whole dictionary article for its meaning gets the short one. Only when the text is the article letter for
+     * letter: a meaning the reader wrote or DeepSeek chose is never touched.
+     */
+    fun shorten(card: WordCard, engine: JaEngine): WordCard? {
+        val old = card.translation.trim()
+        if (old.length <= LONG) return null
+        val reading = card.reading.substringBefore(" · ").takeIf { it.isNotBlank() }
+        for (kana in listOf(reading, null).distinct()) {
+            val short = engine.cardTranslation(card.word, kana) ?: continue
+            if (old in engine.articles(card.word, kana) && short.length < old.length) return card.copy(translation = short)
+        }
+        return null
+    }
+
+    private const val LONG = 24
 }

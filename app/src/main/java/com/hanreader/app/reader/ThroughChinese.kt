@@ -34,7 +34,7 @@ internal fun throughChinese(
             val checked = listOfNotNull(glosses.values?.get("@$place")) +
                 proposals.filter { it.block == bi && it.start <= t.start && it.end >= t.end }.mapNotNull { it.translation }
             if (checked.isNotEmpty()) {
-                val usual = listOfNotNull(engine.glossShort(t), engine.cardTranslation(lemma, t.jaReading))
+                val usual = listOfNotNull(engine.glossShort(t), engine.wholeMeaning(lemma, t.jaReading))
                 if (checked.any { !sharesMeaning(it, usual) }) continue
             }
             out += place

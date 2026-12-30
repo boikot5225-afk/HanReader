@@ -63,7 +63,11 @@ internal fun CompactDictionary(
             DictionaryHint.Source.MISSING -> null
         }
         if (source != null) Text(source, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
-        Text(hint.text ?: "Нет в словаре", style = MaterialTheme.typography.titleLarge)
+        // The whole article is under «Подробнее»; the reader's own words and DeepSeek's are never cut.
+        val article = hint.source == DictionaryHint.Source.DICTIONARY || hint.source == DictionaryHint.Source.ALTERNATIVES ||
+            hint.source == DictionaryHint.Source.FALLBACK
+        Text(hint.text ?: "Нет в словаре", style = MaterialTheme.typography.titleLarge,
+            maxLines = if (article) 3 else Int.MAX_VALUE, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         if (otherSense) Text("Здесь у слова другое значение", style = MaterialTheme.typography.bodyMedium,
             color = colors.primary)
     }

@@ -53,4 +53,11 @@ class DictionaryHintTest {
         assertEquals(Source.MISSING, missing.source)
         assertEquals("", missing.studyMeaning)
     }
+
+    @Test fun oneSenseListedLineByLineIsNotAnAlternative() {
+        val article = listOf("садиться; ехать", "садиться (на лошадь)", "принимать участие")
+        val hint = dictionaryHint(null, null, null, article, false, oneSense = true) { error("unused") }
+        assertEquals(DictionaryHint.Source.DICTIONARY, hint.source)
+        assertEquals("садиться; ехать", hint.studyMeaning)
+    }
 }

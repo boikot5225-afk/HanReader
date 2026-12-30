@@ -16,7 +16,7 @@ internal data class DictionaryHint(val text: String?, val source: Source) {
 
 /** [senses] is ordered by the language engine, including the occurrence-specific reading. */
 internal fun dictionaryHint(
-    own: String?, accepted: String?, name: String?, senses: List<String>, contextual: Boolean,
+    own: String?, accepted: String?, name: String?, senses: List<String>, contextual: Boolean, oneSense: Boolean = false,
     fallback: () -> String?
 ): DictionaryHint {
     if (!own.isNullOrBlank()) return DictionaryHint(own, DictionaryHint.Source.OWN)
@@ -25,6 +25,7 @@ internal fun dictionaryHint(
     val first = senses.firstOrNull { it.isNotBlank() }
     if (first != null) return DictionaryHint(first, when {
         contextual -> DictionaryHint.Source.CONTEXT
+        oneSense -> DictionaryHint.Source.DICTIONARY
         senses.any { it.isNotBlank() && it != first } -> DictionaryHint.Source.ALTERNATIVES
         else -> DictionaryHint.Source.DICTIONARY
     })

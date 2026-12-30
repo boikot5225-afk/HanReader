@@ -107,6 +107,9 @@ interface LanguageModule {
     /** The meaning stored on a flash card; null if there is none. */
     fun cardTranslation(word: String, reading: String? = null): String?
 
+    /** All the dictionary says of [word], to compare meanings with; the card may show less. */
+    fun wholeMeaning(word: String, reading: String?): String? = cardTranslation(word, reading)
+
     // Everything below has a neutral default: a new language starts with the methods above
     // and fills these in when it has the data.
 

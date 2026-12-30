@@ -68,6 +68,13 @@ class JaGrammarAiTest {
         assertEquals(listOf("行く", "いく", "ездить, побывать", 3), listOf(fixed.word, fixed.reading, fixed.translation, fixed.successfulReviews))
         val dictionary = JaCardRepair.fix(card(went, engine.cardTranslation("行う", "おこなう")!!), emptyList(), engine)!!
         assertEquals(engine.cardTranslation("行く", "いく"), dictionary.translation)
+        // A whole article saved as the meaning becomes short; the reader's own text stays.
+        val article = engine.dictionary.entries("乗る").first().russian.first()
+        val ride = card("電車に乗る。", article).copy(word = "乗る", reading = "のる · гл.")
+        assertEquals("садиться; ехать", JaCardRepair.shorten(ride, engine)!!.translation)
+        assertEquals(3, JaCardRepair.shorten(ride, engine)!!.successfulReviews)
+        assertNull(JaCardRepair.shorten(ride.copy(translation = "$article (моё)"), engine))
+        assertNull(JaCardRepair.shorten(ride.copy(translation = "садиться в поезд, ехать на нём каждый день"), engine))
         assertNull(JaCardRepair.fix(card("会議を行った。", "проводить"), emptyList(), engine))
         assertNull(JaCardRepair.fix(card(went, "проводить"), listOf("会議を行った。"), engine))
         assertNull(JaCardRepair.fix(card("", "проводить"), emptyList(), engine))

@@ -124,7 +124,7 @@ class JaEngineTest {
             val isolated = engine.wordOf(word)
             val glosses = readings.map { kana ->
                 val entry = engine.dictionary.entries(word).first { it.reading == kana }
-                assertEquals(entry.russian.take(2).joinToString("; "), engine.cardTranslation(word, kana))
+                assertTrue(engine.wholeMeaning(word, kana)!!.endsWith(entry.russian.joinToString("; ")))
                 engine.glossShort(word, kana)
             }
             assertTrue(glosses.toString(), glosses.none { it.isNullOrBlank() } && glosses.distinct().size == 2)
@@ -238,6 +238,29 @@ class JaEngineTest {
         val text = "政府が行った発表"
         val token = engine.withAuthorRuby(text, words(text), listOf(EpubRuby(3, 4, "い"))).single { it.text == "行った" }
         assertEquals("行く", token.pinyin)
+    }
+
+    /** The card says «садиться; ехать», the article of nine meanings waits under «Подробнее». */
+    @Test fun theCardIsShortAndTheArticleIsListed() {
+        fun entry(text: String, word: String): com.hanreader.app.lang.LexEntry {
+            val t = words(text); val i = t.indexOfFirst { it.text == word }
+            return engine.cardAnalyses(t, text, i, i).first().entry
+        }
+        val ride = entry("電車に乗りました。", "乗りました")
+        assertEquals("садиться; ехать", ride.ru.first())
+        assertTrue(ride.oneSense)
+        assertTrue("${ride.ru}", ride.ru.size > 6 && "принимать участие" in ride.ru && "ехать (в чём-л., на чём-л.)" in ride.ru)
+        assertEquals("садиться; ехать", engine.cardTranslation("乗る", "のる"))
+        for ((word, short) in listOf("馬" to "лошадь, конь", "登山" to "восхождение на гору", "静止" to "покой, неподвижность", "売り出す" to "пускать в продажу"))
+            assertEquals(short, engine.cardTranslation(word))
+        // Every word of the lists: short, whole words, no signs and no labels.
+        val bad = ArrayList<String>()
+        for (word in engine.dictionary.jlpt.keys) {
+            val e = engine.dictionary.entries(word).firstOrNull { it.russian.isNotEmpty() } ?: continue
+            val s = JaGloss.brief(e.russian) ?: continue
+            if (s.length > 48 || s.any(JaScript::isJapanese) || s.count { it == '(' } != s.count { it == ')' } || s.isBlank() || "-л." in s) bad += "$word: $s"
+        }
+        assertTrue("${bad.size} " + bad.take(20).joinToString("\n"), bad.isEmpty())
     }
 
     @Test fun hintsGiveTheUsualMeaning() {

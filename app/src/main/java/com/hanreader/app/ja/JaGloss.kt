@@ -24,6 +24,43 @@ internal object JaGloss {
         s.takeIf { cyrillic.containsMatchIn(it) && !japanese.containsMatchIn(it) }?.let(::cut)
     }
 
+    /** «вежливый, учтивый2) аккуратный»: the number of the next meaning stuck to the last. */
+    private val glued = Regex("(?<=[а-яё)])[2-9]\\)\\s*")
+    private val side = Regex("""^\s*\((?:～|(?:перен|уст|кн|спорт|воен|физ|биол|связ|тех|мед|юр|хим|мат|муз|лит|грам|редк|разг|прост|бран|вульг|диал|обр|ист|эк|полит|театр|астр|геол|бот|зоол|анат|мор|ж-д|тк|жарг)[. ])""")
+    private val cases = Regex("""\s*\((?:\([^()]*\)|[^()])*-(?:л|н)\.(?:\([^()]*\)|[^()])*\)""")
+
+    /** The meanings of a dictionary article one by one: a sense of the dictionary keeps them all in one line, divided by «;». */
+    fun list(senses: List<String>): List<String> = senses.flatMap { split(it.replace(glued, "; "), ";") }.map { part ->
+        val s = part.trim()
+        // «старшая сестра; сестрица (обращение).)»: a bracket left over in the source.
+        if (s.count { it == ')' } > s.count { it == '(' }) s.removeSuffix(")").trimEnd('.', ' ') else s
+    }
+        .filter { cyrillic.containsMatchIn(it) }.distinct()
+
+    /**
+     * One or two words for the card instead of the whole article: 乗る «садиться (на лошадь, …); ехать (в чём-л.); влезать…» → «садиться; ехать».
+     * Synonyms of the first sense, else the next sense when it is no figure of speech and no derived form.
+     */
+    fun brief(senses: List<String>): String? {
+        val groups = list(senses)
+        for ((at, group) in groups.withIndex()) {
+            val own = words(group)
+            val first = own.firstOrNull() ?: continue
+            own.drop(1).firstOrNull { first.length + it.length <= BRIEF }?.let { return "$first, $it" }
+            val next = groups.drop(at + 1).take(2).filterNot(side::containsMatchIn).flatMap { words(it).take(1) }
+                .firstOrNull { it != first && first.length + it.length <= BRIEF }
+            return if (next == null) first else "$first; $next"
+        }
+        return null
+    }
+
+    private const val BRIEF = 40
+
+    /** «ехать (в чём-л., на чём-л.)» → «ехать»: the words of one meaning without labels, cases and signs. */
+    private fun words(group: String): List<String> = split(group.replace(cases, ""), ",").mapNotNull(::short)
+        
+        .map { if ('(' in it && (it.length > 28 || ')' !in it)) it.substringBefore('(').trim() else it }.filter { it.isNotEmpty() }.distinct()
+
     /** «(счётный суф. для томов и книг)» → «для томов и книг (счёт)». */
     fun counter(sense: String): String? = counting.find(sense)?.let { cut(it.groupValues[1].trim()) + " (счёт)" }
 
@@ -52,14 +89,16 @@ internal object JaGloss {
     }
 
     /** Split at commas and semicolons outside brackets. */
-    private fun parts(s: String): List<String> {
+    private fun parts(s: String): List<String> = split(s, ",;")
+
+    private fun split(s: String, at: String): List<String> {
         val out = ArrayList<String>()
         var depth = 0
         var from = 0
         for (k in s.indices) when (s[k]) {
             '(' -> depth++
             ')' -> depth = maxOf(0, depth - 1)
-            ',', ';' -> if (depth == 0) { out += s.substring(from, k); from = k + 1 }
+            in at -> if (depth == 0) { out += s.substring(from, k); from = k + 1 }
         }
         out += s.substring(from)
         return out

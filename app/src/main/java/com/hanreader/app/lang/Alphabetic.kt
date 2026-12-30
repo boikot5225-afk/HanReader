@@ -34,6 +34,8 @@ data class LexEntry(
     val contextMeaning: String? = null,
     /** Optional pronunciation for the word card, independent of the line above text. */
     val pronunciation: String = "",
+    /** The dictionary has one sense; what follows the first of [ru] is only its article, line by line. */
+    val oneSense: Boolean = false,
     /** A more precise source label when the module has one. */
     val source: String? = null
 ) {
