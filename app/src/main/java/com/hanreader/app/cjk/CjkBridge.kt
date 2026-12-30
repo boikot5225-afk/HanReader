@@ -19,6 +19,7 @@ data class CjkPair(
 
 /**
  * Words and signs Japanese and Chinese share (tools/build_cjk_pairs.py, compared by hand).
+ * A Japanese verb or adjective keeps its kana ending here: 笑う -> 笑, 美味しい -> 美味.
  * [forms]: a Japanese sign -> the simplified Chinese one, when they are drawn otherwise (気 -> 气).
  */
 class CjkBridge(pairs: List<CjkPair>, val forms: Map<String, String>) {

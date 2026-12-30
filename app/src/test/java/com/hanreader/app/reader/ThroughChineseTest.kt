@@ -29,6 +29,16 @@ class ThroughChineseTest {
         assertTrue(clear(known = emptySet()).isEmpty())
     }
 
+    @Test fun aVerbIsClearButNotAFalseFriend() {
+        val known = setOf("新", "闻", "走", "笑")
+        assertEquals(setOf(place("新しい")), clear(known = known)) // 聞く is «слушать; спрашивать», 闻 «нюхать»
+        val line = "笑って走った。"
+        val words = engine.tokens(line)
+        val page = ChapterContent(0, "", listOf(ReaderBlock.Text(line, false, words)), 0, line.length)
+        assertEquals(setOf("0:0"), throughChinese(page, engine, CjkBridgeTest.bridge, known, emptySet(), emptySet(), emptySet(),
+            emptySet(), ReaderGlosses(emptyMap())))
+    }
+
     @Test fun anythingTheReaderSaidWins() {
         val time = setOf(place("時間"))
         assertEquals(time, clear(unknown = setOf("電話")))

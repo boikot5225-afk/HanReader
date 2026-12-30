@@ -2,7 +2,7 @@
 """Check data/cjk/pairs.tsv and data/cjk/forms.tsv and copy them into app/src/main/assets/cjk.
 
 The pairs are compared by hand: which Japanese word is written with the same signs as a Chinese one, and
-whether it means the same. This script only checks them against the dictionaries of the app and adds the
+whether it means the same. The kana endings are not compared: 笑う and 笑. This script only checks them against the dictionaries of the app and adds the
 last column, the signs whose Chinese final predicts the Japanese on'yomi: 安 ān -> あん (n), 動 dòng -> どう (ng).
 
 A pair we call the same becomes unconfirmed (?) in the assets when DeepSeek disagrees (tools/review_cjk_pairs.py,
@@ -23,7 +23,7 @@ ASSETS = os.path.join(ROOT, "app/src/main/assets")
 VOICED = str.maketrans("かきくけこさしすせそたちつてとはひふへほ", "がぎぐげござじずぜぞだぢづでどばびぶべぼ")
 HALF = str.maketrans("はひふへほ", "ぱぴぷぺぽ")
 # Current readings the Chinese dictionary gives another way.
-READINGS = {"佛": "fó", "匙": "chí"}
+READINGS = {"佛": "fó", "匙": "chí", "长": "cháng", "泊": "bó"}
 
 
 def rows(path):
@@ -36,6 +36,11 @@ def rows(path):
 
 def hiragana(text):
     return "".join(chr(ord(c) - 0x60) if "ァ" <= c <= "ヶ" else c for c in text)
+
+
+def signs(word):
+    """The kanji of a word without its kana endings: 笑う -> 笑, 美味しい -> 美味."""
+    return "".join(c for c in word if not "ぁ" <= c <= "ヿ")
 
 
 def plain(syllable):
@@ -140,9 +145,9 @@ def build():
             errors.append(f"{where}: {zh} is not in the Chinese dictionary")
         elif READINGS.get(zh) != pinyin and not set(plain(pinyin).split()) <= set(plain(chinese[zh]).split()) | {"yi", "bu"}:
             errors.append(f"{where}: {pinyin} against {chinese[zh][:40]}")
-        if len(word) != len(zh):
+        if not signs(word) or len(signs(word)) != len(zh):
             errors.append(f"{where}: different length")
-        for a, b in zip(word, zh):
+        for a, b in zip(signs(word), zh):
             if not (a == b or a == "々" or forms.get(a) == b or simplified.get(a) == b or b in extra.get(a, ())):
                 errors.append(f"{where}: {a} is not {b}")
         if kind == "=" and (word, kana, zh) in doubts and (word, kana, zh) not in confirmed:

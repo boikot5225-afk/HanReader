@@ -24,7 +24,7 @@ class CjkBridgeTest {
         assertEquals("diàn huà", phone.pinyin)
         assertEquals(phone, bridge.forChinese("电话"))
         assertNull(bridge.forChinese("電話")) // the dictionary form is simplified
-        assertNull(ja("食べる", "たべる"))
+        assertNull(ja("働く", "はたらく")) // 働 was made in Japan
     }
 
     @Test fun falseFriendsSayWhatTheyMeanOnBothSides() {
@@ -94,15 +94,40 @@ class CjkBridgeTest {
 
     @Test fun everyPairIsWellFormed() {
         val all = bridge.pairs
-        assertTrue("${all.size}", all.size > 4000)
+        assertTrue("${all.size}", all.size > 5000)
         assertEquals(all.size, all.map { it.japanese to it.kana }.toSet().size)
         for (p in all) {
             assertEquals(p.toString(), p.kind == PairKind.SAME, p.japaneseMeaning.isEmpty())
             assertEquals(p.toString(), p.kind == PairKind.SAME, p.chineseMeaning.isEmpty())
-            assertEquals(p.toString(), p.japanese.length, p.chinese.length)
+            assertEquals(p.toString(), p.japanese.count { !JaScript.isKana(it) }, p.chinese.length)
             assertTrue(p.toString(), p.kana.all(JaScript::isKana))
             assertTrue(p.toString(), p.pinyin.isNotBlank() && p.pinyin.none { it in 'а'..'я' })
         }
+    }
+
+    /** 笑って on the page is 笑う in the list and 笑 in Chinese: a kana ending is no part of the comparison. */
+    @Test fun aWordWithAKanaEndingIsFoundInAnyForm() {
+        val engine = JaEngineTest.engine
+        fun pair(text: String, part: String): CjkPair {
+            val token = engine.tokens(text).first { it.text.startsWith(part) }
+            return bridge.pairOf(engine, com.hanreader.app.lang.ContextRules.key(token.pinyin).substringBefore('/').ifEmpty { token.text }, token)
+                ?: error("$text: ${token.text} ${token.pinyin} ${engine.lemmaReading(token)}")
+        }
+        for ((text, part, zh) in listOf(
+            Triple("彼女は笑っています。", "笑", "笑"), Triple("新しかった。", "新", "新"), Triple("水を飲みました。", "飲", "饮"),
+            Triple("花が美しく見える。", "美", "美"), Triple("本を読まない。", "読", "读"), Triple("この部屋は暗い。", "暗", "暗"))) {
+            assertEquals(text, zh, pair(text, part).chinese)
+            assertEquals(text, PairKind.SAME, pair(text, part).kind)
+        }
+        assertEquals("идти, уходить", pair("駅まで走った。", "走").chineseMeaning)
+        assertEquals("высокий; дорогой", pair("高い灯台。", "高").japaneseMeaning)
+        assertEquals("портрет, фотосессия", pair("白黒の写真です。", "写真").chineseMeaning)
+        assertEquals("маяк", pair("高い灯台。", "灯台").japaneseMeaning)
+        // From the Chinese side the plainest word comes first.
+        assertEquals("笑う", bridge.forChinese("笑")!!.japanese)
+        assertEquals("見る", bridge.forChinese("见")!!.japanese)
+        assertEquals("走る", bridge.forChinese("走")!!.japanese)
+        assertEquals("大学", bridge.forChinese("大学")!!.japanese)
     }
 
     @Test fun theReaderFindsFrequentWordsAsTheyAreReadOnThePage() {
@@ -122,7 +147,7 @@ class CjkBridgeTest {
         fun plain(s: String) = java.text.Normalizer.normalize(s.lowercase(), java.text.Normalizer.Form.NFD).filter { it in 'a'..'z' }
         val other = bridge.pairs.filter { p -> engine.reading(p.chinese)?.let(::plain) != plain(p.pinyin) }.map { it.chinese }.toSet()
         // One sign with several readings: the one that has the meaning of the pair.
-        assertEquals(setOf("佛", "匙", "朝", "都"), other)
+        assertEquals(setOf("佛", "匙", "朝", "都", "似", "弹", "长", "泊", "着"), other)
     }
 
     @Test fun everyFormCanBeWrittenAndDiffers() {
