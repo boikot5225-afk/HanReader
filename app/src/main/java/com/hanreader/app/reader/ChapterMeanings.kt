@@ -113,7 +113,8 @@ class ChapterMeanings(
             end > t.end -> engine.glossShort(t.text, t.pinyin)
             inPhrase -> engine.lemma(t.text).let { engine.cardTranslation(it) ?: engine.glossShort(it) }
             // ばかり is «только что» or «одни»: the key of the construction says which, the spelling does not.
-            com.hanreader.app.ja.JaGrammar.isKey(t.pinyin) -> engine.glossShort(t)
+            // (JaGrammar.isKey, spelled out: this file is also checked without the Japanese module.)
+            t.pinyin.startsWith('～') -> engine.glossShort(t)
             else -> engine.cardTranslation(t.text, reading) ?: engine.glossShort(t.text, reading)
         }
     }
