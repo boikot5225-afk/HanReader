@@ -262,7 +262,7 @@ class EnEngine(val dictionary: EnDictionary, override val loadMs: Long = 0, priv
             if (a.entry.pos == "сущ." && (following in FINITE_AUX || following in MODALS) && (previous in NOUN_MARKERS ||
                 previous == null && usual != null && usual.substringAfter('/') in setOf("verb", "adj", "noun") && key !in MODALS + FINITE_AUX)) bonus += 12
             // A light in the window, the café light was on.
-            if (a.entry.pos == "сущ." && (previous in NOUN_MARKERS && following in AFTER_NOUN ||
+            if (a.entry.pos == "сущ." && key !in SUBJECTS && key !in NOUN_MARKERS && (previous in NOUN_MARKERS && following in AFTER_NOUN ||
                 following in FINITE_AUX && previousChoices.firstOrNull()?.entry?.pos == "сущ.")) bonus += 12
             // The two platforms.
             if (a.entry.pos == "числ." && key in NUMBER_WORDS && previous in NOUN_MARKERS && next.any { it.entry.pos == "сущ." }) bonus += 20
@@ -601,6 +601,8 @@ class EnEngine(val dictionary: EnDictionary, override val loadMs: Long = 0, priv
         val exact = if (dictionary.contains(surface)) lexical(surface).firstOrNull { usefulPhrase(it.entry.lemma) } else null
         fun valid(key: String): Boolean {
             if (hints.apart(EnForms.key(key))) return false
+            // «I see» alone is «понимаю»; I see the house is not.
+            if (EnForms.key(key) == "i see" && nextWord(tokens, b, 1)?.let { EnForms.key(tokens[it].text) } in (NOUN_MARKERS + OBJECTS)) return false
             // She is coming to meet me: an infinitive follows, not «come to».
             if (key == "come to" && hints !== EnHints.EMPTY && nextWord(tokens, b, 1)?.let { baseVerb(tokens[it].text) && EnForms.key(tokens[it].text) !in NOUN_MARKERS } == true) return false
             // He was «about to» leave; a book is about cats.
