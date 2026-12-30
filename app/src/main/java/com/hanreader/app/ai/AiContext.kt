@@ -2,6 +2,7 @@ package com.hanreader.app.ai
 
 import com.hanreader.app.lang.ContextRules
 import com.hanreader.app.ja.JaEngine
+import com.hanreader.app.ja.JaGrammar
 import com.hanreader.app.ja.JaScript
 import com.hanreader.app.ja.JaText
 import com.hanreader.app.lang.LanguageModule
@@ -183,6 +184,9 @@ object AiContext {
             if (token.kind != TokenKind.HAN || token.pinyin == IN_PHRASE) continue
             // Japanese particles and auxiliaries alone (は, が, です) are not worth a paid check unless chosen.
             if (range == null && engine is JaEngine && engine.isFunctionWord(token.text)) continue
+            // A construction (ほうがいい) has a meaning written by hand: never a paid check of its own accord.
+            // With [includeNested] stored answers are matched, the one the reader asked for too.
+            if (range == null && !includeNested && engine is JaEngine && JaGrammar.isKey(token.pinyin)) continue
             // A grouped request must not contain overlapping targets. Cache validation also
             // needs the inner pronoun because the reader can tap it on its own.
             if (!includeNested && terms.lastOrNull()?.let { it.end > token.start } == true) continue

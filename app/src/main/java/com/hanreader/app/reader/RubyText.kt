@@ -408,7 +408,9 @@ private fun placeGlosses(
     return byLine.values.flatMap { line ->
         fitGlossLine(line, metrics, widthPx) {
             val t = tokens[it.token]
-            inlineGloss(glossOf(glossFor, t, block)!!, exact = block >= 0 && "@$block:${t.start}" in glossFor)
+            val exact = block >= 0 && "@$block:${t.start}" in glossFor
+            // A meaning chosen for this place already says «не» where it is needed.
+            inlineGloss(glossOf(glossFor, t, block)!!, exact).let { if (exact) it else withPrefix(t.glossPrefix, it) }
         }
     }
 }

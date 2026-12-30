@@ -758,7 +758,9 @@ data class RToken(
     /** Where a later rule corrected the reading: the tokenizer's (Japanese) or the dictionary key (English). Stored answers are keyed by it. */
     val readBefore: String? = null,
     /** English: a later rule chose [contextMeaning]; this is the meaning that stood here before, empty when none did. */
-    val glossBefore: String? = null
+    val glossBefore: String? = null,
+    /** Japanese: what the endings add to the meaning over the word («не», «нужно»). Only drawn, never a part of the hint itself. */
+    val glossPrefix: String? = null
 ) {
     /** A hint cache distinguishes senses of the same spelling and pronunciation. */
     val glossKey: String get() = text + "|" + (glossReading ?: pinyin) + (jaReading?.let { "|" + it } ?: "") + (contextMeaning?.let { "|" + it } ?: "")

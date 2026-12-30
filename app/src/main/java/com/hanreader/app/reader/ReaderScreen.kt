@@ -645,11 +645,16 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
         appearance.gloss == GlossMode.UNKNOWN, names, appearance.glossFade && trackHistory,
         canGrant = canObserveReading && appearance.gloss != GlossMode.OFF, manualMeanings = userMeanings,
         grantSpans = historySpans, clear = clearPlaces) else null
-    val presentedGlosses = remember(readyGlosses, adaptivePage) {
+    val presentedGlosses = remember(readyGlosses, adaptivePage, chapter, engine) {
         if (readyGlosses == null || adaptivePage == null) readyGlosses else {
             val extra = buildMap<String, String> {
                 adaptivePage.decisions.forEach { (bi, tokens) ->
-                    tokens.forEach { (start, d) -> if (!d.hide) d.extra?.let { put("@$bi:$start", it) } }
+                    val drawn = (chapter?.blocks?.getOrNull(bi) as? ReaderBlock.Text)?.tokens
+                    tokens.forEach { (start, d) -> if (!d.hide) d.extra?.let { extra ->
+                        val t = drawn?.let { list -> list.getOrNull(list.binarySearchBy(start) { it.start }) }
+                        // The dictionary's meaning, not one chosen for this place: the endings still change it.
+                        put("@$bi:$start", if (t?.glossPrefix != null && extra == engine?.glossShort(t)) withPrefix(t.glossPrefix, inlineGloss(extra)) else extra)
+                    } }
                 }
             }
             if (extra.isEmpty()) readyGlosses else readyGlosses + extra
@@ -1467,6 +1472,10 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
             entityPanel = entityControls,
             selection = sel,
             clearThroughChinese = sel.first == sel.last && "${sel.block}:$start" in clearPlaces,
+            grammarHistory = remember(trackHistory, eng, context) {
+                val dao = com.hanreader.app.LexiconDatabase.get(context).wordHistoryDao()
+                ({ lemma: String -> dao.contexts(eng.info.tag, lemma) }).takeIf { trackHistory }
+            },
             wordFamiliarity = if (sel.first == sel.last) familiarity[block.tokens[sel.first].text] else null,
             markedContextSense = sel.first == sel.last && contextualSenses[sel.block]?.containsKey(start) == true,
             studyPanel = { cardWord, here, sentence ->

@@ -164,6 +164,8 @@ internal fun WordSheet(
     onSelectiveReading: (() -> Unit)? = null,
     /** A Japanese word whose meaning the reader knows from Chinese. */
     clearThroughChinese: Boolean = false,
+    /** Where the reader has met a construction; null when the reading history is off. */
+    grammarHistory: ((String) -> kotlinx.coroutines.flow.Flow<List<WordHistoryContext>>)? = null,
 ) {
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_PAUSE) { speaker.stop() }
     androidx.compose.runtime.DisposableEffect(speaker, selection.block, selection.first, selection.last) {
@@ -226,12 +228,11 @@ internal fun WordSheet(
     val otherReadings = remember(word, pageReading, preview) {
         if (preview) emptyList() else zh?.otherReadings(word, pageReading).orEmpty()
     }
-    // A tapped marker of a Chinese construction in this sentence (把, 虽然 … 但是): what the construction means.
-    val grammar = remember(word, selection, preview) {
-        if (preview || zh == null || selection.first != selection.last) emptyList() else {
-            val r = Highlights.sentence(block, selection.first, selection.first)
-            com.hanreader.app.zh.Grammar.at(tokens.subList(r.first, r.last + 1).map { it.text }, selection.first - r.first)
-        }
+    // The construction the word is or belongs to (ほうがいい, 把, 虽然 … 但是), and what a particle or the endings do here.
+    val one = selection.first == selection.last
+    val grammar = remember(block, selection, engine) { if (one) grammarHelp(engine, block, selection.first) else emptyList() }
+    val grammarLine = remember(block, selection, engine, es) {
+        if (one) grammarNote(engine, block, selection.first, es.firstOrNull()?.grammar?.takeIf { preview }) else null
     }
     // A name without a Russian meaning: the name in Russian letters (罗飞 «Ло Фэй (имя)»), not its characters' meanings.
     val nameInRussian = remember(word, block, selection, bookNames, userNames, russian) {
@@ -258,7 +259,7 @@ internal fun WordSheet(
     val candidates = if (chosen || es.size < 2 || russian.isEmpty()) russian
         else russian + es.drop(1).flatMap { it.entry.ru }
     val hint = dictionaryHint(userMeaning, aiTranslation, nameInRussian, candidates, chosen) {
-        (if (zh == null) engine.cardTranslation(expression?.key ?: word, alphaReading) else zh.cardTranslation(word, pageReading, selectedMeaning))
+        (if (zh == null) engine.cardTranslation(expression?.key ?: cardWord.takeIf(com.hanreader.app.ja.JaGrammar::isKey) ?: word, alphaReading) else zh.cardTranslation(word, pageReading, selectedMeaning))
             ?: chars.joinToString(" + ") { engine.cardTranslation(it.word) ?: it.shortGloss(1) }
     }
     val primaryMeaning = hint.text ?: "нет в словаре"
@@ -431,7 +432,8 @@ internal fun WordSheet(
                 }
                 val subtitle = if (aiExpression != null) aiExpressionReading else if (zh != null) reading else
                     listOfNotNull(cardWord.takeUnless { it.equals(title, ignoreCase = true) },
-                        japaneseReading ?: es.firstOrNull()?.entry?.pronunciation,
+                        (japaneseReading ?: es.firstOrNull()?.entry?.pronunciation)
+                            ?.takeUnless { com.hanreader.app.ja.JaGrammar.isKey(cardWord) && it == title },
                         es.firstOrNull()?.entry?.posLabel)
                         .filter { it.isNotBlank() }.distinct().joinToString(" · ")
                 CompactDictionary(
@@ -470,6 +472,8 @@ internal fun WordSheet(
                 )
                 if (pair != null && !named) CjkBridgeNote(pair, japanese = zh == null, sounds = false, context = pairContext)
                 if (!named) UsualChineseNote(usualChinese)
+                if (grammarLine != null) Text(grammarLine, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                grammar.forEach { GrammarHelpPanel(it, grammarHistory, sentence, engine.info.sentenceEnd, full = false) }
                 controls()
                 if (focus != null) DictionaryFocus(focus, hint, otherExample, compact = true)
                 if (aiChecking && userMeaning == null) Text("DeepSeek проверяет это слово…",
@@ -513,6 +517,8 @@ internal fun WordSheet(
             MeaningSummary(primaryMeaning, russian, hint.contextual, own?.first, hint.russian)
             if (pair != null && !named) CjkBridgeNote(pair, japanese = zh == null, sounds = true, context = pairContext)
             if (!named) UsualChineseNote(usualChinese)
+            if (grammarLine != null) Text(grammarLine, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            grammar.forEach { GrammarHelpPanel(it, grammarHistory, sentence, engine.info.sentenceEnd, full = true) }
             controls()
             if (zh != null && shownWord.any { it.isHan() } || japaneseWriting) {
                 TextButton(onClick = { writing = true }) {
@@ -639,7 +645,6 @@ internal fun WordSheet(
                         Text("$p — $ru", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-                grammar.forEach { GrammarNote(it.point) }
                 if (entry != null) {
                     if (russian.isNotEmpty()) {
                         Text("English", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -832,19 +837,6 @@ internal fun idiomKind(gloss: String?): String? = when {
     gloss.contains("(proverb)") -> "谚语 · пословица"
     gloss.contains("(idiom)") -> "成语 · идиома: смысл не складывается из слов"
     else -> null
-}
-
-/** A grammar construction the tapped word belongs to: its pattern, what it means, an example. */
-@Composable
-private fun GrammarNote(point: com.hanreader.app.zh.GrammarPoint) {
-    Panel(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Грамматика · ${point.title}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-            Text(point.explanation, style = MaterialTheme.typography.bodyMedium)
-            Text(point.example, fontFamily = WordFont, style = MaterialTheme.typography.titleMedium)
-            Text(point.exampleRu, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
 }
 
 /** «Знаю» / «Не знаю» as one small two-part switch next to the word: the current state is filled. */

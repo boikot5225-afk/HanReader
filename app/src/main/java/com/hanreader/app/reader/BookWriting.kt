@@ -119,7 +119,7 @@ internal class BookWritingRequest(
         return tokens.mapIndexedNotNull { i, token ->
             val word = token.text
             if (token.kind != TokenKind.HAN || i in ignored || word in names ||
-                word.length !in 1..4 || !engine.studyable(word) || engine.isName(word)) return@mapIndexedNotNull null
+                com.hanreader.app.ja.JaGrammar.isKey(token.pinyin) || word.length !in 1..4 || !engine.studyable(word) || engine.isName(word)) return@mapIndexedNotNull null
             val (reading, gloss, lookup) = meaning(token) ?: return@mapIndexedNotNull null
             val pronunciation = reading.ifBlank { engine.reading(word).orEmpty() }.trim()
             if (pronunciation.isEmpty() || gloss.isBlank()) return@mapIndexedNotNull null

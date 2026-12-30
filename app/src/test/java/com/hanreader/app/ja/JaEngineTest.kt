@@ -18,7 +18,7 @@ import org.junit.Test
 class JaEngineTest {
     companion object {
         val engine by lazy { JaEngine(JaDictionary.read(File("src/main/assets/ja/dict.tsv").inputStream(), File("src/main/assets/ja/jlpt.tsv").inputStream(),
-            File("src/main/assets/ja/hints.tsv").inputStream()), Tokenizer()) }
+            File("src/main/assets/ja/hints.tsv").inputStream(), File("src/main/assets/ja/grammar.tsv").inputStream()), Tokenizer()) }
     }
 
     @Test fun firstOfMonthAndDurationKeepTheirOwnReadingsAndCards() {

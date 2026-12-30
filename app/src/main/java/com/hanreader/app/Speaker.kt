@@ -133,7 +133,8 @@ class Speaker internal constructor(
         return engine
     }
 
-    fun speak(text: String, tag: String) = request(listOf(text), tag)
+    // ～ほうがいい: the mark of a construction is no part of its sound (a voice says «から»).
+    fun speak(text: String, tag: String) = request(listOf(text.removePrefix("～")), tag)
 
     fun speakAutomatically(word: String, example: String, tag: String, mode: AutoSpeechMode) {
         val sentence = example.takeIf { hasVoiceExample(word, it) }

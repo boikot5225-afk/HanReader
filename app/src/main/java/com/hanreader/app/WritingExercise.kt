@@ -31,7 +31,8 @@ object WritingExercise {
     internal fun prompt(example: String, word: String, language: String,
         english: EnEngine? = if (language.startsWith("en")) EnEngine.ready() else null): ClozePrompt? {
         if (word.isBlank() || example.isBlank()) return null
-        val groups = occurrenceGroups(example, word, language, english, forPrompt = true)
+        // ～ほうがいい stands in the sentence without its mark.
+        val groups = occurrenceGroups(example, word.removePrefix("～"), language, english, forPrompt = true)
         val ranges = groups.flatten()
         if (ranges.isEmpty() || ranges.zipWithNext().any { (a, b) -> a.last >= b.first }) return null
         val out = StringBuilder(example)
@@ -50,7 +51,7 @@ object WritingExercise {
      */
     fun occurrences(example: String, word: String, language: String): List<IntRange> {
         val english = if (language.startsWith("en")) EnEngine.ready() else null
-        return occurrenceGroups(example, word, language, english, forPrompt = false).flatten()
+        return occurrenceGroups(example, word.removePrefix("～"), language, english, forPrompt = false).flatten()
     }
 
     private fun occurrenceGroups(example: String, word: String, language: String, english: EnEngine?,

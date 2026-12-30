@@ -23,7 +23,9 @@ class JaEngine(val dictionary: JaDictionary, tokenizer: Tokenizer, override val 
     val text = JaText(tokenizer, dictionary::contains, { word ->
         // The usual reading first: 端 is はし (N3), not つま.
         dictionary.entries(word).sortedWith(compareBy({ if (it.jlpt == 0) 9 else it.jlpt }, { !it.common })).map { it.reading }
-    }, { it in dictionary.jlpt })
+    }, { it in dictionary.jlpt }, dictionary.grammar)
+    /** The construction a word of the page is (ほうがいい «лучше бы»), or null. */
+    fun construction(token: RToken): JaPoint? = if (JaGrammar.isKey(token.pinyin)) dictionary.grammar[token.pinyin] else null
     private val cache = object : LinkedHashMap<String, JaWord>(256, .75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, JaWord>?) = size > 4_000
     }
@@ -31,7 +33,10 @@ class JaEngine(val dictionary: JaDictionary, tokenizer: Tokenizer, override val 
     /** [word] read alone: one word when the tokenizer keeps it whole, else the whole string as its own lemma. */
     fun wordOf(word: String): JaWord {
         synchronized(cache) { cache[word] }?.let { return it }
-        val words = text.words(word)
+        // The key of a construction (～ほうがいい) is no text to cut.
+        if (JaGrammar.isKey(word) && dictionary.grammar[word] != null)
+            return JaWord(0, word.length, word, listOf(JaPart(word, null, word, "名詞", "*", "*")), word, null, null, JaWord.Kind.WORD)
+        val words = text.words(word, alone = true)
         val w = words.singleOrNull() ?: words.firstOrNull { it.kind == JaWord.Kind.WORD }?.takeIf { dictionary.contains(word) }?.let {
             JaWord(0, word.length, word, it.parts, word, null, null, JaWord.Kind.WORD)
         } ?: JaWord(0, word.length, word, listOf(JaPart(word, null, word, "名詞", "*", "*")), word, null, null, JaWord.Kind.WORD)
@@ -100,7 +105,9 @@ class JaEngine(val dictionary: JaDictionary, tokenizer: Tokenizer, override val 
             word && (dictionary.contains(w.lemma) || dictionary.contains(w.surface)),
             contextMeaning = if (word) occurrenceMeaning(words, index) else null,
             ruby = if (word) rubyOf(w) else emptyList(),
-            jaReading = w.reading, readBefore = w.before)
+            jaReading = w.reading, readBefore = w.before, glossPrefix = if (word) JaText.meaningPrefix(w, paragraph.getOrNull(w.end))
+                // しなくって|はいけない: «делать» and «нужно», the «не» belongs to the construction.
+                ?.takeUnless { it == "не" && words.getOrNull(index + 1)?.lemma == "～なくてはいけない" } else null)
     } }.let { tokens ->
         if ("一日" !in paragraph) return@let tokens
         val out = ArrayList<RToken>(tokens.size)
@@ -229,7 +236,7 @@ class JaEngine(val dictionary: JaDictionary, tokenizer: Tokenizer, override val 
         return if (potentialOf(w) == null) gloss else "мочь " + gloss
     }
 
-    private fun shortEntry(w: JaWord, e: JaEntry): String? = dictionary.hints.of(w.lemma, e) ?: SHORT[e.word + "|" + e.reading] ?: SHORT[e.word]
+    private fun shortEntry(w: JaWord, e: JaEntry): String? = dictionary.grammar[e.word]?.meaning ?: dictionary.hints.of(w.lemma, e) ?: SHORT[e.word + "|" + e.reading] ?: SHORT[e.word]
         ?: e.russian.firstNotNullOfOrNull(JaGloss::short) ?: e.russian.firstNotNullOfOrNull(JaGloss::counter)
         ?: e.english.firstOrNull()?.substringBefore(';')?.take(48)
 
@@ -265,7 +272,7 @@ class JaEngine(val dictionary: JaDictionary, tokenizer: Tokenizer, override val 
 
     /** A particle, an auxiliary or a sign alone: は, が, です, の. */
     fun isFunctionWord(word: String): Boolean = word in PARTICLES || wordOf(word).let { w ->
-        w.parts.take(w.core).all { it.pos1 in FUNCTION || it.pos1 == "名詞" && it.pos2 == "非自立" && it.surface in setOf("の", "ん") }
+        !JaGrammar.isKey(w.lemma) && w.parts.take(w.core).all { it.pos1 in FUNCTION || it.pos1 == "名詞" && it.pos2 == "非自立" && it.surface in setOf("の", "ん") }
     }
 
     override fun lemma(word: String): String = wordOf(word).lemma
@@ -283,6 +290,8 @@ class JaEngine(val dictionary: JaDictionary, tokenizer: Tokenizer, override val 
 
     override fun knownByParts(word: String, known: Set<String>): Boolean {
         val w = wordOf(word)
+        // ～ことができない follows from ～ことができる.
+        if (JaGrammar.isKey(w.lemma)) return w.lemma in known || dictionary.grammar.affirmative(w.lemma)?.let { it in known } == true
         // 四時 follows from 時, 書ける from 書く.
         return w.lemma in known || JaReadings.counterOf(w.lemma)?.let { it in known } == true || potentialOf(w)?.let { it.first in known } == true
     }

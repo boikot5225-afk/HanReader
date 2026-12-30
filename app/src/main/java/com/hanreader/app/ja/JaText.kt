@@ -63,15 +63,16 @@ data class JaWord(
  * [listed]: an ordinary word of the JLPT lists, whatever name the tokenizer takes it for (金 かね, not Ким).
  */
 class JaText(private val tokenizer: Tokenizer, private val contains: (String) -> Boolean = { false },
-             private val readings: (String) -> List<String> = { emptyList() }, private val listed: (String) -> Boolean = { false }) {
+             private val readings: (String) -> List<String> = { emptyList() }, private val listed: (String) -> Boolean = { false },
+             private val grammar: JaGrammar = JaGrammar.EMPTY) {
 
     fun parts(text: String): List<Pair<Int, JaPart>> = tokenizer.tokenize(text).map { it.position to part(it) }
 
     private fun part(t: Token) = JaPart(t.surface, t.reading?.takeIf { it != "*" }, t.baseForm?.takeIf { it != "*" } ?: t.surface,
         t.partOfSpeechLevel1, t.partOfSpeechLevel2, t.conjugationForm ?: "*", t.partOfSpeechLevel3 ?: "*")
 
-    /** Words covering [text] without gaps. */
-    fun words(text: String): List<JaWord> {
+    /** Words covering [text] without gaps. [alone]: a word taken out of its sentence, not a paragraph. */
+    fun words(text: String, alone: Boolean = false): List<JaWord> {
         val raw = JaReadings.correct(parts(text).map { JaRaw(it.first, it.second) }, readings).map { it.start to it.part }
         val out = ArrayList<JaWord>()
         var at = 0
@@ -85,7 +86,9 @@ class JaText(private val tokenizer: Tokenizer, private val contains: (String) ->
             val (start, p) = raw[i]
             if (start < at) { i++; continue }
             gap(start)
-            val phrase = phraseAt(raw, i, ::adjacent)
+            val point = grammar.at(raw, i, alone, ::adjacent, ::isEnding) { copulaEnd(raw, it, ::adjacent) }
+            // 眠くてしょうがない «ужасно» against しょうがない «ничего не поделаешь»: the construction knows what stands before.
+            val phrase = phraseAt(raw, i, ::adjacent)?.takeIf { point == null || it.first > point.until }
             if (phrase != null) {
                 val (until, lemma) = phrase
                 val parts = raw.subList(i, until).map { it.second }
@@ -96,6 +99,14 @@ class JaText(private val tokenizer: Tokenizer, private val contains: (String) ->
                 out += word.copy(lemma = lemma, reading = reading, lemmaReading = null)
                 at = end
                 i = until
+                continue
+            }
+            if (point != null) {
+                val parts = raw.subList(i, point.until).map { it.second }
+                val end = start + parts.sumOf { it.surface.length }
+                out += word(text.substring(start, end), start, parts).copy(lemma = point.lemma, lemmaReading = null)
+                at = end
+                i = point.until
                 continue
             }
             var j = i + 1
@@ -417,7 +428,52 @@ class JaText(private val tokenizer: Tokenizer, private val contains: (String) ->
             return explain(all).distinct().joinToString(" · ")
         }
 
-        private val MUST = Regex("(?:なければ|なくては|なくちゃ|なきゃ)(?:ならない|なりません|いけない|いけません|ならなかった|いけなかった)|なくちゃ|なきゃ")
+        /**
+         * What the endings add to the meaning over the word: «не», «нужно», «хотеть». 来ない is glossed «приходить», and
+         * the page would say the opposite of the text. Only what is certain; [next] is the text after the word.
+         * «=нет» stands instead of the meaning (ありません).
+         */
+        fun meaningPrefix(word: JaWord, next: Char? = null): String? {
+            if (word.kind != JaWord.Kind.WORD || word.parts.size < 2 || word.surface in PHRASES || JaGrammar.isKey(word.lemma) ||
+                // 思いがけない is a word of its own, its «не» is in the dictionary meaning.
+                word.lemma == word.surface || word.lemma.endsWith("ない") && word.lemma.length > 2) return null
+            val inflected = word.head.pos1 == "動詞" || word.head.pos1 == "形容詞"
+            val tail = word.parts.drop(if (inflected) 1 else word.core)
+            if (tail.isEmpty()) return null
+            val endings = tail.joinToString("") { it.surface }
+            if (inflected && MUST.containsMatchIn(endings)) return "нужно"
+            // 静かで|なければならない: ない itself is the word, the duty stands instead of «нет».
+            if (word.head.base == "ない" && MUST.containsMatchIn(word.surface)) return "=нужно"
+            if (inflected && BAN.containsMatchIn(endings)) return "нельзя"
+            fun has(vararg base: String) = tail.any { it.base in base }
+            val not = tail.count { it.pos1 != "動詞" && it.base in NOT }
+            // いいじゃない agrees, 学生じゃないか asks: neither denies.
+            // 帰っていい, 見ればいい, 会えてよかった: いい is an ending here.
+            tail.indexOfFirst { it.pos1 == "形容詞" && it.base in setOf("いい", "よい", "良い") }.takeIf { it > 0 && not == 0 }?.let { at ->
+                return when (tail[at - 1].surface) {
+                    "て", "で" -> if (tail[at].surface.startsWith("よかっ") || tail[at].surface.startsWith("良かっ")) "хорошо, что" else "можно"
+                    "ば" -> "надо"
+                    else -> null
+                }
+            }
+            // 行きませんか invites.
+            val rhetorical = not == 1 && (next == 'か' || next == '？' || next == '?' || inflected && tail.any { it.surface == "じゃ" })
+            if (rhetorical) return null
+            val condition = tail.any { it.surface == "ば" || it.surface == "なら" && it.pos1 == "助動詞" }
+            if (not == 1 && !condition && word.lemma in setOf("ある", "有る", "在る")) return "=нет"
+            return listOfNotNull(
+                if (condition) "если" else null,
+                if (not == 1) "не" else null,
+                if (!inflected) null else if (has("べし")) "следует" else if (has("たい")) "хотеть" else if (has("すぎる", "過ぎる")) "слишком"
+                    else if (has("やすい", "易い")) "легко" else if (has("にくい", "難い", "づらい")) "трудно"
+                    else if (tail.any { it.base == "みる" && it.pos1 == "動詞" }) "попробовать" else null
+            ).takeIf { it.isNotEmpty() }?.joinToString(" ")
+        }
+
+        private val NOT = setOf("ない", "無い", "ぬ", "ん", "ず")
+
+        private val MUST = Regex("(?:なければ|なくては|なくちゃ|なくっちゃ|なきゃ|なけりゃ|ねば)(?:なら(?:ない|なかった|ぬ|ん|なく)|なりません|いけ(?:ない|ません|なかった|なく))|なくちゃ|なくっちゃ|なきゃ")
+        private val BAN = Regex("(?:ちゃ|じゃ)(?:なら(?:ない|なかった|ぬ|ん)|なりません|いけ(?:ない|ません|なかった))")
 
         private fun explain(endings: List<JaPart>): List<String> =
             endings.mapIndexedNotNull { k, p ->
@@ -426,6 +482,11 @@ class JaText(private val tokenizer: Tokenizer, private val contains: (String) ->
                     // -て before いる, しまう…: the construction names it; でした after ませ is the polite past.
                     p.pos1 == "助詞" && next != null && (next.pos1 == "動詞" || next.base == "ほしい" || next.base == "欲しい") -> null
                     p.base == "です" && endings.take(k).any { it.base == "ます" } -> null
+                    p.pos1 == "形容詞" && p.base in setOf("いい", "よい", "良い") -> when (endings.getOrNull(k - 1)?.surface) {
+                        "て", "で" -> if (p.surface.endsWith("かっ")) "хорошо, что так вышло (-てよかった)" else "можно (-ていい)"
+                        "ば" -> "стоит, надо сделать (-ばいい)"
+                        else -> null
+                    }
                     p.surface == "だろ" -> "наверное, должно быть (-だろう)"
                     p.surface == "でしょ" -> "наверное, не так ли — вежливо (-でしょう)"
                     p.base == "う" && endings.getOrNull(k - 1)?.surface.let { it == "だろ" || it == "でしょ" } -> null

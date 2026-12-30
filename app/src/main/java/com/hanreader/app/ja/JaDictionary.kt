@@ -42,10 +42,13 @@ class JaHints private constructor(private val hints: Map<String, String>, privat
 }
 
 /** ja/dict.tsv (tools/build_ja_dict.py): every written form of an entry is a key. [jlpt]: ja/jlpt.tsv, the keys of listed words. */
-class JaDictionary(private val table: SortedTsv, val jlpt: Map<String, Int> = emptyMap(), val hints: JaHints = JaHints.EMPTY) {
-    fun contains(key: String) = table.contains(key)
+class JaDictionary(private val table: SortedTsv, val jlpt: Map<String, Int> = emptyMap(), val hints: JaHints = JaHints.EMPTY,
+                   val grammar: JaGrammar = JaGrammar.EMPTY) {
+    fun contains(key: String) = table.contains(key) || JaGrammar.isKey(key) && grammar[key] != null
 
-    fun entries(key: String): List<JaEntry> = table.get(key).orEmpty().mapNotNull { e ->
+    fun entries(key: String): List<JaEntry> = if (JaGrammar.isKey(key)) listOfNotNull(grammar[key]?.let {
+        JaEntry(key, it.kana, "констр.", true, listOf(it.meaning), emptyList(), it.level)
+    }) else table.get(key).orEmpty().mapNotNull { e ->
         val f = e.split('|')
         if (f.size < 6) null
         else JaEntry(f[0], f[1], f[2], f[3] == "1", f[4].split('¦').filter { it.isNotEmpty() }, f[5].split('¦').filter { it.isNotEmpty() },
@@ -59,8 +62,9 @@ class JaDictionary(private val table: SortedTsv, val jlpt: Map<String, Int> = em
     }
 
     companion object {
-        fun read(input: InputStream, jlpt: InputStream? = null, hints: InputStream? = null) =
-            JaDictionary(SortedTsv.read(input), jlpt?.let(::readJlpt).orEmpty(), hints?.use(JaHints::read) ?: JaHints.EMPTY)
+        fun read(input: InputStream, jlpt: InputStream? = null, hints: InputStream? = null, grammar: InputStream? = null) =
+            JaDictionary(SortedTsv.read(input), jlpt?.let(::readJlpt).orEmpty(), hints?.use(JaHints::read) ?: JaHints.EMPTY,
+                grammar?.use(JaGrammar::read) ?: JaGrammar.EMPTY)
 
         private fun readJlpt(input: InputStream): Map<String, Int> = input.bufferedReader().useLines { lines ->
             lines.mapNotNull { l -> l.split('\t').takeIf { it.size == 2 }?.let { (k, v) -> v.toIntOrNull()?.let { k to it } } }.toMap(HashMap())
@@ -85,7 +89,7 @@ class JaDictionary(private val table: SortedTsv, val jlpt: Map<String, Int> = em
                 check(temporary.renameTo(file)) { "Cannot install Japanese dictionary" }
             }
             return JaDictionary(SortedTsv.map(file, File(directory, "dict.tsv.idx")), app.assets.open("ja/jlpt.tsv").use(::readJlpt),
-                app.assets.open("ja/hints.tsv").use(JaHints::read))
+                app.assets.open("ja/hints.tsv").use(JaHints::read), app.assets.open("ja/grammar.tsv").use(JaGrammar::read))
         }
     }
 }
