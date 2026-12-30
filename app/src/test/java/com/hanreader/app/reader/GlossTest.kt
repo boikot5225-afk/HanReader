@@ -85,6 +85,51 @@ class GlossTest {
     }
 
     @Test
+    fun writesOneMeaningOverTheWord() {
+        val spec = ReaderTheme.NOIR.spec
+        var laid by mutableStateOf<RubyLayout?>(null)
+        compose.setContent {
+            val metrics = rememberRubyMetrics(rememberTextMeasurer(cacheSize = 0), Appearance(), spec, spec.defaultHanFont.family)
+            LaunchedEffect(Unit) {
+                laid = layout(block.tokens, 900f, metrics, false, true, null, 0f, 4f, false, false, mapOf("帽子" to "шляпа; головной убор"))
+            }
+        }
+        compose.waitUntil(20_000) { laid != null }
+        assertEquals("шляпа", laid!!.glosses.first().layout.layoutInput.text.text)
+    }
+
+    /** Kana, kanji and furigana side by side, for a look at the picture. */
+    @Test
+    fun rendersJapanese() {
+        val before = com.hanreader.app.lang.Languages.current
+        com.hanreader.app.lang.Languages.current = com.hanreader.app.lang.Languages.JAPANESE
+        try {
+            val a = Appearance()
+            var at = 0
+            val tokens = listOf("直" to "なお", "した" to "", "帽子" to "ぼうし", "を" to "", "海" to "うみ", "の" to "", "店" to "みせ", "で" to "", "見" to "み", "た" to "")
+                .map { (text, reading) -> RToken(text, reading, TokenKind.HAN, at, at + text.length, true).also { at += text.length } }
+            val line = ReaderBlock.Text(tokens.joinToString("") { it.text }, false, tokens)
+            compose.setContent {
+                Column(Modifier.background(ReaderTheme.NOIR.spec.background), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    listOf(ReaderTheme.NOIR, ReaderTheme.CLASSIC).forEach { theme ->
+                        val spec = theme.spec
+                        val metrics = rememberRubyMetrics(rememberTextMeasurer(cacheSize = 0), a, spec, a.hanFontFor(spec).family)
+                        Column(Modifier.width(400.dp).background(spec.background).padding(20.dp)) {
+                            RubyParagraph(line, metrics, true, emptySet(), emptySet(), null, rubyColors(a, spec), {},
+                                unknownMarks = setOf("帽子", "見"), glossFor = mapOf("帽子" to "шляпа; шапка", "見" to "смотреть, видеть"))
+                        }
+                    }
+                }
+            }
+            compose.waitForIdle()
+            val root = compose.activity.window.decorView
+            val image = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
+            root.draw(android.graphics.Canvas(image))
+            File("build/screens").apply { mkdirs() }.resolve("japanese.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        } finally { com.hanreader.app.lang.Languages.current = before }
+    }
+
+    @Test
     fun rendersTranslations() {
         val a = Appearance()
         compose.setContent {

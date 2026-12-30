@@ -404,10 +404,9 @@ fun AppearanceSheet(onDismiss: () -> Unit, levelText: String? = null, showChapte
 
             Section(if (chinese) "Шрифт иероглифов" else "Шрифт")
             if (language == Languages.JAPANESE) {
-                Text("Шрифт общий с китайским. Для недостающих знаков телефон подберёт замену.",
+                Text("Японский текст показывается японским шрифтом телефона.",
                     style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            } else Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 val current = a.hanFontFor(spec)
                 HanFont.offered(language).forEach { f ->
                     FontRow(f, selected = current == f) { AppearanceStore.update { it.withReaderFont(language, f) } }
@@ -503,7 +502,7 @@ private fun ThemeCard(theme: ReaderTheme, selected: Boolean, onClick: () -> Unit
     ) {
         Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(reading, color = s.pinyin, fontFamily = s.pinyinFont, fontSize = 11.sp)
-            Text(example, color = s.text, fontFamily = (if (language.readingTitle != null) s.defaultHanFont else s.defaultLatinFont).family, fontSize = 24.sp)
+            Text(example, color = s.text, fontFamily = (if (language == Languages.JAPANESE) HanFont.SYSTEM else if (language.readingTitle != null) s.defaultHanFont else s.defaultLatinFont).family, fontSize = 24.sp)
             Box(Modifier.width(28.dp).height(3.dp).background(s.accent))
             Spacer(Modifier.weight(1f))
             Row(verticalAlignment = Alignment.CenterVertically) {

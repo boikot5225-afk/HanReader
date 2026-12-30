@@ -9,6 +9,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontVariation
@@ -74,7 +75,8 @@ enum class HanFont(val title: String, val style: String, val sample: String, val
     /** Faces offered for the language being read. */
     companion object {
         fun offered(language: LanguageInfo): List<HanFont> =
-            entries.filter { it == SYSTEM || it.latin == (language.readingTitle == null) }
+            if (language == Languages.JAPANESE) listOf(SYSTEM)
+            else entries.filter { it == SYSTEM || it.latin == (language.readingTitle == null) }
     }
 
     val family: FontFamily
@@ -91,6 +93,10 @@ enum class HanFont(val title: String, val style: String, val sample: String, val
 }
 
 // ---------------------------------------------------------------- themes
+
+/** Kanji and Chinese characters share code points: the phone draws the Japanese shapes only when told the language. */
+internal fun glyphLocale(language: LanguageInfo): LocaleList? =
+    if (language == Languages.JAPANESE) LocaleList("ja") else null
 
 /** Everything a theme decides: colours, Latin/Cyrillic type, corner radius. */
 data class ThemeSpec(
@@ -295,9 +301,13 @@ data class Appearance(
         glossFade = false
     )
 
-    /** Japanese and Chinese share a face, independently of the Latin-script languages. */
+    /**
+     * Japanese is set in the phone's own Japanese face: the Chinese ones have no kana and lack a part of the kanji.
+     * The faces chosen for Chinese and for the Latin-script languages stay as they are.
+     */
     fun hanFontFor(spec: ThemeSpec, language: LanguageInfo = Languages.current): HanFont =
-        if (language.readingTitle != null) hanFont?.takeIf { !it.latin } ?: spec.defaultHanFont
+        if (language == Languages.JAPANESE) HanFont.SYSTEM
+        else if (language.readingTitle != null) hanFont?.takeIf { !it.latin } ?: spec.defaultHanFont
         else latinFont?.takeIf { it.latin || it == HanFont.SYSTEM } ?: spec.defaultLatinFont
 
     internal fun withReaderFont(language: LanguageInfo, font: HanFont?): Appearance =

@@ -19,6 +19,41 @@ private class Plan(
     val right: Float
 )
 
+/** A comma before one of these continues the thought («быть там, чтобы»), it does not list a synonym. */
+private val CLAUSE = setOf("что", "чтобы", "кто", "как", "где", "куда", "когда", "если", "который", "которая", "которое",
+    "которые", "чем", "а", "но", "и", "не", "то", "хотя", "потому")
+private val OPENERS = setOf("да", "нет", "ну", "о", "ах", "то", "так", "тот", "та", "те")
+
+/**
+ * The one meaning written over the text: «смотреть; выглядеть» → «смотреть». The card keeps them all.
+ * A meaning chosen for one place ([exact]) is a finished phrase: its commas stay («да, конечно»).
+ * The mark of a checked translation («·») stays too.
+ */
+internal fun inlineGloss(text: String, exact: Boolean = false): String {
+    val mark = if (text.endsWith(" ·")) " ·" else ""
+    val full = text.removeSuffix(" ·").trim()
+    val sense = cutOutsideBrackets(full) { it == ';' || it == '；' }
+    if (exact) return sense + mark
+    val first = cutOutsideBrackets(sense) { it == ',' || it == '，' }
+    if (first == sense) return sense + mark
+    val next = sense.substring(first.length).trimStart(' ', ',', '，').substringBefore(' ').lowercase()
+    return (if (next in CLAUSE || first.lowercase() in OPENERS) sense else first) + mark
+}
+
+/** The part before the first separator outside brackets; the whole text if nothing readable stands there. */
+private inline fun cutOutsideBrackets(text: String, separator: (Char) -> Boolean): String {
+    var depth = 0
+    for (i in text.indices) {
+        val c = text[i]
+        if (c == '(') depth++ else if (c == ')') depth--
+        if (depth <= 0 && separator(c)) {
+            val part = text.substring(0, i).trim()
+            return if (part.isEmpty() || part.startsWith('(') && part.endsWith(')')) text else part
+        }
+    }
+    return text
+}
+
 /**
  * Order-preserving fit for one line. Keep the leftmost possible end for each count of complete
  * translations. A compact marker has its own reserved place above the word. Once the best count

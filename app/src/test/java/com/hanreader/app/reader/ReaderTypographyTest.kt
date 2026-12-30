@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import com.hanreader.app.Appearance
 import com.hanreader.app.GlossMode
 import com.hanreader.app.HanFont
+import com.hanreader.app.glyphLocale
 import com.hanreader.app.ReaderTheme
 import com.hanreader.app.lang.Languages
 import com.hanreader.app.zh.TokenKind
@@ -42,13 +43,18 @@ class ReaderTypographyTest {
     @Test fun japaneseFaceAndResetLeaveLatinFontsAlone() {
         val ja = Languages.JAPANESE
         val defaults = Appearance(latinFont = HanFont.LORA)
-        val chosen = defaults.withReaderFont(ja, HanFont.KAI)
+        val zh = Languages.CHINESE
+        val chosen = defaults.withReaderFont(zh, HanFont.KAI)
         val spec = ReaderTheme.PAPER.spec
-        assertEquals(HanFont.KAI, chosen.hanFontFor(spec, ja))
+        // The Chinese faces have no kana: Japanese is never set in them, and the choice for Chinese stays.
+        assertEquals(HanFont.SYSTEM, chosen.hanFontFor(spec, ja))
+        assertEquals(HanFont.SYSTEM, defaults.hanFontFor(spec, ja))
+        assertEquals(HanFont.KAI, chosen.hanFontFor(spec, zh))
         assertEquals(HanFont.LORA, chosen.hanFontFor(spec, Languages.ENGLISH))
-        assertEquals(defaults, chosen.withReaderFont(ja, null))
-        assertTrue(HanFont.SYSTEM in HanFont.offered(ja))
-        assertTrue(HanFont.offered(ja).none { it.latin })
+        assertEquals(defaults, chosen.withReaderFont(zh, null))
+        assertEquals(listOf(HanFont.SYSTEM), HanFont.offered(ja))
+        assertEquals("ja", glyphLocale(ja)!!.first().language)
+        assertEquals(null, glyphLocale(zh))
         assertTrue("の" in HanFont.SYSTEM.sampleFor(ja))
         assertEquals("Rain", HanFont.LORA.sampleFor(Languages.ENGLISH))
         assertEquals("Lluvia", HanFont.LORA.sampleFor(Languages.SPANISH))

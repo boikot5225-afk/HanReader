@@ -50,6 +50,7 @@ import com.hanreader.app.AppFonts
 import com.hanreader.app.lang.Languages
 import com.hanreader.app.TextAlignMode
 import com.hanreader.app.ThemeSpec
+import com.hanreader.app.glyphLocale
 import com.hanreader.app.zh.TokenKind
 
 /** Source characters and local pixel bounds of a displayed line, independent of its hints. */
@@ -405,7 +406,10 @@ private fun placeGlosses(
             hidden?.invoke(block, t) != true
     }.groupBy { it.lineTop }
     return byLine.values.flatMap { line ->
-        fitGlossLine(line, metrics, widthPx) { glossOf(glossFor, tokens[it.token], block)!! }
+        fitGlossLine(line, metrics, widthPx) {
+            val t = tokens[it.token]
+            inlineGloss(glossOf(glossFor, t, block)!!, exact = block >= 0 && "@$block:${t.start}" in glossFor)
+        }
     }
 }
 
@@ -750,18 +754,22 @@ internal fun RubyColors.wordBackground(
 
 /** Text styles of the reader from the appearance settings and the theme. */
 @Composable
-fun rememberRubyMetrics(measurer: TextMeasurer, a: Appearance, spec: ThemeSpec, han: FontFamily): RubyMetrics =
-    remember(measurer, a.fontSize, a.pinyinScale, a.glossScale, spec, han, a.tones, a.highContrastHints) {
+fun rememberRubyMetrics(measurer: TextMeasurer, a: Appearance, spec: ThemeSpec, han: FontFamily): RubyMetrics {
+    val language = Languages.current
+    return remember(measurer, a.fontSize, a.pinyinScale, a.glossScale, spec, han, a.tones, a.highContrastHints, language) {
         val size = a.fontSize.sp
-        val base = TextStyle(fontSize = size, fontFamily = han, color = spec.text)
+        val japanese = language == Languages.JAPANESE
+        val base = TextStyle(fontSize = size, fontFamily = han, color = spec.text, localeList = glyphLocale(language))
         RubyMetrics(
             measurer,
             hanStyle = base,
             pinyinStyle = TextStyle(
-                fontSize = size * a.pinyinScale * spec.pinyinBoost,
-                fontFamily = spec.pinyinFont,
-                fontStyle = if (spec.pinyinItalic) FontStyle.Italic else FontStyle.Normal,
-                fontWeight = if (spec.pinyinItalic) FontWeight.Medium else FontWeight.Normal,
+                // Furigana is the same kana as in the text: its font, upright. The Latin faces have no kana.
+                fontSize = size * a.pinyinScale * if (japanese) 1f else spec.pinyinBoost,
+                fontFamily = if (japanese) han else spec.pinyinFont,
+                fontStyle = if (spec.pinyinItalic && !japanese) FontStyle.Italic else FontStyle.Normal,
+                fontWeight = if (spec.pinyinItalic && !japanese) FontWeight.Medium else FontWeight.Normal,
+                localeList = base.localeList,
                 color = if (a.highContrastHints) spec.text else spec.pinyin
             ),
             headingStyle = base.copy(fontSize = size * 1.25f, fontWeight = FontWeight.SemiBold),
@@ -771,6 +779,7 @@ fun rememberRubyMetrics(measurer: TextMeasurer, a: Appearance, spec: ThemeSpec, 
             tonePalette = if (spec.dark) Tones.DARK else Tones.LIGHT
         )
     }
+}
 
 fun rubyColors(a: Appearance, spec: ThemeSpec) = RubyColors(
     text = spec.text,

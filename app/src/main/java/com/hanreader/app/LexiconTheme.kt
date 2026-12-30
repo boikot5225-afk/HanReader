@@ -14,6 +14,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.text.TextStyle
+import com.hanreader.app.lang.Languages
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -98,9 +99,10 @@ val WordFont: FontFamily
 
 private fun typography(spec: ThemeSpec, han: FontFamily): Typography {
     val base = Typography()
-    fun body(t: TextStyle) = t.copy(fontFamily = spec.body)
-    fun display(t: TextStyle) = t.copy(fontFamily = han, fontWeight = FontWeight.SemiBold)
-    fun title(t: TextStyle) = t.copy(fontFamily = spec.display, fontWeight = if (spec.display == spec.body) FontWeight.SemiBold else FontWeight.Medium)
+    val locale = glyphLocale(Languages.current)
+    fun body(t: TextStyle) = t.copy(fontFamily = spec.body, localeList = locale)
+    fun display(t: TextStyle) = t.copy(fontFamily = han, fontWeight = FontWeight.SemiBold, localeList = locale)
+    fun title(t: TextStyle) = t.copy(fontFamily = spec.display, localeList = locale, fontWeight = if (spec.display == spec.body) FontWeight.SemiBold else FontWeight.Medium)
     return Typography(
         displayLarge = display(base.displayLarge), displayMedium = display(base.displayMedium), displaySmall = display(base.displaySmall),
         headlineLarge = display(base.headlineLarge), headlineMedium = display(base.headlineMedium), headlineSmall = display(base.headlineSmall),
