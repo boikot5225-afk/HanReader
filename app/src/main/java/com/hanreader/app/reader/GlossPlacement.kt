@@ -40,14 +40,6 @@ internal fun inlineGloss(text: String, exact: Boolean = false): String {
     return (if (next in CLAUSE || first.lowercase() in OPENERS) sense else first) + mark
 }
 
-/** What is written over a word: its meaning with what the endings add, «не приходить»; «=нет» stands instead of it. */
-internal fun withPrefix(prefix: String?, gloss: String): String = when {
-    prefix == null || gloss.isBlank() -> gloss
-    prefix.startsWith('=') -> prefix.drop(1)
-    gloss.startsWith("$prefix ") -> gloss
-    else -> "$prefix $gloss"
-}
-
 /** The part before the first separator outside brackets; the whole text if nothing readable stands there. */
 private inline fun cutOutsideBrackets(text: String, separator: (Char) -> Boolean): String {
     var depth = 0

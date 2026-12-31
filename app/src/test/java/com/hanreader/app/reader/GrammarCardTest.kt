@@ -67,7 +67,7 @@ class GrammarCardTest {
     }
 
     private val sentence = "今日は早く寝たほうがいい。"
-    private val why = "Совет. -た здесь не прошедшее время"
+    private val why = "Дословно «этот вариант лучше»"
 
     private fun shot(name: String) {
         val root = compose.activity.window.decorView

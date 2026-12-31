@@ -646,7 +646,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
         canGrant = canObserveReading && appearance.gloss != GlossMode.OFF, manualMeanings = userMeanings,
         grantSpans = historySpans, clear = clearPlaces) else null
     val presentedGlosses = remember(readyGlosses, adaptivePage, chapter, engine) {
-        if (readyGlosses == null || adaptivePage == null) readyGlosses else {
+        val all = if (readyGlosses == null || adaptivePage == null) readyGlosses else {
             val extra = buildMap<String, String> {
                 adaptivePage.decisions.forEach { (bi, tokens) ->
                     val drawn = (chapter?.blocks?.getOrNull(bi) as? ReaderBlock.Text)?.tokens
@@ -659,6 +659,7 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
             }
             if (extra.isEmpty()) readyGlosses else readyGlosses + extra
         }
+        if (all == null || engine == null) all else withDenials(all, chapter?.blocks.orEmpty(), engine)
     }
     // The same final decision drives both the drawn translation and exposure tracking.
     val hideKnownGloss: (Int, RToken) -> Boolean = remember(adaptivePage, ready, matcher,

@@ -10,6 +10,7 @@ import com.hanreader.app.Panel
 import com.hanreader.app.WordFont
 import com.hanreader.app.ja.JaEngine
 import com.hanreader.app.ja.JaParticles
+import com.hanreader.app.ja.JaTe
 import com.hanreader.app.lang.LanguageModule
 import kotlinx.coroutines.flow.Flow
 
@@ -37,7 +38,12 @@ internal fun grammarHelp(engine: LanguageModule, block: ReaderBlock.Text, index:
 internal fun grammarNote(engine: LanguageModule, block: ReaderBlock.Text, index: Int, form: String?): String? =
     (engine as? JaEngine)?.let { ja ->
         if (ja.construction(block.tokens[index]) != null) null
-        else JaParticles.note(ja, block.tokens, index) ?: form?.takeIf { it.isNotBlank() }?.let { "Форма: $it" }
+        else JaParticles.note(ja, block.tokens, index) ?: run {
+            // -て is told by its place in the sentence, the other endings as they are.
+            val te = JaTe.note(ja, block.tokens, index)
+            val rest = form.orEmpty().split(" · ").filter { it.isNotBlank() && (te == null || !it.endsWith("(-て)") && !it.endsWith("(-で)")) }
+            listOfNotNull(te, rest.takeIf { it.isNotEmpty() }?.joinToString(" · ", "Форма: ")).joinToString("\n").ifEmpty { null }
+        }
     }
 
 /** Sentences with the construction the reader has already met, newest first, without the [current] one. */
