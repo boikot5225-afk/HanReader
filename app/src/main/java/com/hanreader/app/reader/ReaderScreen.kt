@@ -659,7 +659,8 @@ fun ReaderScreen(vm: ReaderViewModel, onClose: () -> Unit) {
             }
             if (extra.isEmpty()) readyGlosses else readyGlosses + extra
         }
-        if (all == null || engine == null) all else withDenials(all, chapter?.blocks.orEmpty(), engine)
+        val module = engine
+        if (all == null || module == null) all else withDenials(all, chapter?.blocks.orEmpty(), module)
     }
     // The same final decision drives both the drawn translation and exposure tracking.
     val hideKnownGloss: (Int, RToken) -> Boolean = remember(adaptivePage, ready, matcher,
