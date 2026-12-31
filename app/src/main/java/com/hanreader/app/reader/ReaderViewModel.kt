@@ -412,8 +412,10 @@ class ReaderViewModel @JvmOverloads constructor(app: Application,
         runCatching {
             val repair = com.hanreader.app.ja.JaCardRepair
             for (card in cards.cardsOf(engine.info.tag)) {
-                val examples = if (card.word == repair.WORD) cards.examplesFor(card.id).map { it.example } else emptyList()
-                val fixed = withContext(Dispatchers.Default) { repair.fix(card, examples, engine) ?: repair.shorten(card, engine) } ?: continue
+                val examples = if (card.word == repair.WORD || repair.denied(card)) cards.examplesFor(card.id).map { it.example } else emptyList()
+                val fixed = withContext(Dispatchers.Default) {
+                    repair.fix(card, examples, engine) ?: repair.affirm(card, examples, engine) ?: repair.shorten(card, engine)
+                } ?: continue
                 cards.editCard(card.id, card.language, fixed.word, fixed.reading, fixed.translation)
             }
         }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
@@ -1499,7 +1501,7 @@ class ReaderViewModel @JvmOverloads constructor(app: Application,
                         val here = w.meanings.firstOrNull()?.takeIf { chapter != null && it.meaning.isNotBlank() }
                         if (here != null && chapter != null) {
                             if (cards.saveFromReader(STUDY_LANGUAGE, ReaderSave(w.word, here.reading.ifBlank { engine.reading(w.word) ?: w.pinyin },
-                                    here.meaning, here.sentence, book.id, book.title, chapter.index, chapter.title))) created++
+                                    chapterCardMeaning(engine, chapter, w.word, here), here.sentence, book.id, book.title, chapter.index, chapter.title))) created++
                             continue
                         }
                         val c = chapter?.takeIf { ch -> VocabularyStats.firstSentence(ch, w.word, engine) != null }

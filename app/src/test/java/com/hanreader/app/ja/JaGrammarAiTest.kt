@@ -79,4 +79,36 @@ class JaGrammarAiTest {
         assertNull(JaCardRepair.fix(card(went, "проводить"), listOf("会議を行った。"), engine))
         assertNull(JaCardRepair.fix(card("", "проводить"), emptyList(), engine))
     }
+
+    /** The card of a word holds what the word means, not what its form in one sentence does. */
+    @Test fun theCardGetsTheMeaningOfTheDictionaryForm() {
+        val engine = JaEngineTest.engine
+        fun meaning(word: String, reading: String, shown: String, here: String) = JaCardMeaning.of(engine, word, reading, shown, here)
+        // The card of the reader's own book.
+        assertEquals("двигаться; передвигаться", meaning("動く", "うごく", "動きません", "не двигаются"))
+        assertEquals("вытаскивать", meaning("出す", "だす", "出しました", "вытащил"))
+        // Another sense of the same word is kept: чашки «выставляют», not «вынимают».
+        assertEquals("колебаться", meaning("動く", "うごく", "動きました", "колебался"))
+        // «Молчит» is what 言わない comes to, 言う is «говорить».
+        assertEquals(engine.cardTranslation("言う", "いう"), meaning("言う", "いう", "言わない", "молчит"))
+        assertEquals(engine.cardTranslation("食べる", "たべる"), meaning("食べる", "たべる", "食べたい", "хочется"))
+        // No such sense in the dictionary and nothing added by the ending: the meaning of the sentence stays.
+        assertEquals("пахло", meaning("する", "する", "しました", "пахло"))
+        assertEquals("ходить", meaning("動く", "うごく", "動く", "ходить"))
+        assertEquals("передал", meaning("動く", "うごく", "動きました", "передал"))
+    }
+
+    @Test fun cardsSavedWithTheDenialOfTheSentenceAreMended() {
+        val engine = JaEngineTest.engine
+        fun card(translation: String, example: String) = com.hanreader.app.WordCard(id = 6, language = "ja-JP", word = "動く", reading = "うごく · гл.",
+            translation = translation, example = example, exampleTranslation = "", successfulReviews = 2)
+        val feet = "でも、 足が 動きません。"
+        val fixed = JaCardRepair.affirm(card("не двигаются", feet), listOf(feet), engine)!!
+        assertEquals("двигаться; передвигаться", fixed.translation)
+        assertEquals(2, fixed.successfulReviews)
+        assertNull(JaCardRepair.affirm(card("не двигаются", feet), listOf(feet, "車が動く。"), engine))
+        assertNull(JaCardRepair.affirm(card("не хочу", feet), listOf(feet), engine))
+        assertNull(JaCardRepair.affirm(card("двигаться", feet), listOf(feet), engine))
+        assertNull(JaCardRepair.affirm(card("не двигаются", ""), emptyList(), engine))
+    }
 }

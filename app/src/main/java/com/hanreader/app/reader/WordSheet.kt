@@ -268,7 +268,14 @@ internal fun WordSheet(
     var saving by remember(sentence, saveWord, primaryMeaning) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val isSaved = saveWord in saved
-    val sameSense = writingCards[saveWord].orEmpty().any { it.translation == primaryMeaning }
+    // The card holds the dictionary form, the meaning here may be that of the form on the page: 動きません «не двигаются».
+    val cardMeaning = remember(engine, saveWord, first, selection, hint, aiExpression, japaneseReading) {
+        val ja = engine as? com.hanreader.app.ja.JaEngine
+        if (ja == null || !hint.contextual || aiExpression != null || selection.first != selection.last) primaryMeaning
+        else com.hanreader.app.ja.JaCardMeaning.of(ja, saveWord, ja.lemmaReading(first), first.text, primaryMeaning)
+    }
+    val cardHint = if (hint.text == null || cardMeaning == primaryMeaning) hint else hint.copy(text = cardMeaning)
+    val sameSense = writingCards[saveWord].orEmpty().any { it.translation == cardMeaning }
     // Pronunciation and grammatical information belong to the card headword.
     val cardReading = if (aiExpression != null) aiExpressionReading else if (zh == null)
         es.firstOrNull()?.entry?.let { e ->
@@ -276,12 +283,12 @@ internal fun WordSheet(
             listOf(pronunciation, e.posLabel).filter { it.isNotEmpty() }.joinToString(" · ")
         } ?: japaneseReading?.takeIf { word == saveWord }.orEmpty()
     else reading
-    recordLookup?.invoke(LookupCard(saveWord, cardReading, hint.text.orEmpty()))
+    recordLookup?.invoke(LookupCard(saveWord, cardReading, cardHint.text.orEmpty()))
     fun save() {
         if (saving || hint.text == null) return
         saving = true
         status = null
-        onSave(saveWord, cardReading, primaryMeaning, sentence) { result ->
+        onSave(saveWord, cardReading, cardMeaning, sentence) { result ->
             scope.launch {
                 saving = false
                 status = result.fold(
@@ -320,8 +327,8 @@ internal fun WordSheet(
     val focus = remember(block, sentence, focusSpan, aiCheck, engine) {
         focusSpan?.let { focusPhrase(block, sentence, it, engine.info, aiCheck) }
     }
-    val otherExample = remember(writingCards, saveWord, sentence, engine, hint) {
-        contrastCard(writingCards[saveWord].orEmpty(), saveWord, engine.info, sentence, hint)
+    val otherExample = remember(writingCards, saveWord, sentence, engine, cardHint) {
+        contrastCard(writingCards[saveWord].orEmpty(), saveWord, engine.info, sentence, cardHint)
     }
     // The same signs in the other of the two languages: 手紙 is a letter, 手纸 is toilet paper.
     val bridge = rememberCjkBridge(appearance?.cjkBridge != false)
@@ -537,7 +544,7 @@ internal fun WordSheet(
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             // Even the dictionary may choose a different meaning for a new occurrence.
-            studyPanel?.invoke(saveWord, hint.studyMeaning, sentence)
+            studyPanel?.invoke(saveWord, cardHint.studyMeaning, sentence)
             DoubtRow(word, cardWord, primaryMeaning, sentence, doubtSource) { correctingHere = true; correcting = true }
             key(selection) { OwnMeaning(word, own, editing = correcting, startHere = correctingHere, onEditingChange = { open -> if (open) correctingHere = false; correcting = open }, suggestions = remember(word, russian, es) {
                 (russian + es.drop(1).flatMap { it.entry.ru.take(2) }).distinct().take(8)

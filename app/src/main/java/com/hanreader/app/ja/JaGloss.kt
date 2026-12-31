@@ -54,6 +54,9 @@ internal object JaGloss {
         return null
     }
 
+    /** Every meaning of the article alone, without labels and cases: «двигаться», «передвигаться», «шелохнуться». */
+    fun items(senses: List<String>): List<String> = list(senses).flatMap(::words).distinct()
+
     private const val BRIEF = 40
 
     /** «ехать (в чём-л., на чём-л.)» → «ехать»: the words of one meaning without labels, cases and signs. */

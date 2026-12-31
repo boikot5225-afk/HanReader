@@ -38,5 +38,25 @@ internal object JaCardRepair {
         return null
     }
 
+    /** «не двигаются» for 動く: worth a look at the sentences of the card. */
+    fun denied(card: WordCard): Boolean = card.translation.trim().startsWith("не ")
+
+    /**
+     * 動く saved as «не двигаются» from 足が動きません becomes «двигаться». Only when every sentence of the card denies the word and the
+     * dictionary has the same verb without «не»: then the «не» cannot be the reader's own thought about the word.
+     */
+    fun affirm(card: WordCard, examples: List<String>, engine: JaEngine): WordCard? {
+        if (!denied(card)) return null
+        val sentences = (examples + card.example).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (sentences.isEmpty()) return null
+        for (s in sentences) {
+            val here = engine.tokens(s).filter { it.pinyin == card.word }
+            if (here.isEmpty() || here.any { it.glossPrefix?.split(' ')?.contains("не") != true }) return null
+        }
+        val reading = card.reading.substringBefore(" · ").takeIf { it.isNotBlank() }
+        val meaning = JaCardMeaning.matched(engine, card.word, reading, card.translation.trim().removePrefix("не ")) ?: return null
+        return if (meaning.startsWith("не ")) null else card.copy(translation = meaning)
+    }
+
     private const val LONG = 24
 }

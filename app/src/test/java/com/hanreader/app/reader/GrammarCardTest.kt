@@ -48,18 +48,24 @@ class GrammarCardTest {
         WordHistoryContext("ほうがいい", at, at + 5, 0, 0, "Книга", "1", 0, t)
     }
 
-    private fun show(engine: LanguageModule, text: String, word: String, history: ((String) -> Flow<List<WordHistoryContext>>)? = null) {
+    private fun show(engine: LanguageModule, text: String, word: String, history: ((String) -> Flow<List<WordHistoryContext>>)? = null,
+        meaning: String? = null, onSave: (String, String) -> Unit = { _, _ -> }) {
         Languages.current = engine.info
         val sound = Speaker(app).also { speaker = it }
         val paragraph = engine.chapter(listOf(text), TextOptions())(text)
         val block = ReaderBlock.Text(paragraph.text, false, paragraph.tokens)
         val index = paragraph.tokens.indexOfFirst { it.text == word }
         require(index >= 0) { paragraph.tokens.map { it.text } }
+        val here = paragraph.tokens[index]
+        val row = meaning?.let {
+            com.hanreader.app.ai.AiCheck("check", 1L, 0, 0, "context", here.start, here.end, here.start, here.end, here.text, "", it, null,
+                "high", "accepted")
+        }
         compose.setContent {
             LexiconTheme {
                 WordSheet(Selection(0, index, index), block, engine, emptySet(), emptySet(), { false }, { flowOf(null) }, sound,
-                    compact = true, onKnown = { _, _ -> }, onClearKnown = {}, highlight = null, onHighlight = { _, _, _ -> },
-                    onNote = { _, _ -> }, onRemoveHighlight = {}, onChange = {}, onDismiss = {}, onSave = { _, _, _, _, _ -> },
+                    compact = true, aiCheck = row, aiAvailable = row != null, aiEnabled = row != null, onKnown = { _, _ -> }, onClearKnown = {}, highlight = null, onHighlight = { _, _, _ -> },
+                    onNote = { _, _ -> }, onRemoveHighlight = {}, onChange = {}, onDismiss = {}, onSave = { saved, _, translation, _, _ -> onSave(saved, translation) },
                     appearance = Appearance(gloss = GlossMode.UNKNOWN, pinyinMode = PinyinMode.UNKNOWN), grammarHistory = history)
             }
         }
@@ -117,6 +123,16 @@ class GrammarCardTest {
         show(JaEngineTest.engine, "学校に行きませんでした。", "行きませんでした")
         compose.onNodeWithText("Форма: вежливая форма (-ます) · отрицание", substring = true).assertExists()
         compose.onNodeWithText("Грамматика", substring = true).assertDoesNotExist()
+    }
+
+    /** 動く is saved, so its card says «двигаться», though the feet of the sentence «не двигаются». */
+    @Test fun theCardIsSavedWithTheMeaningOfItsOwnForm() {
+        var saved: Pair<String, String>? = null
+        show(JaEngineTest.engine, "でも、足が動きません。", "動きません", meaning = "не двигаются") { word, translation -> saved = word to translation }
+        compose.onAllNodesWithText("не двигаются", substring = true).onFirst().assertExists()
+        compose.onNodeWithText("Изучать").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals("動く" to "двигаться; передвигаться", saved)
     }
 
     @Test fun aChineseConstructionIsInTheQuickCardToo() {
