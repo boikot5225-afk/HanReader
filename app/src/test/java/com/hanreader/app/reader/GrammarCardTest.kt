@@ -48,8 +48,8 @@ class GrammarCardTest {
         WordHistoryContext("ほうがいい", at, at + 5, 0, 0, "Книга", "1", 0, t)
     }
 
-    private fun show(engine: LanguageModule, text: String, word: String, history: ((String) -> Flow<List<WordHistoryContext>>)? = null,
-        meaning: String? = null, onSave: (String, String) -> Unit = { _, _ -> }) {
+    private fun show(engine: LanguageModule, text: String, word: String, meaning: String? = null, onSave: (String, String) -> Unit = { _, _ -> },
+        history: ((String) -> Flow<List<WordHistoryContext>>)? = null) {
         Languages.current = engine.info
         val sound = Speaker(app).also { speaker = it }
         val paragraph = engine.chapter(listOf(text), TextOptions())(text)
@@ -128,7 +128,8 @@ class GrammarCardTest {
     /** 動く is saved, so its card says «двигаться», though the feet of the sentence «не двигаются». */
     @Test fun theCardIsSavedWithTheMeaningOfItsOwnForm() {
         var saved: Pair<String, String>? = null
-        show(JaEngineTest.engine, "でも、足が動きません。", "動きません", meaning = "не двигаются") { word, translation -> saved = word to translation }
+        show(JaEngineTest.engine, "でも、足が動きません。", "動きません", meaning = "не двигаются",
+            onSave = { word, translation -> saved = word to translation })
         compose.onAllNodesWithText("не двигаются", substring = true).onFirst().assertExists()
         compose.onNodeWithText("Изучать").performScrollTo().performClick()
         compose.waitForIdle()

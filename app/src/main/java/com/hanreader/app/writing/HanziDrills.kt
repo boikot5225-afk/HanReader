@@ -106,10 +106,10 @@ internal class HanziDrills(
     private val familiar: Set<String>,
     private val radicals: HanziRadicals = HanziRadicals.EMPTY,
     private val script: WritingScript = WritingScript.CHINESE,
-    /** Reading and meaning of a sign for a clue: "hú · озеро". */
-    private val gloss: (String) -> String = { "" },
     /** A kanji the reader already writes in Chinese: it is checked at once, without the lesson. */
     private val transfers: (String) -> Boolean = { false },
+    /** Reading and meaning of a sign for a clue: "hú · озеро". */
+    private val gloss: (String) -> String = { "" },
 ) {
     /**
      * Due word cards first, with a few sign exercises between them. The exercises are capped so a

@@ -165,9 +165,8 @@ private fun HanziStudyContent(
     var sessionStart by remember { mutableLongStateOf(0L) }
     var elapsedSeconds by remember { mutableLongStateOf(0L) }
     val sessionLimit = sessionLength.minutes?.times(60L)
-    val drills = remember(loaded, familiar) { HanziDrills(loaded.graph, familiar, loaded.radicals, script, loaded.lexicon::clue) { known ->
-        loaded.chinese?.transfers(known) == true
-    } }
+    val drills = remember(loaded, familiar) { HanziDrills(loaded.graph, familiar, loaded.radicals, script,
+        transfers = { sign -> loaded.chinese?.transfers(sign) == true }, gloss = loaded.lexicon::clue) }
     fun save(key: String, profile: HanziProfile) {
         profiles[key] = profile
         store.save(key, profile)
