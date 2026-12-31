@@ -21,6 +21,10 @@ class CjkPairsTest(unittest.TestCase):
         done = subprocess.run([sys.executable, str(ROOT / "tools/build_cjk_pairs.py"), "--check"], capture_output=True, text=True)
         self.assertEqual(done.returncode, 0, done.stderr)
 
+    def test_the_writing_of_the_signs_is_up_to_date(self):
+        done = subprocess.run([sys.executable, str(ROOT / "tools/build_cjk_writing.py"), "--check"], capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+
 
 class DeepSeekReviewTest(unittest.TestCase):
     """The paid client is always replaced."""

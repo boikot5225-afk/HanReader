@@ -58,7 +58,7 @@ import java.util.Date
 
 internal data class StudyResources(val graph: HanziComponents, val lexicon: SignLexicon, val profiles: Map<String, HanziProfile>,
     val radicals: HanziRadicals = HanziRadicals.EMPTY, val parts: Map<String, HanziPartProgress> = emptyMap(),
-    val sources: List<WordSource> = emptyList())
+    val sources: List<WordSource> = emptyList(), val chinese: ChineseWriting? = null)
 
 internal data class HanziWordReview(
     val due: List<WordCard>,
@@ -113,7 +113,8 @@ private fun HanziStudyContent(
                 else ZhSignLexicon(ZhEngine.warmUp(context).await())
             value = StudyResources(HanziComponents.load(context, script), lexicon,
                 withContext(Dispatchers.IO) { store.all() }, HanziRadicals.load(context, script), withContext(Dispatchers.IO) { store.parts() },
-                LexiconDatabase.get(context).cardDao().sourcesByLanguage(script.languageTag))
+                LexiconDatabase.get(context).cardDao().sourcesByLanguage(script.languageTag),
+                if (script == WritingScript.JAPANESE) ChineseWriting.load(context) else null)
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { loadError = true }
     }
@@ -148,7 +149,7 @@ private fun HanziStudyContent(
     var showKana by remember { mutableStateOf(false) }
     // 気 is 气 in Chinese: the signs a reader of Chinese has to learn to write anew.
     var showForms by remember { mutableStateOf(false) }
-    val chineseForms = if (chinese) emptyMap<String, String>() else rememberCjkBridge(true)?.forms.orEmpty()
+    val chineseForms = if (chinese) emptyMap<String, String>() else rememberCjkBridge(loaded.chinese != null)?.forms.orEmpty()
     val addedCorrections = remember { mutableSetOf<HanziDrill>() }
     val readyForWholeWord = remember { mutableSetOf<String>() }
     var methodTotals by remember(loaded) { mutableStateOf(loaded.profiles.values.methodTotals()) }
@@ -164,7 +165,9 @@ private fun HanziStudyContent(
     var sessionStart by remember { mutableLongStateOf(0L) }
     var elapsedSeconds by remember { mutableLongStateOf(0L) }
     val sessionLimit = sessionLength.minutes?.times(60L)
-    val drills = remember(loaded, familiar) { HanziDrills(loaded.graph, familiar, loaded.radicals, script, loaded.lexicon::clue) }
+    val drills = remember(loaded, familiar) { HanziDrills(loaded.graph, familiar, loaded.radicals, script, loaded.lexicon::clue) { known ->
+        loaded.chinese?.transfers(known) == true
+    } }
     fun save(key: String, profile: HanziProfile) {
         profiles[key] = profile
         store.save(key, profile)
@@ -688,13 +691,14 @@ private fun HanziStudyContent(
                         onClick = { showKana = !showKana; showRadicals = false; showForms = false; focus.clearFocus() }, label = { Text("Кана") })
                     if (chineseForms.isNotEmpty()) FilterChip(selected = showForms,
                         onClick = { showForms = !showForms; showKana = false; showRadicals = false; focus.clearFocus() },
-                        label = { Text("Не как в китайском") })
+                        label = { Text("Через китайский") })
                     TextButton(onClick = { showPracticeStats = true }) { Text("Статистика") }
                 }
                 if (showKana) KanaPanel(Modifier.weight(1f).fillMaxWidth(), snapshot, onSelect = { sign = it; showKana = false },
                     onStart = { start(it) })
                 else if (showForms && loaded.lexicon is JaSignLexicon) FormsPanel(Modifier.weight(1f).fillMaxWidth(), chineseForms,
-                    loaded.lexicon, snapshot, onSelect = { sign = it; showForms = false }, onStart = { start(it) })
+                    loaded.lexicon, snapshot, onSelect = { sign = it; showForms = false }, onStart = { start(it) }, link = loaded.chinese,
+                    wanted = familiar)
                 else if (showRadicals) RadicalsPanel(Modifier.weight(1f).fillMaxWidth(), drills, familiar + writingTargets(snapshot, cards),
                     parts, onSelect = { sign = it; showRadicals = false }, onStart = { start(it) })
                 else if (sign.isBlank()) Text("Здесь появятся иероглифы из сохранённых слов. Можно найти знак вручную.",
@@ -712,7 +716,7 @@ private fun HanziStudyContent(
                                 save(sign, HanziProfile(practice = HanziPracticeHistory(evidence = evidence)))
                             } else shown(setOf(sign))
                         }
-                        chineseForms[sign]?.let { ChineseFormNote(sign, it) }
+                        loaded.chinese?.let { link -> link[sign]?.let { ChineseSignNote(it, link.written(sign)) } }
                         StructurePanel(sign, loaded, familiar, drills, onSelect = { sign = it })
                         if (chinese) HanziFamilyLesson(sign, loaded, familiar, onShow = ::shown) { other ->
                             start(listOf(HanziDrill(HanziDrillType.Copy, other)))
@@ -1201,6 +1205,7 @@ private fun SignStudyCard(sign: String, resources: StudyResources, drills: Hanzi
     val model = rememberHanzi(sign)
     Text(listOf(sign, resources.lexicon.clue(sign)).filter(String::isNotBlank).joinToString("  ·  "),
         style = MaterialTheme.typography.headlineSmall, fontFamily = WordFont)
+    resources.chinese?.let { link -> link[sign]?.let { ChineseSignNote(it, link.written(sign)) } }
     MnemonicEditor(sign, formula.orEmpty(), save)
     val colors = componentColors()
     if (model != null) {
@@ -1451,10 +1456,13 @@ internal fun signClue(sign: String, engine: ZhEngine): String {
         .joinToString(" · ")
 }
 
-private data class DrillModels(val answers: List<HanziCharacterData>, val similar: Map<String, List<HanziCharacterData>>)
+private data class DrillModels(val answers: List<HanziCharacterData>, val similar: Map<String, List<HanziCharacterData>>,
+    /** The same signs as the Chinese write them, by the Japanese sign. */
+    val chinese: Map<String, HanziCharacterData> = emptyMap())
 
-/** One checked position: [similar] is the sign the handwriting turned out closer to. */
-private data class DrillOutcome(val check: HandwritingCheck, val similar: String? = null, val skipped: Boolean = false)
+/** One checked position: [similar] is the sign the handwriting turned out closer to, [chinese] the Chinese form written instead. */
+private data class DrillOutcome(val check: HandwritingCheck, val similar: String? = null, val skipped: Boolean = false,
+    val chinese: ChineseSign? = null)
 
 private data class SignResult(val sign: String, val skill: HanziSkill, val issue: HandwritingIssue? = null,
     val part: String? = null, val similar: String? = null, val remark: HandwritingIssue? = null,
@@ -1540,7 +1548,14 @@ private fun ColumnScope.DrillView(task: HanziDrill, resources: StudyResources, s
             val targets = signs.mapNotNull(loaded::get)
             if (targets.isEmpty() || targets.size != signs.size) failed = true else {
                 val other = candidates.mapValues { (_, names) -> names.mapNotNull(loaded::get) }
-                value = DrillModels(targets, other)
+                val link = resources.chinese
+                val chineseSigns: Map<String, String> = if (link == null) emptyMap() else signs.distinct().mapNotNull(link::get).associate { it.sign to it.chinese }
+                // Only a help in naming a mistake: the exercise works without it.
+                val drawn: Map<String, HanziCharacterData> = if (chineseSigns.isEmpty()) emptyMap() else try {
+                    HanziStrokeDataRepository.get(context, WritingScript.CHINESE).loadAll(chineseSigns.values)
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) { emptyMap() }
+                value = DrillModels(targets, other, chineseSigns.mapNotNull { (sign, form) -> drawn[form]?.let { sign to it } }.toMap())
             }
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { failed = true }
@@ -1854,6 +1869,15 @@ private fun ColumnScope.DrillView(task: HanziDrill, resources: StudyResources, s
                     val genuine = if (localized) WholeHanziMatcher.checkPart(handwriting[i], model.medians, strokes, components, entry?.walkBendIndex)
                         else WholeHanziMatcher.check(handwriting[i], model.medians, components = components, walkBendIndex = entry?.walkBendIndex)
                     val neighbours = refined[i]?.mapNotNull(alternatives::get) ?: prepared.similar[model.character].orEmpty()
+                    val hand = if (localized) null else chineseHand(handwriting[i], genuine, resources.chinese?.get(model.character),
+                        prepared.chinese[model.character]?.medians)
+                    if (hand != null && !hand.accepted) return@mapIndexed DrillOutcome(genuine.copy(issue = HandwritingIssue.Confusion,
+                        remarks = emptyList(), missingComponent = null, extra = null), chinese = resources.chinese?.get(model.character))
+                    if (hand != null) {
+                        val other = writingConfusion(model, handwriting[i], hand.check, neighbours, resources.lexicon.script)
+                        if (other == null) return@mapIndexed DrillOutcome(hand.check.copy(matching = model.medians.indices.toSet(),
+                            remarks = emptyList(), drift = null, technique = null))
+                    }
                     val similar = writingConfusion(model, handwriting[i], genuine, neighbours, resources.lexicon.script)
                     DrillOutcome(if (similar != null) genuine.copy(issue = HandwritingIssue.Confusion,
                         remarks = emptyList(), missingComponent = null) else genuine.judged(strict), similar)
@@ -1965,6 +1989,7 @@ private fun ColumnScope.DrillView(task: HanziDrill, resources: StudyResources, s
                     }
                 }
                 Text(when {
+                    outcome.chinese != null -> outcome.chinese?.wrongForm().orEmpty()
                     result.extra != null -> listOfNotNull(result.extra.text, "Серые черты уже готовы.".takeIf { localized },
                         "Без оценки.".takeIf { chinese }).joinToString(" ")
                     chinese && result.unclassified -> "Не удалось уверенно распознать. Без оценки."

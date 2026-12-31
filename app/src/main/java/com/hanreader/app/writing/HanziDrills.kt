@@ -108,6 +108,8 @@ internal class HanziDrills(
     private val script: WritingScript = WritingScript.CHINESE,
     /** Reading and meaning of a sign for a clue: "hú · озеро". */
     private val gloss: (String) -> String = { "" },
+    /** A kanji the reader already writes in Chinese: it is checked at once, without the lesson. */
+    private val transfers: (String) -> Boolean = { false },
 ) {
     /**
      * Due word cards first, with a few sign exercises between them. The exercises are capped so a
@@ -181,6 +183,7 @@ internal class HanziDrills(
             // Older versions could advance a whole word before sign history was available.
             if (profile.stage == LearningStage.New && card.writingSuccessfulReviews > 0) continue
             if (profile.stage > LearningStage.Learning) continue
+            if (profile.stage == LearningStage.New && transfers(sign)) continue
             if (required.size > 1) prerequisites += sign
             if (!introduced.add(sign)) continue
             if (profile.skill(HanziSkill.Memory).attempts == 0 || profile.correction?.issue == HandwritingIssue.Recall || profile.difficult) {
@@ -826,7 +829,8 @@ internal class HanziDrills(
             }.toMutableList()
         result += fresh.flatMap { (sign, profile) ->
             val construction = if (profile.needsConstructor()) construct(sign, profile.weakPart()) else null
-            if (construction == null) listOf(HanziDrill(HanziDrillType.Study, sign), HanziDrill(HanziDrillType.Memory, sign))
+            if (transfers(sign) && profile.stage == LearningStage.New) listOf(HanziDrill(HanziDrillType.Memory, sign))
+            else if (construction == null) listOf(HanziDrill(HanziDrillType.Study, sign), HanziDrill(HanziDrillType.Memory, sign))
             else listOf(HanziDrill(HanziDrillType.Study, sign), construction)
         }
         result += radicalPractice(practiceTargets.keys, hardSigns, parts, now, limit = 2)
